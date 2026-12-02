@@ -80,6 +80,10 @@ void gpu_gp0(u32 v); void gpu_gp1(u32 v);
 u32  gpu_read(void); u32 gpu_stat(void);
 void gpu_dma(u32 madr, u32 bcr, u32 chcr);
 extern u16 *gpu_vram;                /* 1024 x 512 */
+extern u16 *gpu_hvram;               /* (1024 x 512) x gpu_scale², NULL en x1 : affichage seulement */
+extern int gpu_scale;
+void gpu_set_scale(int s);
+void gpu_flush(void);                /* dessine le lot en attente dans la mémoire agrandie */
 void gpu_display_rect(int *x, int *y, int *w, int *h, int *is24);
 void gpu_vblank(void);
 

@@ -2,7 +2,7 @@
 #define MENU_H
 #include "psx.h"
 
-typedef struct { int fullscreen, aspect, smooth, volume, scale; } Settings;   /* aspect : 0 auto, 1 4:3, 2 16:9 ; scale 0..3 = x1..x4 */
+typedef struct { int fullscreen, aspect, smooth, volume, scale, res; } Settings;   /* aspect : 0 auto, 1 4:3, 2 16:9 ; scale 0..3 = fenêtre ; res 0..3 = rendu x1..x4 */
 extern Settings cfg;
 extern int menu_open, menu_tab, menu_cursor;
 

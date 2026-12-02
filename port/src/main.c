@@ -3,6 +3,7 @@
  *   --bios fichier       BIOS PlayStation du joueur (défaut : scph5502.bin à côté de l'exe ou dans emu/sys)
  *   --logo               démarrage complet par le BIOS (logo PlayStation) au lieu du démarrage rapide
  *   --headless N         sans fenêtre : N images puis sortie (tests)
+ *   --scale N            résolution interne x1..x4 (sinon cb2native.ini ; x1 en test)
  *   --shot F:fichier     capture PNG à l'image F (répétable, mode headless)
  *   --press F-G:BOUTONS  boutons tenus des images F à G (ex. 300-310:START ; noms : CROSS CIRCLE SQUARE TRIANGLE
  *                        START SELECT UP DOWN LEFT RIGHT L1 R1 L2 R2, séparés par +)
@@ -12,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -60,12 +62,27 @@ static void run_frame(void) {
 }
 
 /* ------------------------------------------------------------------ image affichée -> pixels 32 bits */
-static u32 fb[1024 * 576]; static int fb_w, fb_h;
+#define FB_MAX (2560 * 2304)          /* 640 x 576 en x4 */
+static u32 fb[FB_MAX]; static int fb_w, fb_h;
 
 static void grab(void) {
     int x, y, w, h, is24; gpu_display_rect(&x, &y, &w, &h, &is24);
     if (w <= 0) { fb_w = 320; fb_h = 240; memset(fb, 0, sizeof(u32) * fb_w * fb_h); return; }
     if (h > 576) h = 576;
+    gpu_flush();
+    if (gpu_hvram && !is24) {          /* image agrandie (les films en 24 bits restent à la taille d'origine) */
+        int S = gpu_scale, st = 1024 * S, W = w * S, H = h * S, X = x * S, Y = y * S;
+        fb_w = W; fb_h = H;
+        for (int j = 0; j < H; j++) {
+            const u16 *row = gpu_hvram + (size_t)((Y + j) % (512 * S)) * st;
+            u32 *o = fb + (size_t)j * W;
+            for (int i = 0; i < W; i++) {
+                u16 c = row[(X + i) % st];
+                o[i] = (u32)(c & 31) << 19 | (u32)((c >> 5) & 31) << 11 | (u32)((c >> 10) & 31) << 3;
+            }
+        }
+        return;
+    }
     fb_w = w; fb_h = h;
     for (int j = 0; j < h; j++) {
         const u16 *row = gpu_vram + ((y + j) & 511) * 1024;
@@ -257,7 +274,7 @@ static void audio_feed(void) {
 /* ------------------------------------------------------------------ image + menu, dessinés dans un tampon puis copiés */
 static HDC bdc; static HBITMAP bbm; static int bw, bh;
 static HFONT font_big, font_txt, font_small;
-static u32 dim[1024 * 576];
+static u32 dim[FB_MAX];
 
 static void txt(HDC dc, int x, int y, const char *u8) {
     wchar_t w[256]; int n = MultiByteToWideChar(CP_UTF8, 0, u8, -1, w, 256); if (n > 0) TextOutW(dc, x, y, w, n - 1);
@@ -377,6 +394,7 @@ static int run_window(void) {
         MSG m; while (PeekMessage(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessage(&m); }
         u16 xb = pad_xinput();
         pad_buttons = menu_open ? 0 : (key_buttons | xb);
+        if (gpu_scale != cfg.res + 1) { gpu_set_scale(cfg.res + 1); grab(); }   /* changé dans le menu */
         if (!menu_open) { run_frame(); audio_feed(); grab(); }
         present();
         frame++;
@@ -402,7 +420,7 @@ typedef struct { int frame; char path[260]; } Shot;
 
 int main(int argc, char **argv) {
     P = &machine;
-    const char *bios = 0, *cue = 0, *wav = 0, *cardf = 0, *mshot = 0; int headless = -1, mtab = 0;
+    const char *bios = 0, *cue = 0, *wav = 0, *cardf = 0, *mshot = 0; int headless = -1, mtab = 0, scale_opt = 0;
     Press press[256]; int npress = 0; Shot shots[256]; int nshots = 0;
     int mk_f[16], mk_t[16], mk_c[16], nmk = 0;           /* test : --menu-key F:onglet:ligne (comme Entrée dans le menu) */
     for (int i = 1; i < argc; i++) {
@@ -415,6 +433,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--no-cd-audio")) { extern int spu_no_cd; spu_no_cd = 1; }
         else if (!strcmp(argv[i], "--headless") && i + 1 < argc) headless = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--trace")) P->trace++;
+        else if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale_opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc && nshots < 256) {
             char *s = argv[++i], *c = strchr(s, ':'); if (!c) continue;
             shots[nshots].frame = atoi(s); snprintf(shots[nshots].path, 260, "%s", c + 1); nshots++;
@@ -480,6 +499,9 @@ int main(int argc, char **argv) {
     { u8 s16[2048]; if (cd_read_sector_user(16, s16)) for (int i = 0; i + 8 <= 2048; i++) if (!memcmp(s16 + i, "CB2REMIX", 8)) { remix_present = 1; break; } }
     menu_init(remix_present);
     if (headless < 0) settings_load(dir);
+    if (scale_opt) cfg.res = (scale_opt < 1 ? 1 : scale_opt > 4 ? 4 : scale_opt) - 1;
+    else if (headless >= 0) cfg.res = 0;
+    gpu_set_scale(cfg.res + 1);
 
     cpu_reset(); hw_reset();
 
@@ -494,7 +516,7 @@ int main(int argc, char **argv) {
             { s16 tmp[4096 * 2]; int n = spu_out_pull(tmp, 4096); if (wf && n) { fwrite(tmp, 4, (size_t)n, wf); wav_n += (u32)n; } }
             for (int i = 0; i < nshots; i++) if (shots[i].frame == f) { grab(); save_png(shots[i].path); }
             if (f % 100 == 0 || (P->trace && f < 30))
-                fprintf(stderr, "image %d pc=%08x istat=%03x imask=%03x sr=%08x irqs=%u vs=%u\n", f, P->cpu.pc, P->i_stat, P->i_mask, P->cpu.cop0[C0_SR], n_irq, *(u32 *)(P->ram + 0x4f6c4));
+                fprintf(stderr, "image %d pc=%08x istat=%03x imask=%03x sr=%08x irqs=%u vs=%u t=%ld ms\n", f, P->cpu.pc, P->i_stat, P->i_mask, P->cpu.cop0[C0_SR], n_irq, *(u32 *)(P->ram + 0x4f6c4), (long)(clock() * 1000 / CLOCKS_PER_SEC));
             if (f % 100 == 0) n_irq = 0;
             if (P->trace && f % 500 == 0) { void spu_debug(void); spu_debug(); }
         }
