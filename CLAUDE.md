@@ -84,6 +84,12 @@ chargement CD func_80013BD0. Curseur de l'écran des modes 0x80070B2C. Alias Jic
   v84 signature « Mod by soaresden - 11-2026 » réglable dans le jeu (onglet GAME, pas sur le site) ; v85 fin de
   Compétition avec Boss/Gray/Snowman (« great » + leur cri) ; patcheur PC (même .chd que Batocera).
 - À confirmer par le propriétaire : cri de Boss/Gray/Snowman audible à la fin (vérifié par les appels, pas à
-  l'oreille) ; lettre M attrapable en descente ; patcheur PC sous un vrai Windows.
+  l'oreille) ; lettre M attrapable en descente.
+- Vérifié le 2 décembre 2026 : patcheur PC v85 sous un vrai Windows 11 (`LANCER.bat`, Python 3.13 sans `py` ni
+  pygame : mode console) : Remix créé en 5 s, secteurs identiques au patch de l'atelier (plus la marque CB2REMIX du
+  secteur 16, EDC/ECC justes), le .chd démarre et se joue dans Beetle PSX.
+- Atelier sous Windows : `build_package.py` y redonne le même paquet sauf les lettres rendues par police (mods max,
+  crew, options, sign, sign_r : quelques pixels d'écart, Pillow/FreeType différents) ; à la publication, ne reprendre
+  du paquet reconstruit que les mods modifiés. Comparer jsmods/pymd5 avec `diff --strip-trailing-cr`.
 - Idée en suspens : ralentir la voix « chipmunk » de Snowman (c'est la hauteur d'origine du jeu, 6 kHz).
 - Jicchi, Nick, Kelly ne sont pas jouables en Compétition (crew.MODES) : pas de fin de Compétition avec eux.
