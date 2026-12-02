@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-# Cool Boarders 2 Remix v__VER__ : patcheur pour Batocera (systeme "Pygame").
-# Mets ce fichier dans /userdata/roms/pygame/ puis lance-le depuis le systeme Pygame.
-# Il cherche le Cool Boarders 2 (PAL, SCES-00992) d'origine dans /userdata/roms/psx (.chd ou .bin/.cue)
-# et ecrit "Cool Boarders 2 Remix v__VER__ (Europe).chd" (ou .bin + .cue) a cote. Rien n'est telecharge.
+# Cool Boarders 2 Remix v__VER__ : patcheur pour Batocera (systeme "Pygame") et pour PC (Windows, Linux, Mac).
+# Batocera : mets ce fichier dans /userdata/roms/pygame/ puis lance-le depuis le systeme Pygame. Il cherche le
+# Cool Boarders 2 (PAL, SCES-00992) d'origine dans /userdata/roms/psx (.chd ou .bin/.cue).
+# PC : avec Python 3 installe, double-clic sur CB2_Remix_Patcher.py (ou LANCER.bat sous Windows). Il cherche le jeu
+# dans le dossier du patcheur ; sinon une fenetre demande de choisir le .chd (ou .bin). pygame est facultatif.
+# Le Remix est ecrit a cote : "Cool Boarders 2 Remix v__VER__ (Europe).chd" (ou .bin + .cue). Rien n'est telecharge.
+# Le meme .chd marche ensuite dans DuckStation / RetroArch sur PC et sur Batocera (ou une PlayStation, grave).
 # En ligne de commande : python3 CB2_Remix_Patcher.pygame source.chd destination.chd [usa.chd]
 # Si le CHD de Cool Boarders 2 (USA) est aussi dans roms/psx, il propose de mettre ses musiques dans le Remix.
 # Interrupteurs : un ecran liste les mods (croix haut/bas, A = cocher, START = construire). Le code de configuration
@@ -27,7 +30,9 @@ DELTA_B64 = "__DELTA__"
 DELTA_US_B64 = "__DELTA_US__"     # Remix for the USA version (phase 1)
 MODS_B64 = "__MODS__"             # modular Remix package (remix/modular.py)
 OUT_BASE = "Cool Boarders 2 Remix (Europe)"
-SEARCH_DIRS = ["/userdata/roms/psx", os.path.dirname(os.path.abspath(__file__))]
+HERE = os.path.dirname(os.path.abspath(__file__))
+BATOCERA = os.path.isdir('/userdata/roms')          # v86: else a PC (Windows, Linux, Mac)
+SEARCH_DIRS = ["/userdata/roms/psx", HERE] if BATOCERA else list(dict.fromkeys([HERE, os.getcwd()]))
 
 # ================================================================ disc access (tools/cb2disc.py of cb2-decomp)
 __DISC__
@@ -41,7 +46,12 @@ def _lang():
         for l in open('/userdata/system/batocera.conf', encoding='utf8', errors='ignore'):
             if l.startswith('system.language='): return l.split('=', 1)[1].strip()[:2].lower()
     except Exception: pass
-    return (os.environ.get('LANG') or 'en')[:2].lower()
+    l = os.environ.get('LANG') or ''
+    if not l:
+        try:
+            import locale; l = locale.getdefaultlocale()[0] or ''
+        except Exception: l = ''
+    return (l or 'en')[:2].lower()
 FR = _lang() == 'fr'
 def T(fr, en): return fr if FR else en
 CODE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cb2remix_code.txt')
@@ -71,7 +81,7 @@ def find_sources(log):
     looks = re.compile(r'cool.?boarders.?2|coolboarders2|\bcb2\b|sces.?009.?92|scus.?943.?58', re.I)
     cands = list(names(SEARCH_DIRS, 2))
     first = [p for p in cands if looks.search(os.path.basename(p))]
-    rest = [p for p in names(["/userdata/roms/psx"], 2) if p not in first]
+    rest = [p for p in names(["/userdata/roms/psx"] if BATOCERA else SEARCH_DIRS, 2) if p not in first]
     for group in (first, rest):
         for p in group:
             try:
@@ -179,6 +189,19 @@ def choose(pygame, timeout=30):
         time.sleep(0.05)
     return False
 
+def pick_file():
+    """PC: a file dialog (tkinter, part of Python) for the original .chd / .bin; else the path typed in the console"""
+    try:
+        import tkinter, tkinter.filedialog
+        r = tkinter.Tk(); r.withdraw()
+        p = tkinter.filedialog.askopenfilename(title=T("Choisis Cool Boarders 2 (Europe) d'origine (.chd ou .bin)", "Choose the original Cool Boarders 2 (Europe) (.chd or .bin)"),
+                                               initialdir=HERE, filetypes=[("CHD / BIN", "*.chd *.bin"), ("*", "*")])
+        r.destroy(); return p or None
+    except Exception as e:
+        _log('tk', e)
+    try: return input(T("Chemin du .chd d'origine : ", "Path of the original .chd: ")).strip().strip('"') or None
+    except EOFError: return None
+
 def main():
     try:
         import pygame
@@ -193,10 +216,12 @@ def main():
         for i in range(pygame.joystick.get_count()): pygame.joystick.Joystick(i).init()
         info = pygame.display.Info(); _log('pygame', pygame.version.ver, 'screen', info.current_w, info.current_h, 'pads', pygame.joystick.get_count())
         scr = None
-        for size, flags in (((info.current_w or 1280, info.current_h or 720), pygame.FULLSCREEN), ((0, 0), pygame.FULLSCREEN), ((640, 480), 0)):
+        modes = (((info.current_w or 1280, info.current_h or 720), pygame.FULLSCREEN), ((0, 0), pygame.FULLSCREEN), ((640, 480), 0)) if BATOCERA else (((960, 600), 0), ((640, 480), 0))
+        pygame.display.set_caption("Cool Boarders 2 Remix v" + VERSION)
+        for size, flags in modes:
             try: scr = pygame.display.set_mode(size, flags); break
             except Exception as e: _log('set_mode', size, flags, e)
-        pygame.mouse.set_visible(False)
+        pygame.mouse.set_visible(not BATOCERA)
         W, H = scr.get_size(); big = pygame.font.Font(None, max(36, H // 14)); small = pygame.font.Font(None, max(24, H // 26))
         def draw():
             scr.fill((16, 22, 30))
@@ -211,6 +236,17 @@ def main():
             pygame.display.flip(); pygame.event.pump()
     say(T("Recherche de Cool Boarders 2 (PAL) d'origine...", "Looking for the original Cool Boarders 2 (PAL)..."))
     orig, done, usa = find_sources(say)
+    if not BATOCERA and not orig and not usa:          # PC: the player shows the file
+        p = pick_file()
+        if p:
+            try:
+                disc = Disc(p)
+                if '/SCES_009.92' in disc.files:
+                    if is_remix(disc): done.append(p)
+                    else: orig.append((p, disc))
+                elif '/SCUS_943.58' in disc.files and disc.kind == 'chd': usa.append((p, disc))
+                else: say(T("Erreur : ce fichier n'est pas Cool Boarders 2", "Error: this file is not Cool Boarders 2"))
+            except Exception as e: say(T("Erreur : ", "Error: ") + str(e))
     usa_orig = [(p, d) for p, d in usa if not is_remix(d)]
     if not orig and usa_orig:      # only the USA version: the US Remix
         s, disc = usa_orig[0]; dst = os.path.join(os.path.dirname(s), "Cool Boarders 2 Remix v" + VERSION + " (USA).chd")
@@ -218,12 +254,13 @@ def main():
         say(T("Remix US, 1re version : tout debloque + Hard/Mirror (L1+R1+X)", "US Remix, 1st version: everything unlocked + Hard/Mirror (L1+R1+X)"))
         try:
             n = patch(disc, dst, log=say, progress=lambda x: (state.__setitem__('p', x), pygame and draw()))
-            say(T("OK : termine (%d secteurs modifies). Mets a jour la liste des jeux.", "OK: done (%d sectors changed). Update the game list.") % n)
+            say((T("OK : termine (%d secteurs modifies). Mets a jour la liste des jeux.", "OK: done (%d sectors changed). Update the game list.") if BATOCERA else T("OK : termine (%d secteurs modifies). Ouvre le nouveau .chd dans ton emulateur (DuckStation, RetroArch...).", "OK: done (%d sectors changed). Open the new .chd in your emulator (DuckStation, RetroArch...).")) % n)
         except Exception as e:
             say(T("Erreur : ", "Error: ") + str(e))
     elif not orig:
         if done: say(T("OK : le Remix est deja la : ", "OK: Remix is already there: ") + done[0])
-        else: say(T("Erreur : Cool Boarders 2 (PAL) d'origine introuvable dans /userdata/roms/psx (.chd ou .bin)", "Error: original Cool Boarders 2 (PAL) not found in /userdata/roms/psx (.chd or .bin)"))
+        elif BATOCERA: say(T("Erreur : Cool Boarders 2 (PAL) d'origine introuvable dans /userdata/roms/psx (.chd ou .bin)", "Error: original Cool Boarders 2 (PAL) not found in /userdata/roms/psx (.chd or .bin)"))
+        else: say(T("Erreur : Cool Boarders 2 (PAL) d'origine introuvable : mets le .chd dans le dossier du patcheur", "Error: original Cool Boarders 2 (PAL) not found: put the .chd in the patcher's folder"))
     else:
         s, disc = orig[0]; ext = '.chd' if disc.kind == 'chd' else '.bin'
         # one job: the original disc becomes the Remix, with every mod; what can be chosen is chosen in the game
@@ -243,7 +280,7 @@ def main():
             if pygame and x - last[0] > 0.01: last[0] = x; draw()
         try:
             n = patch(disc, dst, log=say, progress=prog, us=us, cfg=cfg)
-            say(T("OK : termine (%d secteurs modifies). Mets a jour la liste des jeux.", "OK: done (%d sectors changed). Update the game list.") % n)
+            say((T("OK : termine (%d secteurs modifies). Mets a jour la liste des jeux.", "OK: done (%d sectors changed). Update the game list.") if BATOCERA else T("OK : termine (%d secteurs modifies). Ouvre le nouveau .chd dans ton emulateur (DuckStation, RetroArch...).", "OK: done (%d sectors changed). Open the new .chd in your emulator (DuckStation, RetroArch...).")) % n)
         except Exception as e:
             say(T("Erreur : ", "Error: ") + str(e))
     say(T("Appuie sur un bouton pour quitter.", "Press a button to quit."))
@@ -255,6 +292,9 @@ def main():
                 if ev.type in (pygame.QUIT, pygame.KEYDOWN, pygame.JOYBUTTONDOWN): _log('quit by', ev); pygame.quit(); return
             time.sleep(0.05)
         pygame.quit()
+    elif not BATOCERA:
+        try: input()
+        except EOFError: pass
 
 if __name__ == '__main__':
     a = sys.argv[1:]
