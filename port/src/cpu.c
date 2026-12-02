@@ -269,7 +269,7 @@ void cpu_step(void) { step(1); }
 /* ------------------------------------------------------------------ blocs
  * Un bloc commence à une adresse quelconque et va jusqu'au premier saut ou branchement (pris ou non) et son
  * instruction de délai, ou jusqu'à une instruction qui finit le bloc (syscall, break, COP0 sauf mfc0), une exception, ou
- * RC_MAXB instructions. Les interruptions ne sont regardées qu'au début d'un bloc : l'interpréteur par blocs et le code
+ * RC_MAXB instructions (plus l'instruction de délai si la dernière est un saut). Les interruptions ne sont regardées qu'au début d'un bloc : l'interpréteur par blocs et le code
  * recompilé (recomp.c) font exactement la même chose, au cycle près. */
 int rc_is_branch(u32 op) {
     u32 o = op >> 26;
@@ -293,7 +293,10 @@ void cpu_block_interp(void) {
     Cpu *c = &P->cpu;
     int prev_branch = 0;
     cpu_exc_taken = 0;
-    for (int n = 0; n < RC_MAXB; n++) {
+    /* un saut garde son instruction de délai dans le même bloc, même en 64e position (sinon le bloc suivant partirait
+     * de l'instruction de délai et filerait jusqu'à la cible : un retour vers l'adresse magique de game_call passerait
+     * inaperçu) ; le recompilateur ne traduit pas ces blocs-là (block_len) */
+    for (int n = 0; n < RC_MAXB || prev_branch; n++) {
         const u32 *w = rc_code_ptr(c->pc);
         u32 op = w ? *w : 0;
         step(n == 0 && !rc_atomic);

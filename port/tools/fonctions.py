@@ -180,10 +180,10 @@ def main():
                     e = raw.find(b'\0', o); s = raw[o:e]
                     if 3 <= len(s) < 100 and all(32 <= c < 127 or c in (9, 10) for c in s): return s.decode()
             return None
-        hi = {}
+        hi = {}                     # valeurs connues des registres (lui, puis addiu/ori), oubliées dès qu'ils changent
         for i, op in enumerate(f['words']):
             a = f['addr'] + 4 * i
-            if a in labels: print('.L%08X:' % a)
+            if a in labels: print('.L%08X:' % a); hi = {}
             note = ''
             o, rs, rt = op >> 26, (op >> 21) & 31, (op >> 16) & 31
             if o == 15: hi[rt] = (op & 0xffff) << 16
@@ -191,8 +191,12 @@ def main():
                 imm = op & 0xffff
                 if o == 9 and imm & 0x8000: imm -= 0x10000
                 t = (hi[rs] + imm) & 0xffffffff if o == 9 else hi[rs] | imm
+                hi[rt] = t
                 st = cstr(t)
                 note = '   # 0x%08X' % t + (' "%s"' % st.replace(chr(10), '\\n') if st else '')
+            elif o == 0: hi.pop((op >> 11) & 31, None)
+            elif 8 <= o <= 14 or 32 <= o <= 38: hi.pop(rt, None)
+            elif o == 3: hi = {}
             print('  %08X  %08X  %s%s' % (a, op, dis(a, op, name), note))
 
 

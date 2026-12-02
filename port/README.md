@@ -52,7 +52,7 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
 
 Vérifié : BIOS → logo UEP → film d'intro → écran titre du Remix → menus → descente du Big Air en Compétition.
 
-Pas encore : réverbération et bruit du SPU ; réécriture du C généré en C lisible, fonction par fonction.
+Pas encore : réverbération et bruit du SPU.
 
 ## Recompilation MIPS → C
 
@@ -78,6 +78,35 @@ rendu graphique compte plus que le processeur). `--exec interp` garde l'ancien i
 instruction.
 À vérifier à l'oreille : l'audio des vidéos (XA) sort environ 1,45 fois plus fort que dans Beetle (même forme d'onde,
 corrélation 0,995).
+
+## Décompilation lisible
+
+`src/game/*.c` : fonctions du jeu réécrites à la main en C lisible (noms, structures, commentaires en français ; guide
+dans `src/game/LISEZMOI.md`). Une fonction lisible prend la place du code d'origine seulement si les octets en mémoire
+sont exactement ceux qu'elle décrit (taille et CRC32) : une fonction retouchée par le Remix, ou un autre overlay chargé
+à la même adresse, garde le code d'origine traduit. Aucune donnée du jeu dans ces fichiers (adresses, tailles, CRC et
+constantes entières seulement).
+
+État (2 décembre 2026) : **589 fonctions, 69 295 mots de code d'origine** (environ 85 % du code exécuté du démarrage à
+une descente) : bibliothèques de Sony (libgpu, libgs, libgte, libcd, libspu, libetc, libcard, libc), exe du jeu (sons,
+CD-DA, file de lecture du CD, tas, manettes, câble, textes), overlays INIT, MAIN_SEL, MODE_SEL et SBC1 (la course :
+caméra, physique, contrôle en l'air, collisions, adversaires, tableau des résultats, décor et ciel…). Pas réécrites :
+les boucles qui attendent la VSync, le lecteur ou la carte mémoire (elles ne se vérifient pas d'un bloc), les entrées
+des overlays.
+
+**Vérification** (`--verifier`, `verifier.sh`) : pour chaque appel vérifié (les 40 premiers de chaque fonction, puis
+un sur 64), le code d'origine est exécuté d'un bloc depuis l'état d'entrée, accès au matériel notés ; puis, depuis le
+même état, la version lisible, accès au matériel rejoués ; registres de sortie et registres préservés, GTE, RAM et
+scratchpad doivent être identiques (sauf la pile morte et la zone où le BIOS sauve les registres). Passes suivantes
+(`--verifier-seulement`) pour les fonctions appelées seulement pendant l'appel vérifié d'une autre ; « couvert » :
+part du code d'origine exécutée pendant les appels vérifiés. `PARCOURS=tous ./verifier.sh` : descente du Big Air et
+deux parcours de 15 000 images aux boutons tirés au hasard (`--hasard F-G:graine` : menus, modes, descentes), sur le
+disque du Remix et sur le disque d'origine. Dernier passage : aucun écart, partie menée au bout dans les six cas.
+Chaque fonction compte un coût moyen d'instructions d'origine (cadence du jeu) : le calcul est le même, la cadence peut
+glisser de quelques images (pendant les chargements) par rapport à `--sans-lisible`.
+
+Outils : `python tools/fonctions.py FS dis ADRESSE [--ovl X]` (désassemblage avec labels, chaînes et adresses
+calculées), `liste`, `tout` ; `--couverture liste résultat` (fonctions appelées avec leur code d'origine).
 
 ## Compiler
 

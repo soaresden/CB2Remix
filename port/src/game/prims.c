@@ -25,20 +25,8 @@ static void poly_ft3_set(void) {
     A0 = p + 32;
 }
 
-/* 0x8002559C : triangle texturé ombré (POLY_GT3, 10 mots) ; le code est posé dans la couleur du 1er sommet */
-static void poly_gt3_set(void) {
-    u32 p = A0, f = A1, v0 = T0, v1 = T1, v2 = T2;
-    wr32(p + 12, rd16(v0 + 8) | (u32)rd16(f + 12) << 16);
-    wr32(p + 24, rd16(v1 + 8) | (u32)rd16(f + 14) << 16);
-    wr32(p + 36, rd16(v2 + 8));
-    wr8(v0 + 15, rd8(f + 19));
-    wr32(p + 8, rd32(v0 + 16)); wr32(p + 20, rd32(v1 + 16)); wr32(p + 32, rd32(v2 + 16));
-    u32 ot = rd32(f + 20), next = rd32(ot);
-    wr32(ot, p & 0x00ffffff);
-    wr32(p + 4, rd32(v0 + 12)); wr32(p + 16, rd32(v1 + 12)); wr32(p + 28, rd32(v2 + 12));
-    wr32(p, next | 9u << 24);
-    A0 = p + 40;
-}
+/* 0x8002559C (triangle texturé ombré POLY_GT3) : jamais appelée par le code d'origine sur les parcours de test,
+   donc pas dans la table ; même logique que subdiv_gt3_prim (main_c.c), vérifiée à travers les subdiviseurs. */
 
 /* 0x800383E4 : triangle ombré sans texture (POLY_G3, 7 mots) */
 static void poly_g3_set(void) {
@@ -111,7 +99,6 @@ static void sprite_add_(void) { V0 = sprite_add(A0, A1, (s16)A2, (s16)A3, game_a
 
 const GameFn game_prims[] = {
     { 0x8002510C, 31, 0x796A8A2C, poly_ft3_set, "poly_ft3_set", OUT_A0, 31 },
-    { 0x8002559C, 37, 0x7E588D7B, poly_gt3_set, "poly_gt3_set", OUT_A0, 37 },
     { 0x800383E4, 25, 0x31CD36F9, poly_g3_set,  "poly_g3_set",  OUT_A0, 25 },
     { 0x80038D58, 35, 0xE4D42466, poly_ft4_set, "poly_ft4_set", OUT_A0, 35 },
     { 0x800398A4, 43, 0x9C3AC3AC, poly_gt4_set, "poly_gt4_set", OUT_A0, 43 },

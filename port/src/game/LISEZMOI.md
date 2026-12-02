@@ -34,10 +34,14 @@ const GameFn game_libgpu[] = {      /* nom unique : game_<fichier> ; build.sh la
   joueur, par ex. `cb2-decomp/work/fs`). Le nom est celui de la bibliothèque de Sony quand on le reconnaît (messages de
   débogage, voir les chaînes en commentaire du désassemblage), sinon un nom qui dit ce que fait la fonction ; pour les
   overlays, préfixe du programme (`sbc1_…`).
-- **Registres de sortie** (`out`) : `OUT_V0` si la fonction renvoie quelque chose, `OUT_A0` etc. pour les routines en
-  assembleur qui rendent un registre à leur appelant. Tous les autres registres que le code d'origine laisse intacts
-  doivent rester intacts (le C lisible ne touche aucun registre de lui-même ; `game_call` pose seulement les arguments
-  qu'on lui donne et l'adresse de retour).
+- **Registres de sortie** (`out`) : `OUT_V0` si la fonction renvoie quelque chose, `OUT_A0`, `1u << 8` (t0) etc. pour
+  les routines en assembleur qui rendent un registre à leur appelant. Les registres temporaires (at, v0, v1, a0..a3,
+  t0..t9) ne sont comparés que s'ils sont déclarés ; s0..s8, gp, sp et ra doivent revenir comme le code d'origine
+  les rend (le C lisible ne touche aucun registre de lui-même ; `game_call` pose seulement les arguments qu'on lui
+  donne et l'adresse de retour).
+- **Cadre de pile** : abaisser SP de la taille du cadre d'origine dès l'entrée (`SP -= n` … `SP += n`) quand la
+  fonction appelle d'autres fonctions : certaines appelées lisent des mots de pile jamais écrits (bourrage d'un
+  SVECTOR chargé par lwc2…), et le BIOS note SP lors d'un appel système.
 - **Coût** : nombre moyen d'instructions d'origine par appel, donné par `--verifier` (« origine N instr./appel ») ; il
   garde la cadence du jeu (les interruptions et le matériel avancent d'autant).
 
@@ -49,6 +53,8 @@ const GameFn game_libgpu[] = {      /* nom unique : game_<fichier> ; build.sh la
 - Appels : `CALL0(f)` … `CALL4(f, a, b, c, d)` renvoient V0 (version lisible de f si elle existe, sinon code d'origine
   traduit). Plus de 4 arguments : `SP -= 24; wr32(SP + 16, e); wr32(SP + 20, f); CALL4(...); SP += 24;`. Pointeurs de
   fonction (`jalr`) : `CALLn(rd32(adresse_du_pointeur), ...)`. Appel système : `game_syscall(n)`.
+  Une appelée qui range son adresse de retour en RAM (InitGeom, découpeurs récursifs…) : `CALLRn(retour, f, ...)`
+  avec l'adresse de retour du code d'origine (adresse du `jal` + 8).
   Une variable locale dont l'adresse est passée à une autre fonction doit vivre sur la pile du jeu
   (`SP -= taille`, puis `SP + k`, et rendre SP à la fin).
 - GTE : `gte_read_data(r)`, `gte_write_data(r, v)`, `gte_read_ctrl(r)`, `gte_write_ctrl(r, v)`, `gte_load(r, adr)`
@@ -78,5 +84,14 @@ CB2_BIOS=... CB2_REMIX=... CB2_ORIG=... ./verifier.sh build/moi.exe
 
 Pour chaque fonction appelée : nombre d'appels, appels vérifiés (40 au plus), écarts. Un écart affiche le premier
 registre ou octet de RAM différent ; l'état produit par le code d'origine est alors remis (la partie continue juste).
-Une fonction n'est bonne que vérifiée sans écart sur les deux disques ; une fonction jamais appelée sur le parcours
-de test n'a pas sa place ici (elle ne serait pas vérifiée).
+Une fonction n'est bonne que vérifiée sans écart sur les deux disques où elle est appelée ; une fonction jamais
+appelée sur le parcours de test n'a pas sa place ici (elle ne serait pas vérifiée).
+
+- Pendant l'appel vérifié d'une fonction, tout ce qu'elle appelle est le code d'origine (et ces appels ne sont pas
+  comptés) : `verifier.sh` fait donc des passes suivantes (`--verifier-seulement a,b,…`) pour les fonctions restées
+  à « vérifiés 0 », les autres tournant en version lisible.
+- Pas comparés : la pile morte (16 Ko sous le SP d'entrée) et le bloc où le BIOS sauve les registres à chaque
+  exception (TCB du fil courant, 0xC0 octets : réécrit à la suivante).
+- Une version lisible qui ne revient pas (plus de 20 millions de blocs pendant sa vérification) compte comme écart.
+- Le code d'origine est exécuté d'un bloc, sans interruption : une fonction qui attend le CD, la carte mémoire, la
+  VSync ou la fin d'un transfert est « trop longue » et ne peut pas être vérifiée.

@@ -11,6 +11,7 @@
  *   --profile fichier    instructions exécutées par bloc traduit (adresse, nombre)
  *   --couverture L R     appels de chaque fonction de la liste L (tools/fonctions.py tout) avec son code d'origine -> R
  *   --verifier           compare chaque fonction lisible (src/game) au code d'origine, appel par appel
+ *   --verifier-seulement a,b   même chose pour ces fonctions seulement (les autres : version lisible)
  *   --sans-lisible       code d'origine traduit partout (pas de fonctions lisibles)
  *   --hash fichier       empreinte de la RAM et des registres à chaque image (comparaison des modes)
  *   --ibench             test de vitesse : 2 images interpolées par VBlank
@@ -23,6 +24,8 @@
  *   --shot F:fichier     capture PNG à l'image F (répétable, mode headless)
  *   --press F-G:BOUTONS  boutons tenus des images F à G (ex. 300-310:START ; noms : CROSS CIRCLE SQUARE TRIANGLE
  *                        START SELECT UP DOWN LEFT RIGHT L1 R1 L2 R2, séparés par +)
+ *   --hasard F-G:GRAINE  de F à G, un bouton tiré au hasard (graine donnée) toutes les 8 images, tenu 3 images : pour
+ *                        parcourir menus et modes au hasard (tests de --verifier)
  */
 #include "psx.h"
 #include "menu.h"
@@ -478,7 +481,7 @@ int main(int argc, char **argv) {
     const char *collectf = 0, *gendir = 0, *hashf = 0, *proff = 0, *coverf = 0;
     const char *bios = 0, *cue = 0, *wav = 0, *cardf = 0, *mshot = 0; int headless = -1, mtab = 0, scale_opt = 0, nosub = 0, nopersp = 0, interp_opt = 0, ibench = 0;
     struct { int f, t; double a; char path[260]; } ishots[256]; int nishots = 0;   /* test : --ishot F:alpha:img.png, --tshot F:retard:img.png */
-    Press press[256]; int npress = 0; Shot shots[256]; int nshots = 0;
+    Press press[256]; int npress = 0; int hz_from = 0, hz_to = -1; u32 hz_seed = 1; Shot shots[256]; int nshots = 0;
     int mk_f[16], mk_t[16], mk_c[16], nmk = 0;           /* test : --menu-key F:onglet:ligne (comme Entrée dans le menu) */
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bios") && i + 1 < argc) bios = argv[++i];
@@ -507,11 +510,15 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--hash") && i + 1 < argc) hashf = argv[++i];
         else if (!strcmp(argv[i], "--couverture") && i + 2 < argc) { void game_cover_load(const char *); game_cover_load(argv[++i]); coverf = argv[++i]; }
         else if (!strcmp(argv[i], "--verifier")) { extern int game_verify; game_verify = 1; }
+        else if (!strcmp(argv[i], "--verifier-seulement") && i + 1 < argc) { extern int game_verify; extern const char *game_verify_only; game_verify = 1; game_verify_only = argv[++i]; }
         else if (!strcmp(argv[i], "--sans-lisible")) { extern int game_on; game_on = 0; }
         else if (!strcmp(argv[i], "--profile") && i + 1 < argc) { extern int rc_profiling; rc_profiling = 1; proff = argv[++i]; }
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc && nshots < 256) {
             char *s = argv[++i], *c = strchr(s, ':'); if (!c) continue;
             shots[nshots].frame = atoi(s); snprintf(shots[nshots].path, 260, "%s", c + 1); nshots++;
+        } else if (!strcmp(argv[i], "--hasard") && i + 1 < argc) {
+            char *s = argv[++i], *c = strchr(s, ':'), *d = strchr(s, '-');
+            hz_from = atoi(s); hz_to = d ? atoi(d + 1) : hz_from; if (c) hz_seed = (u32)strtoul(c + 1, 0, 10);
         } else if (!strcmp(argv[i], "--press") && i + 1 < argc && npress < 256) {
             char *s = argv[++i], *c = strchr(s, ':'); if (!c) continue;
             int a = atoi(s), b = a; char *d = strchr(s, '-'); if (d && d < c) b = atoi(d + 1);
@@ -598,6 +605,17 @@ int main(int argc, char **argv) {
         if (wf) fwrite(wh_, 1, 44, wf);
         for (int f = 1; f <= headless; f++) {
             u16 b = 0; for (int i = 0; i < npress; i++) if (f >= press[i].from && f <= press[i].to) b |= press[i].b;
+            if (f >= hz_from && f <= hz_to) {                   /* --hasard : bouton tiré toutes les 8 images */
+                static const char *hz_b[] = { "UP", "DOWN", "LEFT", "RIGHT", "CROSS", "CROSS", "CROSS", "START", "CIRCLE",
+                                              "TRIANGLE", "SQUARE", "L1", "R1", "LEFT+CROSS", "RIGHT+CROSS", "UP+CROSS" };
+                static u16 hz_cur; static u32 hz_x;
+                if ((f - hz_from) % 8 == 0) {
+                    if (!hz_x) hz_x = hz_seed * 2654435761u + 12345;
+                    hz_x ^= hz_x << 13; hz_x ^= hz_x >> 17; hz_x ^= hz_x << 5;
+                    hz_cur = parse_buttons(hz_b[hz_x % (sizeof hz_b / sizeof *hz_b)]);
+                }
+                if ((f - hz_from) % 8 < 3) b |= hz_cur;
+            }
             pad_buttons = b;
             for (int i = 0; i < nmk; i++) if (mk_f[i] == f) { menu_tab = mk_t[i]; menu_cursor = mk_c[i]; menu_input(MK_OK); }
             run_frame();

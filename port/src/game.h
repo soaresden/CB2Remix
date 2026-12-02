@@ -56,6 +56,14 @@ u32 game_call(u32 fn, int n, u32 a0, u32 a1, u32 a2, u32 a3);
 #define CALL2(f, a, b)       game_call((f), 2, (a), (b), 0, 0)
 #define CALL3(f, a, b, c)    game_call((f), 3, (a), (b), (c), 0)
 #define CALL4(f, a, b, c, d) game_call((f), 4, (a), (b), (c), (d))
+/* même chose avec l'adresse de retour du code d'origine (adresse du jal + 8) au lieu de l'adresse magique : pour les
+ * fonctions qui rangent leur adresse de retour en RAM (InitGeom, découpeurs récursifs…) */
+u32 game_call_ra(u32 ra, u32 fn, int n, u32 a0, u32 a1, u32 a2, u32 a3);
+#define CALLR0(r, f)             game_call_ra((r), (f), 0, 0, 0, 0, 0)
+#define CALLR1(r, f, a)          game_call_ra((r), (f), 1, (a), 0, 0, 0)
+#define CALLR2(r, f, a, b)       game_call_ra((r), (f), 2, (a), (b), 0, 0)
+#define CALLR3(r, f, a, b, c)    game_call_ra((r), (f), 3, (a), (b), (c), 0)
+#define CALLR4(r, f, a, b, c, d) game_call_ra((r), (f), 4, (a), (b), (c), (d))
 /* instruction syscall du code d'origine (a0 = numéro) ; renvoie V0 */
 u32 game_syscall(u32 a0);
 /* registres du coprocesseur 0 (SR = 12 : interruptions) */

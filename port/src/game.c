@@ -6,19 +6,38 @@
  *   3. retour à l'état d'entrée (le matériel, lui, garde ce que l'origine lui a fait) ;
  *   4. version lisible exécutée de même, accès au matériel rejoués depuis la note (lectures : mêmes valeurs ;
  *      écritures : comparées, pas refaites) ;
- *   5. comparaison : V0, V1, S0..S7, FP, SP, GP, adresse de retour, GTE, RAM et scratchpad (sauf la pile morte, sous
- *      SP d'entrée). En cas d'écart, l'état produit par l'origine est remis et l'écart est noté. */
+ *   5. comparaison : registres de sortie déclarés, S0..S7, FP, SP, GP, adresse de retour, GTE, RAM et scratchpad (sauf
+ *      la pile morte sous SP d'entrée et les registres sauvés par le BIOS). En cas d'écart, l'état produit par
+ *      l'origine est remis et l'écart est noté. */
 #include "game.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <setjmp.h>
 
 extern const GameFn *const game_tables[];     /* src/game/liste.c */
 int game_on = 1, game_verify, rc_atomic, rc_no_override;
+/* --verifier-seulement : noms (séparés par des virgules) des seules fonctions à vérifier ; les autres tournent en
+ * version lisible sans vérification. Sert à vérifier les fonctions appelées seulement pendant l'appel vérifié d'une
+ * autre (là, tout le code appelé est celui d'origine) : verifier.sh fait une 2e passe pour elles. */
+const char *game_verify_only;
 #define MAGIC_RET 0xFFFFFFF0u                 /* adresse de retour des appels faits depuis le C */
 
 /* ------------------------------------------------------------------ table */
-typedef struct { const GameFn *f; u64 calls, ok, bad, orig_ins, orig_n; int io_bad, too_long; } GState;
+typedef struct { const GameFn *f; u64 calls, ok, bad, orig_ins, orig_n; int io_bad, too_long, noverif; u8 *seen; } GState;
+/* couverture : instructions de la fonction d'origine exécutées pendant ses appels vérifiés (seen[i] = mot i). Une
+ * branche jamais prise pendant le parcours de test n'est pas vérifiée : « couvert » le dit. */
+static GState *cov_g;
+static void cov_mark(u32 pc) {
+    GState *g = cov_g; u32 a = g->f->addr;
+    if (pc < a || pc >= a + 4 * g->f->nwords) return;
+    const u32 *m = rc_code_ptr(pc); if (!m) return;
+    for (u32 i = (pc - a) >> 2, k = 0; i < g->f->nwords && k < RC_MAXB; i++, k++, m++) {
+        g->seen[i] = 1;
+        if (rc_is_branch(*m)) { if (i + 1 < g->f->nwords) g->seen[i + 1] = 1; break; }
+        if (rc_is_term(*m)) break;
+    }
+}
 static GState *gs; static int ngs; static int *gh; static u32 ghmask;
 static u32 crc_t[256];
 static u32 crc_mem(const u8 *p, u32 n) {
@@ -32,6 +51,10 @@ static void game_init(void) {
     int k = 0;
     for (int t = 0; game_tables[t]; t++) for (const GameFn *f = game_tables[t]; f->fn; f++, k++) {
         gs[k].f = f;
+        if (game_verify_only) {
+            const char *p = game_verify_only; size_t l = strlen(f->name); gs[k].noverif = 1;
+            while (p && *p) { if (!strncmp(p, f->name, l) && (p[l] == ',' || !p[l])) { gs[k].noverif = 0; break; } p = strchr(p, ','); if (p) p++; }
+        }
         u32 h = ((f->addr >> 2) * 2654435761u) & ghmask; while (gh[h] >= 0) h = (h + 1) & ghmask; gh[h] = k;
     }
 }
@@ -56,7 +79,11 @@ void rc_dma_note(u32 a, u32 v) {
     if (ndma == capdma) dmalog = realloc(dmalog, (capdma = capdma ? capdma * 2 : 4096) * sizeof *dmalog);
     dmalog[ndma][0] = a; dmalog[ndma][1] = v; ndma++;
 }
+/* lecture du matériel par le C lisible (hors vérification) : le temps avance un peu et le matériel avec, pour qu'une
+ * boucle d'attente (fin d'un DMA, réponse du lecteur…) finisse comme dans le code d'origine */
+int game_in_c;
 u32 rc_io_read(u32 a, int size) {
+    if (game_in_c && !rc_io_mode && !rc_atomic) { P->cpu.cycles += 4 * (u64)cpu_cyc; hw_tick(); }
     if (rc_io_mode == 2) {
         if (iopos < nio && !iolog[iopos].wr && iolog[iopos].a == a && iolog[iopos].size == size) return iolog[iopos++].v;
         io_err = 1; return 0;
@@ -81,6 +108,10 @@ void rc_io_write(u32 a, u32 v, int size) {
 }
 
 /* ------------------------------------------------------------------ appels */
+/* version lisible en cours de vérification : budget de blocs, au-delà (boucle sur un matériel qui ne répond pas comme
+ * à l'origine…) on revient à verify() et l'appel compte comme un écart */
+static jmp_buf vjmp; static u64 vbudget;
+static inline void replay_tick(void) { if (rc_io_mode == 2 && vbudget-- == 0) longjmp(vjmp, 1); }
 static void run_until(u32 ret, u32 sp, u64 budget, int *over) {
     Cpu *c = &P->cpu;
     while (!(c->pc == ret && c->r[29] == sp)) {
@@ -89,25 +120,34 @@ static void run_until(u32 ret, u32 sp, u64 budget, int *over) {
         if (!rc_atomic) hw_tick();
     }
 }
-u32 game_call(u32 fn, int n, u32 a0, u32 a1, u32 a2, u32 a3) {
+/* ra = 0 : adresse de retour magique ; sinon celle du code d'origine (jal + 8), pour les fonctions qui la rangent en
+ * RAM : l'appel se termine quand le processeur y revient avec la pile d'avant l'appel */
+u32 game_call_ra(u32 ra, u32 fn, int n, u32 a0, u32 a1, u32 a2, u32 a3) {
     Cpu *c = &P->cpu;
     if (n > 0) c->r[4] = a0;
     if (n > 1) c->r[5] = a1;
     if (n > 2) c->r[6] = a2;
     if (n > 3) c->r[7] = a3;
-    c->r[31] = MAGIC_RET; c->pc = fn; c->next_pc = fn + 4;
+    u32 ret = ra ? ra : MAGIC_RET;
+    c->r[31] = ret; c->pc = fn; c->next_pc = fn + 4;
     u32 sp = c->r[29];
-    while (c->pc != MAGIC_RET) { cpu_block(); if (!rc_atomic) hw_tick(); }
+    int inc = game_in_c; game_in_c = 0;          /* code d'origine : le matériel avance entre les blocs */
+    if (ra) while (!(c->pc == ret && c->r[29] == sp)) { replay_tick(); cpu_block(); if (!rc_atomic) hw_tick(); }
+    else while (c->pc != MAGIC_RET) { replay_tick(); cpu_block(); if (!rc_atomic) hw_tick(); }
+    game_in_c = inc;
     if (c->r[29] != sp) fprintf(stderr, "game_call %08x : pile déplacée (%08x -> %08x)\n", fn, sp, c->r[29]);
     return c->r[2];
 }
+u32 game_call(u32 fn, int n, u32 a0, u32 a1, u32 a2, u32 a3) { return game_call_ra(0, fn, n, a0, a1, a2, a3); }
 /* instruction syscall (a0 = numéro : 1 EnterCriticalSection, 2 ExitCriticalSection…) : le gestionnaire du BIOS revient
  * à l'adresse qui suit, ici l'adresse de retour magique */
 u32 game_syscall(u32 a0) {
     Cpu *c = &P->cpu;
     c->r[4] = a0;
     c->cur_pc = MAGIC_RET - 4; cpu_exception(EXC_SYS, 0);
-    while (c->pc != MAGIC_RET) { cpu_block(); if (!rc_atomic) hw_tick(); }
+    int inc = game_in_c; game_in_c = 0;
+    while (c->pc != MAGIC_RET) { replay_tick(); cpu_block(); if (!rc_atomic) hw_tick(); }
+    game_in_c = inc;
     return c->r[2];
 }
 static void finish(GState *g, u32 ret) {
@@ -122,6 +162,15 @@ static u8 *snap0, *snap1; static u8 scr0[1024], scr1[1024];
 static void report(GState *g, const char *what) {
     if (g->bad++ < 3) fprintf(stderr, "LISIBLE %s (%08x) appel %llu : %s\n", g->f->name, g->f->addr, (unsigned long long)g->calls, what);
 }
+/* GTE comparé comme le programme peut le lire : VZ0..VZ2 et IR0..IR3 sur 16 bits signés, OTZ et SZ0..SZ3 sur 16 bits
+ * (la moitié haute d'un lwc2 dans VZ, souvent un reste de pile, n'est jamais visible) */
+static int gte_same(const Gte *a, const Gte *b) {
+    Gte x = *a, y = *b;
+    static const int s16r[] = { 1, 3, 5, 8, 9, 10, 11 }, u16r[] = { 7, 16, 17, 18, 19 };
+    for (int i = 0; i < 7; i++) { x.d[s16r[i]] = (u32)(s32)(s16)x.d[s16r[i]]; y.d[s16r[i]] = (u32)(s32)(s16)y.d[s16r[i]]; }
+    for (int i = 0; i < 5; i++) { x.d[u16r[i]] &= 0xffff; y.d[u16r[i]] &= 0xffff; }
+    return !memcmp(&x, &y, sizeof x);
+}
 static void verify(GState *g) {
     Cpu *c = &P->cpu;
     if (!snap0) { snap0 = malloc(RAM_SIZE); snap1 = malloc(RAM_SIZE); }
@@ -130,7 +179,10 @@ static void verify(GState *g) {
     /* 1. code d'origine, d'un bloc */
     int over = 0; nio = 0; ndma = 0; io_err = 0;
     rc_atomic = 1; rc_no_override++; rc_io_mode = 1;
+    if (!g->seen) g->seen = calloc(g->f->nwords, 1);
+    cov_g = g;
     run_until(ret, sp0, 20000000, &over);
+    cov_g = 0;
     rc_io_mode = 0; rc_no_override--; rc_atomic = 0;
     if (over) {                                   /* trop long (attente ?) : on laisse l'origine finir normalement */
         g->too_long = 1; fprintf(stderr, "LISIBLE %s : origine trop longue, pas vérifiée\n", g->f->name); return;
@@ -140,7 +192,14 @@ static void verify(GState *g) {
     g->orig_ins += (c1.cycles - c0.cycles) / (cpu_cyc ? cpu_cyc : 1); g->orig_n++;
     /* 2. retour à l'entrée, version lisible avec le matériel rejoué */
     *c = c0; P->gte = g0; memcpy(P->ram, snap0, RAM_SIZE); memcpy(P->scratch, scr0, 1024);
-    rc_atomic = 1; rc_no_override++; rc_io_mode = 2; iopos = 0;
+    int nov = rc_no_override;
+    rc_atomic = 1; rc_no_override++; rc_io_mode = 2; iopos = 0; vbudget = 20000000;
+    if (setjmp(vjmp)) {
+        rc_io_mode = 0; rc_no_override = nov; rc_atomic = 0;
+        report(g, "version lisible trop longue (boucle ?)");
+        *c = c1; P->gte = g1; memcpy(P->ram, snap1, RAM_SIZE); memcpy(P->scratch, scr1, 1024);
+        return;
+    }
     g->f->fn();
     rc_io_mode = 0; rc_no_override--; rc_atomic = 0;
     finish(g, ret);
@@ -149,19 +208,26 @@ static void verify(GState *g) {
     if (c1.load_reg) { c1.r[c1.load_reg] = c1.load_val; c1.load_reg = 0; }
     for (int r = 1; r < 32 && !msg[0]; r++) {
         if (r == 26 || r == 27) continue;                     /* k0, k1 : noyau */
-        int must = ((g->f->out >> r) & 1) || c1.r[r] == c0.r[r] || r == 29 || r == 31;
+        /* registres temporaires (at, v0, v1, a0..a3, t0..t9 : perdus à chaque appel pour le compilateur) : comparés
+         * seulement s'ils sont déclarés en sortie ; les autres (s0..s8, gp) : rendus intacts s'ils l'étaient */
+        int temp = r <= 15 || r == 24 || r == 25;
+        int must = ((g->f->out >> r) & 1) || (!temp && c1.r[r] == c0.r[r]) || r == 29 || r == 31;
         if (must && c->r[r] != c1.r[r]) snprintf(msg, sizeof msg, "registre %d : %08x au lieu de %08x", r, c->r[r], c1.r[r]);
     }
     if (!msg[0] && c->pc != c1.pc) snprintf(msg, sizeof msg, "retour %08x au lieu de %08x", c->pc, c1.pc);
     if (!msg[0] && (io_err || iopos != nio)) snprintf(msg, sizeof msg, "accès au matériel différents (%d/%d rejoués)", iopos, nio);
-    if (!msg[0] && memcmp(&P->gte, &g1, sizeof g1)) snprintf(msg, sizeof msg, "état du GTE différent");
+    if (!msg[0] && !gte_same(&P->gte, &g1)) snprintf(msg, sizeof msg, "état du GTE différent");
     if (!msg[0]) {
         u32 dead_lo = 0, dead_hi = 0, sp_p = sp0 & 0x1fffffff;
         if (sp_p < 0x800000) { dead_hi = sp_p & (RAM_SIZE - 1); dead_lo = dead_hi > 0x4000 ? dead_hi - 0x4000 : 0; }
+        /* registres sauvés par le BIOS à chaque exception (appel système, interruption) dans le bloc du fil courant
+         * (TCB : *(*(0x108)), 0xC0 octets) : réécrits à la suivante, jamais relus ; le C lisible n'a pas les mêmes
+         * registres de travail que l'origine au moment de l'appel système */
+        u32 tcb = rd32(rd32(0x80000108u)) & (RAM_SIZE - 1);
         for (u32 a = 0; a < RAM_SIZE; a += 4096) {
             if (!memcmp(P->ram + a, snap1 + a, 4096)) continue;
             for (u32 b = a; b < a + 4096; b++)
-                if (P->ram[b] != snap1[b] && !(b >= dead_lo && b < dead_hi)) {
+                if (P->ram[b] != snap1[b] && !(b >= dead_lo && b < dead_hi) && !(b >= tcb && b < tcb + 0xC0)) {
                     snprintf(msg, sizeof msg, "RAM %08x : %02x au lieu de %02x", 0x80000000u | b, P->ram[b], snap1[b]); break;
                 }
             if (msg[0]) break;
@@ -214,6 +280,7 @@ void game_cover_save(const char *path) {
 /* au début d'un bloc (recomp.c) : 1 si une fonction lisible a pris l'appel */
 static u8 gbits[8192];                       /* filtre rapide : adresses qui ont peut-être une fonction lisible */
 int game_try(u32 pc) {
+    if (cov_g) cov_mark(pc);
     if (game_covering && !rc_no_override) cover(pc);
     if (!game_on || rc_no_override) return 0;
     if (!gs) { game_init(); for (int i = 0; i < ngs; i++) { u32 k = (gs[i].f->addr >> 2) & 0xffff; gbits[k >> 3] |= 1 << (k & 7); } }
@@ -221,9 +288,13 @@ int game_try(u32 pc) {
     GState *g = game_find(pc); if (!g) return 0;
     Cpu *c = &P->cpu;
     g->calls++;
-    if (game_verify && !g->too_long && g->ok + g->bad < VERIFY_K) { verify(g); return 1; }
+    /* appels vérifiés : les VERIFY_K premiers, puis un sur 64 (jusqu'à 3 VERIFY_K) pour voir d'autres situations */
+    if (game_verify && !g->noverif && !g->too_long &&
+        (g->ok + g->bad < VERIFY_K || (g->calls % 64 == 0 && g->ok + g->bad < 3 * VERIFY_K))) { verify(g); return 1; }
     u32 ret = c->r[31];
+    int inc = game_in_c; game_in_c = 1;
     g->f->fn();
+    game_in_c = inc;
     finish(g, ret);
     return 1;
 }
@@ -234,10 +305,12 @@ void game_report(void) {
     for (int i = 0; i < ngs; i++) {
         GState *g = &gs[i];
         if (g->calls) used++;
-        if (game_verify)
-            fprintf(stderr, "  %-28s %08x  appels %8llu  vérifiés %3llu  écarts %llu%s  origine %.0f instr./appel (déclaré %u)\n", g->f->name, g->f->addr,
+        if (game_verify && !g->noverif) {
+            u32 nseen = 0; if (g->seen) for (u32 k = 0; k < g->f->nwords; k++) nseen += g->seen[k];
+            fprintf(stderr, "  %-28s %08x  appels %8llu  vérifiés %3llu  écarts %llu%s  origine %.0f instr./appel (déclaré %u)  couvert %u%%\n", g->f->name, g->f->addr,
                     (unsigned long long)g->calls, (unsigned long long)g->ok, (unsigned long long)g->bad, g->too_long ? "  (trop longue)" : "",
-                    g->orig_n ? (double)g->orig_ins / g->orig_n : 0.0, g->f->cost);
+                    g->orig_n ? (double)g->orig_ins / g->orig_n : 0.0, g->f->cost, nseen * 100 / g->f->nwords);
+        }
     }
     fprintf(stderr, "fonctions lisibles : %d, appelées : %d\n", ngs, used);
 }
