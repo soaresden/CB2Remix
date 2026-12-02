@@ -94,17 +94,18 @@ static void matrix(int base, s16 m[3][3]) {
  * À chaque projection, on garde la position d'écran exacte (avant l'arrondi à l'entier) dans une table indexée par le
  * mot SXY produit. Quand ce mot arrive au GPU comme sommet de polygone, le GPU reprend la position exacte : les
  * polygones ne « tremblent » plus d'un pixel à l'autre. Une entrée ne sert que pendant 2 images. */
-typedef struct { u32 key, frame; float x, y; } PrecV;
-#define PC_BITS 15
-static PrecV pc[1 << PC_BITS];
-static u32 pc_slot(u32 k) { return (k * 2654435761u) >> (32 - PC_BITS); }
+typedef struct { u32 key, frame; float x, y, z; } PrecV;   /* z : profondeur (SZ exact), pour la perspective */
+#define PC_BITS 16                 /* 65536 cases de 4 places */
+static PrecV pc[(1 << PC_BITS) * 4];
+static PrecV *pc_set(u32 k) { return &pc[((k * 2654435761u) >> (32 - PC_BITS)) * 4]; }
 u32 gte_prec_lookups, gte_prec_hits;
 
-int gte_precise(u32 word, float *x, float *y) {
+int gte_precise(u32 word, float *x, float *y, float *z) {
     gte_prec_lookups++;
-    const PrecV *e = &pc[pc_slot(word)];
-    if (e->key != word || P->frames - e->frame > 2) return 0;
-    *x = e->x; *y = e->y; gte_prec_hits++;
+    const PrecV *b = pc_set(word), *e = 0;
+    for (int i = 0; i < 4; i++) if (b[i].key == word) { e = &b[i]; break; }
+    if (!e || P->frames - e->frame > 2) return 0;
+    *x = e->x; *y = e->y; *z = e->z; gte_prec_hits++;
     return 1;
 }
 
@@ -120,8 +121,9 @@ static void prec_store(const s64 full[3], int ir_lo) {
     if (x < -0x400) x = -0x400; if (x > 0x3ff) x = 0x3ff; if (y < -0x400) y = -0x400; if (y > 0x3ff) y = 0x3ff;
     /* garde-fou : la valeur exacte doit tomber près de l'entier calculé par le matériel */
     if (x < xi - 1 || x > xi + 2 || y < yi - 1 || y > yi + 2) return;
-    PrecV *e = &pc[pc_slot(key)];
-    e->key = key; e->frame = P->frames; e->x = (float)x; e->y = (float)y;
+    PrecV *b = pc_set(key), *e = &b[0];      /* même mot, sinon la place la plus ancienne */
+    for (int i = 0; i < 4; i++) { if (b[i].key == key) { e = &b[i]; break; } if (b[i].frame < e->frame) e = &b[i]; }
+    e->key = key; e->frame = P->frames; e->x = (float)x; e->y = (float)y; e->z = (float)z;
 }
 
 static void rtp(int i, int last) {

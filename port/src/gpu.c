@@ -152,13 +152,13 @@ static inline int shade(const RState *s, int dx, int dy, int r, int g, int b, in
 
 /* ------------------------------------------------------------------ primitives (triangles et rectangles) */
 #define FP 256                        /* sommets des polygones en 1/256 de pixel */
-typedef struct { int x, y, r, g, b, u, v; int fx, fy; } Vtx;   /* x, y entiers ; fx, fy en 1/FP */
-int gpu_subpixel = 1;
+typedef struct { int x, y, r, g, b, u, v; int fx, fy; float z; } Vtx;   /* x, y entiers ; fx, fy en 1/FP ; z profondeur (0 : inconnue) */
+int gpu_subpixel = 1, gpu_perspective = 1;
 typedef struct {
     int kind;                         /* 0 triangle, 1 rectangle */
     RState st;
     Vtx v[3]; int bias[3];            /* triangle : sens direct, règle haut-gauche */
-    int gouraud, textured, raw, semi, dth;
+    int gouraud, textured, raw, semi, dth, persp;   /* persp : textures corrigées en perspective */
     int minx, miny, maxx, maxy;
     int w, h, flipx, flipy;           /* rectangle : v[0] = coin, couleur, UV */
 } Prim;
@@ -189,13 +189,25 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
                  (x0 - x2) * (py - y2) - (y0 - y2) * (px - x2),
                  (x1 - x0) * (py - y0) - (y1 - y0) * (px - x0) };
     double inv = 1.0 / (double)(w[0] + w[1] + w[2]);   /* = aire (constante) */
-    double at[5][3]; int na = 0;
+    double at[6][3]; int na = 0;
     if (gouraud) for (int k = 0; k < 3; k++) {
         double a0 = k == 0 ? p0->r : k == 1 ? p0->g : p0->b, a1 = k == 0 ? p1->r : k == 1 ? p1->g : p1->b, a2 = k == 0 ? p2->r : k == 1 ? p2->g : p2->b;
         at[na][0] = (w[0] * a0 + w[1] * a1 + w[2] * a2) * inv; at[na][1] = (A[0] * a0 + A[1] * a1 + A[2] * a2) * inv; at[na][2] = (B[0] * a0 + B[1] * a1 + B[2] * a2) * inv; na++;
     }
-    int ia_u = na;
-    if (textured) for (int k = 0; k < 2; k++) {
+    int ia_u = na, persp = textured && p->persp;
+    double umin = 0, umax = 0, vmin = 0, vmax = 0;
+    if (persp) {
+        /* perspective : on interpole 1/z, u/z et v/z (linéaires à l'écran), puis u = (u/z) / (1/z) à chaque pixel */
+        double q[3] = { 1.0 / p0->z, 1.0 / p1->z, 1.0 / p2->z };
+        for (int k = 0; k < 3; k++) {
+            double a0 = q[0], a1 = q[1], a2 = q[2];
+            if (k == 1) { a0 *= p0->u; a1 *= p1->u; a2 *= p2->u; } else if (k == 2) { a0 *= p0->v; a1 *= p1->v; a2 *= p2->v; }
+            at[na][0] = (w[0] * a0 + w[1] * a1 + w[2] * a2) * inv; at[na][1] = (A[0] * a0 + A[1] * a1 + A[2] * a2) * inv; at[na][2] = (B[0] * a0 + B[1] * a1 + B[2] * a2) * inv; na++;
+        }
+        /* les UV restent dans ceux du triangle (pas de débord sur les textures voisines de la page) */
+        umin = umax = p0->u; vmin = vmax = p0->v;
+        for (int i = 1; i < 3; i++) { const Vtx *q2 = &p->v[i]; if (q2->u < umin) umin = q2->u; if (q2->u > umax) umax = q2->u; if (q2->v < vmin) vmin = q2->v; if (q2->v > vmax) vmax = q2->v; }
+    } else if (textured) for (int k = 0; k < 2; k++) {
         double a0 = k ? p0->v : p0->u, a1 = k ? p1->v : p1->u, a2 = k ? p2->v : p2->u;
         at[na][0] = (w[0] * a0 + w[1] * a1 + w[2] * a2) * inv + 0.0001; at[na][1] = (A[0] * a0 + A[1] * a1 + A[2] * a2) * inv; at[na][2] = (B[0] * a0 + B[1] * a1 + B[2] * a2) * inv; na++;
     }
@@ -210,14 +222,18 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
                 else if (c < 0) empty = 1;
             }
             if (!empty && xl <= xr) {
-                double val[5], dx = xl - X1;
+                double val[6], dx = xl - X1;
                 for (int k = 0; k < na; k++) val[k] = at[k][0] + at[k][1] * dx;
                 u16 *d = buf + (size_t)Y * stride + xl;
                 int ny = Y / S, nx = xl / S, sub = xl % S;
                 for (int X = xl; X <= xr; X++, d++) {
                     int r = fr, g = fg, b = fb, u = 0, v = 0;
                     if (gouraud) { r = (int)val[0]; g = (int)val[1]; b = (int)val[2]; }
-                    if (textured) { u = (int)val[ia_u]; v = (int)val[ia_u + 1]; }
+                    if (persp) {
+                        double iq = 1.0 / val[ia_u], fu = val[ia_u + 1] * iq + 0.0001, fv = val[ia_u + 2] * iq + 0.0001;
+                        fu = fu < umin ? umin : fu > umax ? umax : fu; fv = fv < vmin ? vmin : fv > vmax ? vmax : fv;
+                        u = (int)fu; v = (int)fv;
+                    } else if (textured) { u = (int)val[ia_u]; v = (int)val[ia_u + 1]; }
                     u16 c; int sm;
                     if (shade(s, nx, ny, r, g, b, u, v, textured, raw, semi, dth, &c, &sm)) plot(s, d, c, sm);
                     for (int k = 0; k < na; k++) val[k] += at[k][1];
@@ -339,19 +355,23 @@ static void tri(Vtx v0, Vtx v1, Vtx v2, int gouraud, int textured, int raw, int 
     p.v[0] = v0; p.v[1] = v1; p.v[2] = v2;
     p.gouraud = gouraud; p.textured = textured; p.raw = raw; p.semi = semi;
     p.dth = dither && (gouraud || (textured && !raw));
+    p.persp = textured && gpu_perspective && v0.z > 0 && v1.z > 0 && v2.z > 0;
     rstate(&p.st);
     submit(&p);
 }
 
 static inline int sx11(u32 v) { return ((s32)(v << 21)) >> 21; }
-static void vtx_xy(Vtx *v, u32 w) { v->x = sx11(w) + off_x; v->y = sx11(w >> 16) + off_y; v->fx = v->x * FP; v->fy = v->y * FP; }
+static void vtx_xy(Vtx *v, u32 w) { v->x = sx11(w) + off_x; v->y = sx11(w >> 16) + off_y; v->fx = v->x * FP; v->fy = v->y * FP; v->z = 0; }
 /* sommet de polygone : position exacte si elle vient d'une projection du GTE */
 static void vtx_poly(Vtx *v, u32 w) {
     vtx_xy(v, w);
-    float x, y;
-    if (gpu_subpixel && gte_precise(w, &x, &y)) {
-        v->fx = (int)((x + off_x) * FP + (x + off_x >= 0 ? 0.5f : -0.5f));
-        v->fy = (int)((y + off_y) * FP + (y + off_y >= 0 ? 0.5f : -0.5f));
+    float x, y, z;
+    if ((gpu_subpixel || gpu_perspective) && gte_precise(w, &x, &y, &z)) {
+        if (gpu_subpixel) {
+            v->fx = (int)((x + off_x) * FP + (x + off_x >= 0 ? 0.5f : -0.5f));
+            v->fy = (int)((y + off_y) * FP + (y + off_y >= 0 ? 0.5f : -0.5f));
+        }
+        v->z = z >= 1 ? z : 0;
     }
 }
 
@@ -373,6 +393,8 @@ static void poly(void) {
     }
     if (tex) { pg_x = tex_x; pg_y = tex_y; pg_depth = tex_depth; }
     if (tex && raw) { for (int i = 0; i < n; i++) v[i].r = v[i].g = v[i].b = 128; }
+    /* perspective : tout le quadrilatère ou rien (sinon la texture casse le long de la diagonale) */
+    for (int i = 0; i < n; i++) if (v[i].z <= 0) { for (int j = 0; j < n; j++) v[j].z = 0; break; }
     tri(v[0], v[1], v[2], gour, tex, raw, semi);
     if (quad) tri(v[1], v[2], v[3], gour, tex, raw, semi);
 }
@@ -396,7 +418,7 @@ static void line_seg(Vtx a, Vtx b, int gour, int semi) {
 static void rect(void) {
     u32 c0 = cmd[0];
     int size = (c0 >> 27) & 3, tex = (c0 >> 26) & 1, semi = (c0 >> 25) & 1, raw = (c0 >> 24) & 1;
-    Prim p; p.kind = 1;
+    Prim p; p.kind = 1; p.persp = 0;
     int k = 1; vtx_xy(&p.v[0], cmd[k++]);
     p.v[0].u = p.v[0].v = 0;
     if (tex) { u32 t = cmd[k++]; p.v[0].u = t & 0xff; p.v[0].v = (t >> 8) & 0xff; clut_x = ((t >> 16) & 0x3f) * 16; clut_y = (t >> 22) & 0x1ff; pg_x = tex_x; pg_y = tex_y; pg_depth = tex_depth; }
