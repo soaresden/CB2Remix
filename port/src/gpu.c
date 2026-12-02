@@ -152,15 +152,16 @@ static inline int shade(const RState *s, int dx, int dy, int r, int g, int b, in
 
 /* ------------------------------------------------------------------ primitives (triangles et rectangles) */
 #define FP 256                        /* sommets des polygones en 1/256 de pixel */
-typedef struct { int x, y, r, g, b, u, v; int fx, fy; float z; } Vtx;   /* x, y entiers ; fx, fy en 1/FP ; z profondeur (0 : inconnue) */
+typedef struct { int x, y, r, g, b, u, v; int fx, fy; float z; u32 id; } Vtx;   /* x, y entiers ; fx, fy en 1/FP ; z profondeur (0 : inconnue) ; id : identité du sommet (0 : aucune) */
 int gpu_subpixel = 1, gpu_perspective = 1;
+u32 gpu_flips;                    /* changements de l'image affichée (images réellement dessinées par le jeu) */
 typedef struct {
-    int kind;                         /* 0 triangle, 1 rectangle */
+    int kind;                         /* 0 triangle, 1 rectangle, 2 remplissage */
     RState st;
     Vtx v[3]; int bias[3];            /* triangle : sens direct, règle haut-gauche */
     int gouraud, textured, raw, semi, dth, persp;   /* persp : textures corrigées en perspective */
     int minx, miny, maxx, maxy;
-    int w, h, flipx, flipy;           /* rectangle : v[0] = coin, couleur, UV */
+    int w, h, flipx, flipy, col;      /* rectangle : v[0] = coin, couleur, UV ; remplissage : col */
 } Prim;
 
 /* la ligne Y de la cible appartient-elle à ce cœur ? (bandes de 8 lignes entrelacées) */
@@ -259,35 +260,53 @@ static void rect_target(u16 *buf, int stride, int S, const Prim *p, int t, int N
         for (int nx = nx1; nx <= nx2; nx++, d += S) {
             int dx = nx - o->x, uu = p->flipx ? o->u - dx : o->u + dx;
             u16 c; int sm;
-            if (!shade(s, nx, ny, o->r, o->g, o->b, uu, vv, p->textured, p->raw, p->semi, 0, &c, &sm)) continue;
+            if (!shade(s, nx, ny, o->r, o->g, o->b, uu, vv, p->textured, p->raw, p->semi, p->dth, &c, &sm)) continue;
             for (int i = 0; i < S; i++) plot(s, d + i, c, sm);
         }
     }
 }
 
-static void draw_prim(u16 *buf, int stride, int S, const Prim *p, int t, int N) {
-    if (p->kind == 0) tri_target(buf, stride, S, p, t, N); else rect_target(buf, stride, S, p, t, N);
+/* Remplissage (commande 02h) : ignore zone de dessin et masque ; coordonnées repliées sur la mémoire vidéo. */
+static void fill_target(u16 *buf, int stride, int S, const Prim *p, int t, int N) {
+    int x = p->v[0].x, y = p->v[0].y; u16 col = (u16)p->col;
+    for (int j = 0; j < p->h; j++) {
+        int ny = (y + j) & 511;
+        for (int b = 0; b < S; b++) {
+            int Y = ny * S + b; if (!OWN(Y)) continue;
+            u16 *row = buf + (size_t)Y * stride;
+            for (int i = 0; i < p->w; i++) { int nx = (x + i) & 1023; for (int a = 0; a < S; a++) row[nx * S + a] = col; }
+        }
+    }
 }
 
-/* ------------------------------------------------------------------ lot de primitives pour la mémoire agrandie */
+static void draw_prim(u16 *buf, int stride, int S, const Prim *p, int t, int N) {
+    switch (p->kind) {
+    case 0: tri_target(buf, stride, S, p, t, N); break;
+    case 1: rect_target(buf, stride, S, p, t, N); break;
+    default: fill_target(buf, stride, S, p, t, N); break;
+    }
+}
+
+/* ------------------------------------------------------------------ rendu d'une liste de primitives sur plusieurs cœurs */
 static Prim *batch; static int nbatch, batch_cap;
 static int nthreads = 1;
+static const Prim *run_list; static int run_n; static u16 *run_buf;
 
-static void batch_run(int t, int N) { for (int i = 0; i < nbatch; i++) draw_prim(gpu_hvram, HSTRIDE, gpu_scale, &batch[i], t, N); }
+static void run_part(int t, int N) { for (int i = 0; i < run_n; i++) draw_prim(run_buf, HSTRIDE, gpu_scale, &run_list[i], t, N); }
 
 #ifdef _WIN32
 #include <windows.h>
-static HANDLE wk_go[16], wk_done[16];
+static HANDLE wk_go[16], wk_done[16];   /* au plus 15 cœurs : le principal + 14 aides */
 static DWORD WINAPI worker(LPVOID arg) {
     int t = (int)(intptr_t)arg;
-    for (;;) { WaitForSingleObject(wk_go[t], INFINITE); batch_run(t, nthreads); SetEvent(wk_done[t]); }
+    for (;;) { WaitForSingleObject(wk_go[t], INFINITE); run_part(t, nthreads); SetEvent(wk_done[t]); }
     return 0;
 }
 static void threads_start(void) {
     static int started; if (started) return; started = 1;
     SYSTEM_INFO si; GetSystemInfo(&si);
     int n = (int)si.dwNumberOfProcessors - 1;           /* un cœur reste au processeur émulé */
-    if (n > 8) n = 8; if (n < 1) n = 1;
+    if (n > 15) n = 15; if (n < 1) n = 1;
     for (int i = 1; i < n; i++) {
         wk_go[i] = CreateEvent(0, FALSE, FALSE, 0); wk_done[i] = CreateEvent(0, FALSE, FALSE, 0);
         if (!CreateThread(0, 0, worker, (LPVOID)(intptr_t)i, 0, 0)) { n = i; break; }
@@ -298,25 +317,169 @@ static void threads_start(void) {
 static void threads_start(void) {}
 #endif
 
-/* dessine le lot en attente dans la mémoire agrandie (le processeur émulé attend : aucune course) */
+/* dessine la liste dans une mémoire à l'échelle gpu_scale (le processeur émulé attend : aucune course) */
+static void render_list(const Prim *list, int n, u16 *buf) {
+    if (!n || !buf) return;
+    run_list = list; run_n = n; run_buf = buf;
+#ifdef _WIN32
+    if (nthreads > 1) {
+        for (int i = 1; i < nthreads; i++) SetEvent(wk_go[i]);
+        run_part(0, nthreads);
+        WaitForMultipleObjects(nthreads - 1, wk_done + 1, TRUE, INFINITE);
+        return;
+    }
+#endif
+    run_part(0, 1);
+}
+
+/* dessine le lot en attente dans la mémoire agrandie */
 void gpu_flush(void) {
     if (!nbatch) return;
-    if (gpu_hvram) {
-#ifdef _WIN32
-        if (nthreads > 1) {
-            for (int i = 1; i < nthreads; i++) SetEvent(wk_go[i]);
-            batch_run(0, nthreads);
-            WaitForMultipleObjects(nthreads - 1, wk_done + 1, TRUE, INFINITE);
-        } else
-#endif
-        batch_run(0, 1);
-    }
+    if (gpu_hvram) render_list(batch, nbatch, gpu_hvram);
     nbatch = 0;
 }
 
-/* dessine tout de suite à l'origine, et met en attente pour la mémoire agrandie */
+/* ------------------------------------------------------------------ images enregistrées, pour l'interpolation
+ * Chaque image du jeu (de l'apparition d'une image à la suivante) est gardée sous forme de liste de primitives, avec
+ * l'identité de chaque sommet venu du GTE. L'affichage redessine la dernière image en faisant glisser chaque sommet
+ * depuis sa position dans l'image précédente : alpha = 0 donne l'image précédente, 1 la dernière. */
+int gpu_interp;                       /* 1 : enregistrer les images du jeu */
+int gpu_interp_display;               /* 1 : l'affichage redessine les images (inutile de les dessiner deux fois) */
+typedef struct { u32 id, gen; int fx, fy; float z; } PosE;
+#define PM_SIZE (1 << 15)
+typedef struct {
+    Prim *p; int n, cap;
+    int ok;                           /* 0 : transferts dans la zone de dessin pendant l'image, pas d'interpolation */
+    int dx, dy;                       /* coin de l'image affichée */
+    u32 shown;                        /* VBlank où elle est devenue visible */
+    PosE *pm; u32 gen;                /* position de chaque sommet identifié */
+} Rec;
+static Rec recs[3];
+static int r_cur, r_last = -1, r_prev = -1;
+u16 *gpu_ivram; static int iv_scale;
+static Prim *ilist; static int icap;
+
+static void rec_add(const Prim *p) {
+    Rec *r = &recs[r_cur];
+    if (r->n == r->cap) {
+        int nc = r->cap ? r->cap * 2 : 8192; Prim *np = realloc(r->p, sizeof *np * nc);
+        if (!np) { r->ok = 0; return; }
+        r->p = np; r->cap = nc;
+    }
+    r->p[r->n++] = *p;
+}
+
+static PosE *pm_find(Rec *r, u32 id) {
+    if (!r->pm) return 0;
+    for (u32 h = (id * 2654435761u) >> 17, j = 0; j < 64; j++, h = (h + 1) & (PM_SIZE - 1)) {
+        PosE *e = &r->pm[h];
+        if (e->gen != r->gen) return 0;
+        if (e->id == id) return e;
+    }
+    return 0;
+}
+/* positions gardées relativement au coin de l'image (les deux images du double tampon sont à des endroits différents) */
+static void pm_put(Rec *r, const Vtx *v) {
+    for (u32 h = (v->id * 2654435761u) >> 17, j = 0; j < 64; j++, h = (h + 1) & (PM_SIZE - 1)) {
+        PosE *e = &r->pm[h];
+        if (e->gen != r->gen) { e->gen = r->gen; e->id = v->id; e->fx = v->fx - r->dx * FP; e->fy = v->fy - r->dy * FP; e->z = v->z; return; }
+        if (e->id == v->id) return;
+    }
+}
+
+/* nouvelle image visible (GP1(05) a changé) : l'image en cours d'enregistrement est complète */
+static void rec_flip(int dx, int dy) {
+    if (!gpu_interp) return;
+    Rec *r = &recs[r_cur];
+    r->dx = dx; r->dy = dy; r->shown = P->frames;
+    if (!r->pm) r->pm = calloc(PM_SIZE, sizeof *r->pm);
+    if (r->pm) {
+        r->gen++;
+        for (int i = 0; i < r->n; i++) if (r->p[i].kind == 0) for (int k = 0; k < 3; k++) if (r->p[i].v[k].id) pm_put(r, &r->p[i].v[k]);
+    }
+    /* l'image agrandie de cette image du jeu sera redessinée par l'interpolation : on ne la dessine pas ici */
+    if (gpu_interp_display && r->ok) nbatch = 0; else gpu_flush();
+    r_prev = r_last; r_last = r_cur;
+    for (int i = 0; i < 3; i++) if (i != r_last && i != r_prev) { r_cur = i; break; }
+    recs[r_cur].n = 0; recs[r_cur].ok = 1;
+}
+
+/* transfert qui touche la zone de dessin : l'image en cours ne pourra pas être redessinée telle quelle */
+static void rec_vram_write(int x, int y, int w, int h) {
+    if (!gpu_interp) return;
+    if (x <= da_x2 && x + w - 1 >= da_x1 && y <= da_y2 && y + h - 1 >= da_y1) recs[r_cur].ok = 0;
+}
+
+/* 1 si les deux dernières images permettent l'interpolation (*shown = VBlank d'apparition de la dernière,
+ * *dt = écart avec la précédente), 2 si seule la dernière peut être redessinée telle quelle, 0 sinon */
+int gpu_interp_info(u32 *shown, u32 *dt) {
+    if (!gpu_interp || r_last < 0) return 0;
+    Rec *L = &recs[r_last];
+    if (!L->ok || !L->n || !L->pm) return 0;
+    *shown = L->shown; *dt = 1;
+    if (r_prev < 0 || !recs[r_prev].pm) return 2;
+    u32 d = L->shown - recs[r_prev].shown;
+    if (d < 1 || d > 4) return 2;
+    *dt = d;
+    return 1;
+}
+
+static int tri_setup(Prim *p);
+
+/* redessine la dernière image à l'instant alpha (0 : image précédente, 1 : dernière) dans gpu_ivram ;
+ * *dx, *dy : coin de l'image affichée */
+int gpu_interp_render(double alpha, int *dx, int *dy) {
+    if (r_last < 0) return 0;
+    Rec *L = &recs[r_last], *Pv = r_prev >= 0 ? &recs[r_prev] : 0;
+    int S = gpu_scale;
+    if (!gpu_ivram || iv_scale != S) {
+        free(gpu_ivram); gpu_ivram = calloc((size_t)1024 * S * 512 * S, 2); iv_scale = S;
+        if (!gpu_ivram) return 0;
+        threads_start();
+    }
+    if (icap < L->n) { Prim *np = realloc(ilist, sizeof *np * L->n); if (!np) return 0; ilist = np; icap = L->n; }
+    if (alpha < 0) alpha = 0; if (alpha > 1) alpha = 1;
+    /* changement de plan : la plupart des sommets sautent loin, on ne fait pas glisser */
+    int matched = 0, nfar = 0, ox = L->dx * FP, oy = L->dy * FP;
+    if (Pv) for (int i = 0; i < L->n; i++) if (L->p[i].kind == 0) for (int k = 0; k < 3; k++) {
+        const Vtx *v = &L->p[i].v[k]; PosE *e;
+        if (v->id && (e = pm_find(Pv, v->id))) { matched++; if (abs(v->fx - ox - e->fx) > 48 * FP || abs(v->fy - oy - e->fy) > 48 * FP) nfar++; }
+    }
+    double back = (matched && nfar * 10 < matched * 4) ? 1 - alpha : 0;   /* part du chemin à remonter */
+    int n = 0;
+    for (int i = 0; i < L->n; i++) {
+        Prim q = L->p[i];
+        if (q.kind == 0 && back > 0) {
+            double d[3][3]; int ok[3], nok = 0; double sx = 0, sy = 0, sz = 0; int nz = 0;
+            for (int k = 0; k < 3; k++) {
+                const Vtx *v = &q.v[k]; PosE *e = v->id ? pm_find(Pv, v->id) : 0;
+                ok[k] = 0;
+                if (e && abs(v->fx - ox - e->fx) < 256 * FP && abs(v->fy - oy - e->fy) < 256 * FP) {
+                    d[k][0] = v->fx - ox - e->fx; d[k][1] = v->fy - oy - e->fy; d[k][2] = (v->z > 0 && e->z > 0) ? v->z - e->z : 0;
+                    ok[k] = 1; nok++; sx += d[k][0]; sy += d[k][1]; if (d[k][2] != 0) { sz += d[k][2]; nz++; }
+                }
+            }
+            if (nok) {
+                for (int k = 0; k < 3; k++) {
+                    if (!ok[k]) { d[k][0] = sx / nok; d[k][1] = sy / nok; d[k][2] = nz ? sz / nz : 0; }
+                    Vtx *v = &q.v[k];
+                    v->fx = (int)(v->fx - back * d[k][0] + 0.5); v->fy = (int)(v->fy - back * d[k][1] + 0.5);
+                    if (v->z > 0) { float z = (float)(v->z - back * d[k][2]); v->z = z >= 1 ? z : v->z; }
+                }
+                if (!tri_setup(&q)) continue;
+            }
+        }
+        ilist[n++] = q;
+    }
+    render_list(ilist, n, gpu_ivram);
+    *dx = L->dx; *dy = L->dy;
+    return 1;
+}
+
+/* dessine tout de suite à l'origine, met en attente pour la mémoire agrandie, et enregistre pour l'interpolation */
 static void submit(Prim *p) {
     draw_prim(vram_buf, 1024, 1, p, 0, 1);
+    if (gpu_interp) rec_add(p);
     if (!gpu_hvram) return;
     if (nbatch == batch_cap) {
         gpu_flush();
@@ -325,14 +488,22 @@ static void submit(Prim *p) {
     batch[nbatch++] = *p;
 }
 
-/* point isolé (lignes) : dessiné tel quel, et en bloc S x S dans la mémoire agrandie */
 static inline int clip_ok(int x, int y) { return x >= da_x1 && x <= da_x2 && y >= da_y1 && y <= da_y2; }
-static void put(const RState *s, int x, int y, u16 c, int semi) {
-    plot(s, &VR(x, y), c, semi);
-    if (gpu_hvram) {
-        int S = gpu_scale, st = HSTRIDE; u16 *p = HP(x, y);
-        for (int j = 0; j < S; j++, p += st) for (int i = 0; i < S; i++) plot(s, p + i, c, semi);
-    }
+
+/* orientation, boîte et règle haut-gauche d'un triangle (sommets fx, fy) ; 0 si plat */
+static int tri_setup(Prim *p) {
+    Vtx *v0 = &p->v[0], *v1 = &p->v[1], *v2 = &p->v[2];
+    s64 area = (s64)(v1->fx - v0->fx) * (v2->fy - v0->fy) - (s64)(v1->fy - v0->fy) * (v2->fx - v0->fx);
+    if (area == 0) return 0;
+    if (area < 0) { Vtx t = *v1; *v1 = *v2; *v2 = t; }
+    int fx1 = v0->fx, fx2 = v0->fx, fy1 = v0->fy, fy2 = v0->fy;
+    for (int i = 1; i < 3; i++) { const Vtx *q = &p->v[i]; if (q->fx < fx1) fx1 = q->fx; if (q->fx > fx2) fx2 = q->fx; if (q->fy < fy1) fy1 = q->fy; if (q->fy > fy2) fy2 = q->fy; }
+    p->minx = fx1 >> 8; p->maxx = (fx2 + FP - 1) >> 8; p->miny = fy1 >> 8; p->maxy = (fy2 + FP - 1) >> 8;
+    /* règle haut-gauche : les points sur les arêtes droites / basses sont exclus (pas de double tracé) */
+    p->bias[0] = ((v2->fy < v1->fy) || (v2->fy == v1->fy && v2->fx > v1->fx)) ? 0 : -1;     /* arête v1->v2 */
+    p->bias[1] = ((v0->fy < v2->fy) || (v0->fy == v2->fy && v0->fx > v2->fx)) ? 0 : -1;     /* arête v2->v0 */
+    p->bias[2] = ((v1->fy < v0->fy) || (v1->fy == v0->fy && v1->fx > v0->fx)) ? 0 : -1;     /* arête v0->v1 */
+    return 1;
 }
 
 static void tri(Vtx v0, Vtx v1, Vtx v2, int gouraud, int textured, int raw, int semi) {
@@ -341,18 +512,9 @@ static void tri(Vtx v0, Vtx v1, Vtx v2, int gouraud, int textured, int raw, int 
     const Vtx *vs[3] = { &v0, &v1, &v2 };
     for (int i = 1; i < 3; i++) { if (vs[i]->x < ix1) ix1 = vs[i]->x; if (vs[i]->x > ix2) ix2 = vs[i]->x; if (vs[i]->y < iy1) iy1 = vs[i]->y; if (vs[i]->y > iy2) iy2 = vs[i]->y; }
     if (ix2 - ix1 >= 1024 || iy2 - iy1 >= 512) return;
-    s64 area = (s64)(v1.fx - v0.fx) * (v2.fy - v0.fy) - (s64)(v1.fy - v0.fy) * (v2.fx - v0.fx);
-    if (area == 0) return;
-    if (area < 0) { Vtx t = v1; v1 = v2; v2 = t; }
     Prim p; p.kind = 0;
-    int fx1 = v0.fx, fx2 = v0.fx, fy1 = v0.fy, fy2 = v0.fy;
-    for (int i = 1; i < 3; i++) { if (vs[i]->fx < fx1) fx1 = vs[i]->fx; if (vs[i]->fx > fx2) fx2 = vs[i]->fx; if (vs[i]->fy < fy1) fy1 = vs[i]->fy; if (vs[i]->fy > fy2) fy2 = vs[i]->fy; }
-    p.minx = fx1 >> 8; p.maxx = (fx2 + FP - 1) >> 8; p.miny = fy1 >> 8; p.maxy = (fy2 + FP - 1) >> 8;
-    /* règle haut-gauche : les points sur les arêtes droites / basses sont exclus (pas de double tracé) */
-    p.bias[0] = ((v2.fy < v1.fy) || (v2.fy == v1.fy && v2.fx > v1.fx)) ? 0 : -1;     /* arête v1->v2 */
-    p.bias[1] = ((v0.fy < v2.fy) || (v0.fy == v2.fy && v0.fx > v2.fx)) ? 0 : -1;     /* arête v2->v0 */
-    p.bias[2] = ((v1.fy < v0.fy) || (v1.fy == v0.fy && v1.fx > v0.fx)) ? 0 : -1;     /* arête v0->v1 */
     p.v[0] = v0; p.v[1] = v1; p.v[2] = v2;
+    if (!tri_setup(&p)) return;
     p.gouraud = gouraud; p.textured = textured; p.raw = raw; p.semi = semi;
     p.dth = dither && (gouraud || (textured && !raw));
     p.persp = textured && gpu_perspective && v0.z > 0 && v1.z > 0 && v2.z > 0;
@@ -361,17 +523,18 @@ static void tri(Vtx v0, Vtx v1, Vtx v2, int gouraud, int textured, int raw, int 
 }
 
 static inline int sx11(u32 v) { return ((s32)(v << 21)) >> 21; }
-static void vtx_xy(Vtx *v, u32 w) { v->x = sx11(w) + off_x; v->y = sx11(w >> 16) + off_y; v->fx = v->x * FP; v->fy = v->y * FP; v->z = 0; }
-/* sommet de polygone : position exacte si elle vient d'une projection du GTE */
+static void vtx_xy(Vtx *v, u32 w) { v->x = sx11(w) + off_x; v->y = sx11(w >> 16) + off_y; v->fx = v->x * FP; v->fy = v->y * FP; v->z = 0; v->id = 0; }
+/* sommet de polygone : position exacte, profondeur et identité s'il vient d'une projection du GTE */
 static void vtx_poly(Vtx *v, u32 w) {
     vtx_xy(v, w);
-    float x, y, z;
-    if ((gpu_subpixel || gpu_perspective) && gte_precise(w, &x, &y, &z)) {
-        if (gpu_subpixel) {
+    float x, y, z; u32 id;
+    if ((gpu_subpixel || gpu_perspective || gpu_interp) && gte_precise(w, &x, &y, &z, &id)) {
+        if (gpu_subpixel || gpu_interp) {
             v->fx = (int)((x + off_x) * FP + (x + off_x >= 0 ? 0.5f : -0.5f));
             v->fy = (int)((y + off_y) * FP + (y + off_y >= 0 ? 0.5f : -0.5f));
         }
         v->z = z >= 1 ? z : 0;
+        v->id = gpu_interp ? id : 0;
     }
 }
 
@@ -399,26 +562,28 @@ static void poly(void) {
     if (quad) tri(v[1], v[2], v[3], gour, tex, raw, semi);
 }
 
+/* ligne : chaque point devient un rectangle 1 x 1 (même chemin que les sprites, ordre de dessin gardé) */
 static void line_seg(Vtx a, Vtx b, int gour, int semi) {
     int dx = b.x - a.x, dy = b.y - a.y;
     if (abs(dx) >= 1024 || abs(dy) >= 512) return;
-    gpu_flush();                                   /* garde l'ordre de dessin dans la mémoire agrandie */
-    RState s; rstate(&s);
+    Prim p; memset(&p, 0, sizeof p);
+    p.kind = 1; p.w = p.h = 1; p.raw = 1; p.semi = semi; p.dth = dither && gour;
+    rstate(&p.st);
     int n = abs(dx) > abs(dy) ? abs(dx) : abs(dy);
     for (int i = 0; i <= n; i++) {
         int x = n ? a.x + dx * i / n : a.x, y = n ? a.y + dy * i / n : a.y;
         if (!clip_ok(x, y)) continue;
         int r = a.r, g = a.g, bl = a.b;
         if (gour && n) { r = a.r + (b.r - a.r) * i / n; g = a.g + (b.g - a.g) * i / n; bl = a.b + (b.b - a.b) * i / n; }
-        u16 c; int sm;
-        if (shade(&s, x, y, r, g, bl, 0, 0, 0, 0, semi, dither && gour, &c, &sm)) put(&s, x, y, c, sm);
+        p.v[0].x = x; p.v[0].y = y; p.v[0].r = r; p.v[0].g = g; p.v[0].b = bl;
+        submit(&p);
     }
 }
 
 static void rect(void) {
     u32 c0 = cmd[0];
     int size = (c0 >> 27) & 3, tex = (c0 >> 26) & 1, semi = (c0 >> 25) & 1, raw = (c0 >> 24) & 1;
-    Prim p; p.kind = 1; p.persp = 0;
+    Prim p; memset(&p, 0, sizeof p); p.kind = 1;
     int k = 1; vtx_xy(&p.v[0], cmd[k++]);
     p.v[0].u = p.v[0].v = 0;
     if (tex) { u32 t = cmd[k++]; p.v[0].u = t & 0xff; p.v[0].v = (t >> 8) & 0xff; clut_x = ((t >> 16) & 0x3f) * 16; clut_y = (t >> 22) & 0x1ff; pg_x = tex_x; pg_y = tex_y; pg_depth = tex_depth; }
@@ -433,22 +598,16 @@ static void rect(void) {
 
 static void fill(void) {
     u32 c = cmd[0];
-    u16 col = (u16)(((c & 0xff) >> 3) | (((c >> 8) & 0xff) >> 3 << 5) | (((c >> 16) & 0xff) >> 3 << 10));
-    int x = cmd[1] & 0x3f0, y = (cmd[1] >> 16) & 0x1ff, w = ((cmd[2] & 0x3ff) + 15) & ~15, h = (cmd[2] >> 16) & 0x1ff;
-    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) VR(x + i, y + j) = col;
-    if (gpu_hvram) {
-        gpu_flush();
-        int S = gpu_scale, st = HSTRIDE;
-        for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
-            u16 *p = HP(x + i, y + j);
-            for (int b = 0; b < S; b++, p += st) for (int a = 0; a < S; a++) p[a] = col;
-        }
-    }
+    Prim p; memset(&p, 0, sizeof p); p.kind = 2;
+    p.col = (u16)(((c & 0xff) >> 3) | (((c >> 8) & 0xff) >> 3 << 5) | (((c >> 16) & 0xff) >> 3 << 10));
+    p.v[0].x = cmd[1] & 0x3f0; p.v[0].y = (cmd[1] >> 16) & 0x1ff; p.w = ((cmd[2] & 0x3ff) + 15) & ~15; p.h = (cmd[2] >> 16) & 0x1ff;
+    submit(&p);
 }
 
 static void copy_vram(void) {
     int sx = cmd[1] & 0x3ff, sy = (cmd[1] >> 16) & 0x1ff, dx = cmd[2] & 0x3ff, dy = (cmd[2] >> 16) & 0x1ff;
     int w = ((cmd[3] - 1) & 0x3ff) + 1, h = (((cmd[3] >> 16) - 1) & 0x1ff) + 1;
+    rec_vram_write(dx, dy, w, h);
     static u16 *tmp; static size_t tmp_n;
     int S = gpu_scale;
     size_t need_n = (size_t)w * h * (gpu_hvram ? S * S : 1);
@@ -504,6 +663,7 @@ static void exec(void) {
         gpu_flush();
         load_x = cmd[1] & 0x3ff; load_y = (cmd[1] >> 16) & 0x1ff;
         load_w = ((cmd[2] - 1) & 0x3ff) + 1; load_h = (((cmd[2] >> 16) - 1) & 0x1ff) + 1; load_i = 0; load_active = 1;
+        rec_vram_write(load_x, load_y, load_w, load_h);
     }
     else if (op >= 0xc0 && op < 0xe0) {
         store_x = cmd[1] & 0x3ff; store_y = (cmd[1] >> 16) & 0x1ff;
@@ -576,7 +736,7 @@ void gpu_gp1(u32 v) {
     case 0x02: irq = 0; break;
     case 0x03: disp_off = v & 1; break;
     case 0x04: dma_dir = v & 3; break;
-    case 0x05: disp_x = v & 0x3fe; disp_y = (v >> 10) & 0x1ff; break;
+    case 0x05: if ((v & 0x7fffe) != (u32)(disp_x | disp_y << 10)) { gpu_flips++; rec_flip(v & 0x3fe, (v >> 10) & 0x1ff); } disp_x = v & 0x3fe; disp_y = (v >> 10) & 0x1ff; break;
     case 0x06: h1 = v & 0xfff; h2 = (v >> 12) & 0xfff; break;
     case 0x07: v1 = v & 0x3ff; v2 = (v >> 10) & 0x3ff; break;
     case 0x08: disp_mode = v & 0x7f; break;

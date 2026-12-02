@@ -3,6 +3,11 @@
  *   --bios fichier       BIOS PlayStation du joueur (défaut : scph5502.bin à côté de l'exe ou dans emu/sys)
  *   --logo               démarrage complet par le BIOS (logo PlayStation) au lieu du démarrage rapide
  *   --headless N         sans fenêtre : N images puis sortie (tests)
+ *   --cpu N              cycles comptés par instruction (2 ; 1 = processeur émulé deux fois plus rapide)
+ *   --ibench             test de vitesse : 2 images interpolées par VBlank
+ *   --interp             enregistre les images pour l'interpolation ; --ishot F:alpha:img.png capture l'image
+ *                        interpolée (alpha 0 : image précédente du jeu, 1 : dernière) à l'image F ; --tshot F:r:img.png
+ *                        capture ce que montrerait la fenêtre r VBlank avant la fin de l'image F
  *   --no-perspective     textures plaquées sans perspective, comme la console
  *   --no-subpixel        sommets entiers comme la console (sinon positions exactes du GTE)
  *   --scale N            résolution interne x1..x4 (sinon cb2native.ini ; x1 en test)
@@ -67,24 +72,26 @@ static void run_frame(void) {
 #define FB_MAX (2560 * 2304)          /* 640 x 576 en x4 */
 static u32 fb[FB_MAX]; static int fb_w, fb_h;
 
+/* image 15 bits d'une mémoire vidéo à l'échelle S (coin x, y et taille w, h en pixels d'origine) */
+static u32 c15[32768];                /* couleur 15 bits -> 32 bits */
+static void grab_from(const u16 *buf, int S, int x, int y, int w, int h) {
+    if (!c15[0x7fff]) for (u32 c = 0; c < 32768; c++) c15[c] = (c & 31) << 19 | ((c >> 5) & 31) << 11 | ((c >> 10) & 31) << 3;
+    int st = 1024 * S, W = w * S, H = h * S, X = x * S, Y = y * S;
+    fb_w = W; fb_h = H;
+    for (int j = 0; j < H; j++) {
+        const u16 *row = buf + (size_t)((Y + j) % (512 * S)) * st;
+        u32 *o = fb + (size_t)j * W;
+        if (X + W <= st) { const u16 *r = row + X; for (int i = 0; i < W; i++) o[i] = c15[r[i] & 0x7fff]; }
+        else for (int i = 0; i < W; i++) o[i] = c15[row[(X + i) % st] & 0x7fff];
+    }
+}
+
 static void grab(void) {
     int x, y, w, h, is24; gpu_display_rect(&x, &y, &w, &h, &is24);
     if (w <= 0) { fb_w = 320; fb_h = 240; memset(fb, 0, sizeof(u32) * fb_w * fb_h); return; }
     if (h > 576) h = 576;
     gpu_flush();
-    if (gpu_hvram && !is24) {          /* image agrandie (les films en 24 bits restent à la taille d'origine) */
-        int S = gpu_scale, st = 1024 * S, W = w * S, H = h * S, X = x * S, Y = y * S;
-        fb_w = W; fb_h = H;
-        for (int j = 0; j < H; j++) {
-            const u16 *row = gpu_hvram + (size_t)((Y + j) % (512 * S)) * st;
-            u32 *o = fb + (size_t)j * W;
-            for (int i = 0; i < W; i++) {
-                u16 c = row[(X + i) % st];
-                o[i] = (u32)(c & 31) << 19 | (u32)((c >> 5) & 31) << 11 | (u32)((c >> 10) & 31) << 3;
-            }
-        }
-        return;
-    }
+    if (gpu_hvram && !is24) { grab_from(gpu_hvram, gpu_scale, x, y, w, h); return; }   /* image agrandie (les films en 24 bits restent à la taille d'origine) */
     fb_w = w; fb_h = h;
     for (int j = 0; j < h; j++) {
         const u16 *row = gpu_vram + ((y + j) & 511) * 1024;
@@ -129,6 +136,19 @@ static void save_png_buf(const char *path, const u32 *img, int w, int h) {
     u8 ih[13]; be32(ih, w); be32(ih + 4, h); ih[8] = 8; ih[9] = 2; ih[10] = ih[11] = ih[12] = 0;
     chunk(f, "IHDR", ih, 13); chunk(f, "IDAT", z, (u32)k); chunk(f, "IEND", 0, 0);
     fclose(f); free(raw); free(z);
+}
+/* image interpolée à l'instant t (en VBlank émulés, fractionnaire) ; l'image réelle si l'interpolation n'est pas possible */
+static void grab_at(double t, double force_alpha) {
+    int x, y, w, h, is24; gpu_display_rect(&x, &y, &w, &h, &is24);
+    u32 shown, dt;
+    int st = w > 0 && !is24 ? gpu_interp_info(&shown, &dt) : 0;
+    if (st) {
+        double a = st == 2 ? 1 : force_alpha >= 0 ? force_alpha : (t - shown) / dt;
+        int dx, dy;
+        if (h > 576) h = 576;
+        if (gpu_interp_render(a, &dx, &dy)) { grab_from(gpu_ivram, gpu_scale, dx, dy, w, h); return; }
+    }
+    grab();
 }
 static void save_png(const char *path) { save_png_buf(path, fb, fb_w, fb_h); }
 
@@ -392,12 +412,33 @@ static int run_window(void) {
     audio_open();
     LARGE_INTEGER freq, t0, now; QueryPerformanceFrequency(&freq); QueryPerformanceCounter(&t0);
     u64 frame = 0;
+    /* attente du prochain rafraîchissement de l'écran (composition de Windows) */
+    typedef HRESULT (WINAPI *DwmFlushFn)(void);
+    HMODULE dwm = LoadLibraryA("dwmapi.dll");
+    DwmFlushFn dwm_flush = dwm ? (DwmFlushFn)(void *)GetProcAddress(dwm, "DwmFlush") : 0;
+    int was_smooth = 0;
     while (running) {
         MSG m; while (PeekMessage(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessage(&m); }
         u16 xb = pad_xinput();
         pad_buttons = menu_open ? 0 : (key_buttons | xb);
         if (gpu_scale != cfg.res + 1) { gpu_set_scale(cfg.res + 1); grab(); }   /* changé dans le menu */
-        gpu_subpixel = cfg.subpix; gpu_perspective = cfg.persp;
+        gpu_subpixel = cfg.subpix; gpu_perspective = cfg.persp; gpu_interp = cfg.interp;
+        /* images fluides : l'émulation garde sa cadence (50 VBlank par seconde), l'affichage suit l'écran
+         * (60 Hz ou plus) et redessine la dernière image du jeu à l'instant voulu, sommets interpolés */
+        int smooth = cfg.interp && !turbo && !menu_open && dwm_flush;
+        if (smooth != was_smooth) { QueryPerformanceCounter(&t0); frame = 0; was_smooth = smooth; }
+        if (!smooth) gpu_interp_display = 0;
+        if (smooth) {
+            QueryPerformanceCounter(&now);
+            double want = (double)(now.QuadPart - t0.QuadPart) / freq.QuadPart * 50.0;   /* VBlank voulus depuis t0 */
+            if (want - frame > 12) { t0 = now; frame = 0; want = 0; }                     /* trop de retard : on repart */
+            while ((double)frame < want) { run_frame(); audio_feed(); frame++; }
+            grab_at(P->frames - ((double)frame - want), -1);
+            present();
+            if (FAILED(dwm_flush())) Sleep(4);
+            gpu_interp_display = 1;
+            continue;
+        }
         if (!menu_open) { run_frame(); audio_feed(); grab(); }
         present();
         frame++;
@@ -423,7 +464,8 @@ typedef struct { int frame; char path[260]; } Shot;
 
 int main(int argc, char **argv) {
     P = &machine;
-    const char *bios = 0, *cue = 0, *wav = 0, *cardf = 0, *mshot = 0; int headless = -1, mtab = 0, scale_opt = 0, nosub = 0, nopersp = 0;
+    const char *bios = 0, *cue = 0, *wav = 0, *cardf = 0, *mshot = 0; int headless = -1, mtab = 0, scale_opt = 0, nosub = 0, nopersp = 0, interp_opt = 0, ibench = 0;
+    struct { int f, t; double a; char path[260]; } ishots[256]; int nishots = 0;   /* test : --ishot F:alpha:img.png, --tshot F:retard:img.png */
     Press press[256]; int npress = 0; Shot shots[256]; int nshots = 0;
     int mk_f[16], mk_t[16], mk_c[16], nmk = 0;           /* test : --menu-key F:onglet:ligne (comme Entrée dans le menu) */
     for (int i = 1; i < argc; i++) {
@@ -439,6 +481,14 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale_opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--no-subpixel")) nosub = 1;
         else if (!strcmp(argv[i], "--no-perspective")) nopersp = 1;
+        else if (!strcmp(argv[i], "--interp")) interp_opt = 1;
+        else if (!strcmp(argv[i], "--ibench")) interp_opt = ibench = gpu_interp_display = 1;     /* test : 2 images interpolées par VBlank */
+        else if ((!strcmp(argv[i], "--ishot") || !strcmp(argv[i], "--tshot")) && i + 1 < argc && nishots < 256) {
+            int tm = argv[i][2] == 't';
+            char *s = argv[++i], *c1 = strchr(s, ':'), *c2 = c1 ? strchr(c1 + 1, ':') : 0; if (!c2) continue;
+            ishots[nishots].f = atoi(s); ishots[nishots].t = tm; ishots[nishots].a = atof(c1 + 1); snprintf(ishots[nishots].path, 260, "%s", c2 + 1); nishots++; interp_opt = 1;
+        }
+        else if (!strcmp(argv[i], "--cpu") && i + 1 < argc) cpu_cyc = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc && nshots < 256) {
             char *s = argv[++i], *c = strchr(s, ':'); if (!c) continue;
             shots[nshots].frame = atoi(s); snprintf(shots[nshots].path, 260, "%s", c + 1); nshots++;
@@ -511,6 +561,8 @@ int main(int argc, char **argv) {
     gpu_subpixel = cfg.subpix;
     if (nopersp) cfg.persp = 0;
     gpu_perspective = cfg.persp;
+    if (headless >= 0) cfg.interp = interp_opt;
+    gpu_interp = cfg.interp;
 
     cpu_reset(); hw_reset();
 
@@ -524,8 +576,13 @@ int main(int argc, char **argv) {
             run_frame();
             { s16 tmp[4096 * 2]; int n = spu_out_pull(tmp, 4096); if (wf && n) { fwrite(tmp, 4, (size_t)n, wf); wav_n += (u32)n; } }
             for (int i = 0; i < nshots; i++) if (shots[i].frame == f) { grab(); save_png(shots[i].path); }
+            if (ibench) { grab_at(P->frames - 0.5, -1); grab_at(P->frames, -1); }
+            for (int i = 0; i < nishots; i++) if (ishots[i].f == f) {
+                if (ishots[i].t) grab_at(P->frames - ishots[i].a, -1); else grab_at(0, ishots[i].a);   /* --tshot : instant d'affichage, comme la fenêtre */
+                save_png(ishots[i].path);
+            }
             if (f % 100 == 0 || (P->trace && f < 30))
-                fprintf(stderr, "image %d pc=%08x istat=%03x imask=%03x sr=%08x irqs=%u vs=%u t=%ld ms sommets précis %u/%u\n", f, P->cpu.pc, P->i_stat, P->i_mask, P->cpu.cop0[C0_SR], n_irq, *(u32 *)(P->ram + 0x4f6c4), (long)(clock() * 1000 / CLOCKS_PER_SEC), gte_prec_hits, gte_prec_lookups);
+                fprintf(stderr, "image %d pc=%08x istat=%03x imask=%03x sr=%08x irqs=%u vs=%u t=%ld msflips %u rtp %u/%u\n", f, P->cpu.pc, P->i_stat, P->i_mask, P->cpu.cop0[C0_SR], n_irq, *(u32 *)(P->ram + 0x4f6c4), (long)(clock() * 1000 / CLOCKS_PER_SEC), gpu_flips, gte_rtp_known, gte_rtp_total);
             if (f % 100 == 0) n_irq = 0;
             if (P->trace && f % 500 == 0) { void spu_debug(void); spu_debug(); }
         }

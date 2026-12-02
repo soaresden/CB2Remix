@@ -4,6 +4,7 @@
 #include <stdio.h>
 
 Psx *P;
+int cpu_cyc = 2;                  /* cycles comptés par instruction (1 = processeur deux fois plus rapide) */
 u32 n_irq;
 
 /* ------------------------------------------------------------------ bus */
@@ -134,7 +135,7 @@ void cpu_step(void) {
     if (c->pc & 3) { c->cop0[C0_BADV] = c->pc; cpu_exception(EXC_ADEL, c->in_delay); return; }
     u32 op = mem_read32(c->pc);
     c->pc = c->next_pc; c->next_pc += 4;
-    c->cycles += 2;
+    c->cycles += cpu_cyc;
     dly_reg = 0;
     u32 *r = c->r;
     u32 s = r[RS], t = r[RT];
@@ -254,7 +255,7 @@ void cpu_step(void) {
                          case 2: v = (w & 0x0000ffff) | (t << 16); break; default: v = (w & 0x00ffffff) | (t << 24); }
         mem_write32(a & ~3u, v); break;
     }
-    case 0x32: gte_write_data(RT, mem_read32(s + IMM)); break;      /* lwc2 */
+    case 0x32: gte_write_data(RT, mem_read32(s + IMM)); gte_vsrc(RT, s + IMM); break;      /* lwc2 (on note d'où vient le sommet) */
     case 0x3a: mem_write32(s + IMM, gte_read_data(RT)); break;      /* swc2 */
     default: cpu_exception(EXC_RI, c->in_delay); break;
     }

@@ -93,23 +93,49 @@ static void matrix(int base, s16 m[3][3]) {
 /* ------------------------------------------------------------------ sommets précis (sous-pixel, comme le PGXP)
  * À chaque projection, on garde la position d'écran exacte (avant l'arrondi à l'entier) dans une table indexée par le
  * mot SXY produit. Quand ce mot arrive au GPU comme sommet de polygone, le GPU reprend la position exacte : les
- * polygones ne « tremblent » plus d'un pixel à l'autre. Une entrée ne sert que pendant 2 images. */
-typedef struct { u32 key, frame; float x, y, z; } PrecV;   /* z : profondeur (SZ exact), pour la perspective */
+ * polygones ne « tremblent » plus d'un pixel à l'autre. Une entrée ne sert que pendant 4 VBlank.
+ * Chaque sommet reçoit aussi une identité stable d'une image du jeu à l'autre (adresse d'où il a été chargé par lwc2,
+ * ses coordonnées dans le modèle, et son rang parmi les sommets identiques de l'image) : elle sert à l'interpolation
+ * des images (60 images/s). */
+typedef struct { u32 key, frame, id; float x, y, z; } PrecV;   /* z : profondeur (SZ exact), pour la perspective */
 #define PC_BITS 16                 /* 65536 cases de 4 places */
 static PrecV pc[(1 << PC_BITS) * 4];
 static PrecV *pc_set(u32 k) { return &pc[((k * 2654435761u) >> (32 - PC_BITS)) * 4]; }
 u32 gte_prec_lookups, gte_prec_hits;
+/* d'où vient chaque sommet V0..V2 (adresse du lwc2 de VXY ; 0 : écrit par mtc2) */
+static u32 vsrc[3];
+u32 gte_rtp_known, gte_rtp_total;
+void gte_vsrc(int reg, u32 addr) { if (reg < 6 && !(reg & 1)) vsrc[reg >> 1] = addr; }
 
-int gte_precise(u32 word, float *x, float *y, float *z) {
+int gte_precise(u32 word, float *x, float *y, float *z, u32 *id) {
     gte_prec_lookups++;
     const PrecV *b = pc_set(word), *e = 0;
     for (int i = 0; i < 4; i++) if (b[i].key == word) { e = &b[i]; break; }
-    if (!e || P->frames - e->frame > 2) return 0;
-    *x = e->x; *y = e->y; *z = e->z; gte_prec_hits++;
+    if (!e || P->frames - e->frame > 4) return 0;
+    *x = e->x; *y = e->y; *z = e->z; *id = e->id; gte_prec_hits++;
     return 1;
 }
 
-static void prec_store(const s64 full[3], int ir_lo) {
+/* rang d'un sommet parmi ceux de même origine depuis le dernier changement d'image affichée */
+typedef struct { u32 k, epoch, n; } Occ;
+static Occ occ[1 << 15];
+static u32 vertex_id(int i) {
+    u32 a = vsrc[i];
+    if (!a) return 0;
+    u32 k = a * 0x9E3779B1u ^ ((u32)(u16)VX(i) | (u32)(u16)VY(i) << 16) * 0x85EBCA77u ^ (u32)(u16)VZ(i) * 0xC2B2AE3Du;
+    k ^= k >> 15; if (!k) k = 1;
+    u32 h = (k * 2654435761u) >> 17, n = 0;
+    for (int j = 0; j < 64; j++, h = (h + 1) & 0x7fff) {
+        Occ *o = &occ[h];
+        if (o->epoch != gpu_flips || o->k == 0) { o->k = k; o->epoch = gpu_flips; o->n = 1; n = 0; break; }
+        if (o->k == k) { n = o->n++; break; }
+    }
+    u32 id = k ^ (n + 1) * 0x27D4EB2Fu;
+    id ^= id >> 13; id *= 0x165667B1u; id ^= id >> 16;
+    return id ? id : 1;
+}
+
+static void prec_store(const s64 full[3], int ir_lo, u32 id) {
     u32 key = D[14];
     s32 xi = lo16(key), yi = hi16(key);
     double k = sf ? 4096.0 : 1.0;
@@ -123,7 +149,7 @@ static void prec_store(const s64 full[3], int ir_lo) {
     if (x < xi - 1 || x > xi + 2 || y < yi - 1 || y > yi + 2) return;
     PrecV *b = pc_set(key), *e = &b[0];      /* même mot, sinon la place la plus ancienne */
     for (int i = 0; i < 4; i++) { if (b[i].key == key) { e = &b[i]; break; } if (b[i].frame < e->frame) e = &b[i]; }
-    e->key = key; e->frame = P->frames; e->x = (float)x; e->y = (float)y; e->z = (float)z;
+    e->key = key; e->frame = P->frames; e->id = id; e->x = (float)x; e->y = (float)y; e->z = (float)z;
 }
 
 static void rtp(int i, int last) {
@@ -152,7 +178,8 @@ static void rtp(int i, int last) {
     s64 x = (s64)q * IR1 + (s32)C[24]; set_mac0(x);
     s64 y = (s64)q * IR2 + (s32)C[25]; set_mac0(y);
     push_sxy(x >> 16, y >> 16);
-    prec_store(full, lm ? 0 : -0x8000);
+    gte_rtp_total++; if (vsrc[i]) gte_rtp_known++;
+    prec_store(full, lm ? 0 : -0x8000, vertex_id(i));
     if (last) { s64 z = (s64)q * (s16)C[27] + (s32)C[28]; set_mac0(z); set_ir0(z >> 12); }
 }
 
@@ -274,6 +301,7 @@ u32 gte_read_data(int r) {
     }
 }
 void gte_write_data(int r, u32 v) {
+    if (r < 6 && !(r & 1)) vsrc[r >> 1] = 0;          /* lwc2 la renote juste après */
     switch (r) {
     case 15: D[12] = D[13]; D[13] = D[14]; D[14] = v; break;
     case 28: D[28] = v & 0x7fff; D[9] = (v & 0x1f) << 7; D[10] = ((v >> 5) & 0x1f) << 7; D[11] = ((v >> 10) & 0x1f) << 7; break;

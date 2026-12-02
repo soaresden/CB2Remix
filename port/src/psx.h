@@ -83,9 +83,17 @@ extern u16 *gpu_vram;                /* 1024 x 512 */
 extern u16 *gpu_hvram;               /* (1024 x 512) x gpu_scale², NULL en x1 : affichage seulement */
 extern int gpu_scale;
 void gpu_set_scale(int s);
-int  gte_precise(u32 sxy, float *x, float *y, float *z);   /* position exacte et profondeur d'un sommet projeté */
+int  gte_precise(u32 sxy, float *x, float *y, float *z, u32 *id);   /* position exacte et profondeur d'un sommet projeté */
 extern u32 gte_prec_lookups, gte_prec_hits;
 extern int gpu_subpixel, gpu_perspective;
+extern u32 gpu_flips;
+extern int gpu_interp, gpu_interp_display;               /* interpolation des images : enregistrer chaque image du jeu */
+extern u16 *gpu_ivram;               /* image interpolée (même format que gpu_hvram) */
+int  gpu_interp_info(u32 *shown, u32 *dt);
+int  gpu_interp_render(double alpha, int *dx, int *dy);
+void gte_vsrc(int reg, u32 addr);   /* lwc2 : adresse d'où vient un sommet du GTE */
+extern u32 gte_rtp_known, gte_rtp_total;
+extern int cpu_cyc;
 void gpu_flush(void);                /* dessine le lot en attente dans la mémoire agrandie */
 void gpu_display_rect(int *x, int *y, int *w, int *h, int *is24);
 void gpu_vblank(void);

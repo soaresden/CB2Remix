@@ -31,6 +31,16 @@ Première étape : la « machine » en C, sur laquelle le code recompilé viendr
   console qui fait « gondoler » les textures des grands polygones proches (piste, banderoles). Un polygone n'est
   corrigé que si tous ses sommets ont une profondeur (quadrilatère entier, sinon la texture casserait le long de la
   diagonale) ; les UV restent dans ceux du polygone ;
+- **images fluides** (réglage « Images par seconde ») : en course, le jeu ne calcule et ne dessine qu'une image toutes
+  les 2 VBlank (25 images/s, physique réglée « par image », donc impossible à accélérer). L'émulation garde sa cadence
+  et l'affichage suit le rafraîchissement de l'écran (60 Hz ou plus, attente par `DwmFlush`) : chaque image du jeu est
+  enregistrée (liste de primitives) et redessinée à l'instant voulu, chaque sommet glissant depuis sa position dans
+  l'image précédente. Identité d'un sommet d'une image à l'autre : adresse d'où le jeu l'a chargé dans le GTE (`lwc2`),
+  ses coordonnées dans le modèle et son rang parmi les sommets identiques (97 % retrouvés en course, déplacement moyen
+  1,7 pixel) ; positions comparées par rapport au coin de chaque image (double tampon). Un sommet non retrouvé suit
+  les autres sommets de son polygone ; changement de plan (sommets qui sautent loin) : pas de glissement. Prix : une
+  image du jeu de retard (40 ms). Les images qui contiennent des transferts vers la zone de dessin (films,
+  chargements) s'affichent telles quelles. Hors course (menus à 50 images/s), l'image est identique à l'originale ;
 - son : SPU (24 voix ADPCM, enveloppes ADSR), musique des pistes CD, audio XA des vidéos ;
 - carte mémoire (`carte_memoire_1.mcd` à côté de l'exe ; une carte `.srm` / `.mcd` de Batocera s'y copie telle quelle) ;
 - fenêtre Windows, cadence PAL 50 Hz, plein écran (Alt+Entrée ou F11), accéléré (Tab maintenu) ;
