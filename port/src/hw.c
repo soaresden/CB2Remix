@@ -6,35 +6,9 @@
 u64 sched_at[EV_COUNT];
 void sched_add(int id, u64 at) { sched_at[id] = at; }
 
-/* ------------------------------------------------------------------ SPU (registres + mémoire son) */
-static u16 spu_regs[0x200];
-u8 spu_ram[512 * 1024];
-static u32 spu_addr;
-
-void spu_reset(void) { memset(spu_regs, 0, sizeof spu_regs); memset(spu_ram, 0, sizeof spu_ram); spu_addr = 0; }
-u16 spu_read(u32 a) {
-    u32 i = (a - 0x1f801c00) >> 1;
-    if (i == 0x1ae / 2) return (spu_regs[0x1aa / 2] & 0x3f);          /* SPUSTAT */
-    if (i == 0x1a8 / 2) return 0;
-    if (i < 0x180 / 2 && (i & 7) == 6) return spu_regs[i];            /* ADSR volume courant */
-    return spu_regs[i & 0x1ff];
-}
-void spu_write(u32 a, u16 v) {
-    u32 i = (a - 0x1f801c00) >> 1;
-    spu_regs[i & 0x1ff] = v;
-    if (i == 0x1a6 / 2) spu_addr = (u32)v * 8;
-    else if (i == 0x1a8 / 2) { spu_ram[spu_addr & 0x7ffff] = (u8)v; spu_ram[(spu_addr + 1) & 0x7ffff] = v >> 8; spu_addr += 2; }
-    else if (i == 0x188 / 2 || i == 0x18a / 2) {                         /* KON : la voix n'est plus finie */
-        u32 m = (i == 0x188 / 2) ? v : (u32)v << 16;
-        u32 endx = spu_regs[0x19c / 2] | ((u32)spu_regs[0x19e / 2] << 16); endx &= ~m;
-        spu_regs[0x19c / 2] = (u16)endx; spu_regs[0x19e / 2] = (u16)(endx >> 16);
-    }
-}
-void spu_dma(u32 madr, u32 bcr, u32 chcr) {
-    u32 n = (bcr >> 16) * (bcr & 0xffff); if (!n) n = 0x10000;
-    if (chcr & 1) for (u32 k = 0; k < n; k++) { u32 w = *(u32 *)(P->ram + ((madr + k * 4) & 0x1ffffc)); memcpy(spu_ram + (spu_addr & 0x7fffc), &w, 4); spu_addr = (spu_addr + 4) & 0x7ffff; }
-    else for (u32 k = 0; k < n; k++) { u32 w; memcpy(&w, spu_ram + (spu_addr & 0x7fffc), 4); *(u32 *)(P->ram + ((madr + k * 4) & 0x1ffffc)) = w; spu_addr = (spu_addr + 4) & 0x7ffff; }
-}
+/* SPU : spu.c */
+void spu_tick(void);
+static u64 next_spu;
 
 /* ------------------------------------------------------------------ MDEC (mdec.c) */
 void mdec_reset(void); u32 mdec_read(int reg); void mdec_write(int reg, u32 v);
@@ -130,6 +104,7 @@ void hw_tick(void) {
     }
     for (int i = 0; i < EV_COUNT; i++)
         if (sched_at[i] && now >= sched_at[i]) { sched_at[i] = 0; if (i == EV_CD) cd_tick(); else if (i == EV_SIO) sio_tick(); }
+    while (now >= next_spu) { next_spu += 768; spu_tick(); }
     if (P->tmr[0].mode & 0x30) tmr_update(0);
     if (P->tmr[2].mode & 0x30) tmr_update(2);
     if ((P->tmr[1].mode & 0x30) && !(P->tmr[1].mode & 0x100)) tmr_update(1);
@@ -140,7 +115,7 @@ void hw_reset(void) {
     memset(P->dma_madr, 0, sizeof P->dma_madr); memset(P->dma_bcr, 0, sizeof P->dma_bcr); memset(P->dma_chcr, 0, sizeof P->dma_chcr);
     P->dpcr = 0x07654321; P->dicr = 0;
     memset(P->tmr, 0, sizeof P->tmr);
-    P->line = 0; P->next_line = LINE_CYCLES; P->frame_done = 0;
+    P->line = 0; P->next_line = LINE_CYCLES; P->frame_done = 0; next_spu = 768;
     memset(sched_at, 0, sizeof sched_at);
     spu_reset(); mdec_reset(); gpu_reset(); cd_reset(); sio_reset();
 }

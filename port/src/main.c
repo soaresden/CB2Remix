@@ -91,6 +91,7 @@ static void chunk(FILE *f, const char *t, const u8 *d, u32 n) {
     u8 h[8]; be32(h, n); memcpy(h + 4, t, 4); fwrite(h, 1, 8, f); if (n) fwrite(d, 1, n, f);
     u32 c = crc32_(0, (const u8 *)t, 4); c = crc32_(c, d, n); u8 e[4]; be32(e, c); fwrite(e, 1, 4, f);
 }
+int spu_out_pull(s16 *dst, int n);
 static void save_png(const char *path) {
     FILE *f = fopen(path, "wb"); if (!f) return;
     int w = fb_w, h = fb_h; size_t rl = (size_t)w * 3 + 1, raw_n = rl * h;
@@ -157,6 +158,32 @@ static u16 pad_xinput(void) {
     return r;
 }
 
+/* son : waveOut, une trame (882 échantillons stéréo) par image */
+int spu_out_pull(s16 *dst, int n); u32 spu_out_avail(void);
+#define NBUF 12
+static HWAVEOUT wo; static WAVEHDR wh[NBUF]; static s16 wbuf[NBUF][2048 * 2]; static int wnext;
+static void audio_open(void) {
+    WAVEFORMATEX f; memset(&f, 0, sizeof f);
+    f.wFormatTag = WAVE_FORMAT_PCM; f.nChannels = 2; f.nSamplesPerSec = 44100; f.wBitsPerSample = 16;
+    f.nBlockAlign = 4; f.nAvgBytesPerSec = 44100 * 4;
+    if (waveOutOpen(&wo, WAVE_MAPPER, &f, 0, 0, CALLBACK_NULL) != MMSYSERR_NOERROR) { wo = 0; return; }
+    for (int i = 0; i < NBUF; i++) { memset(&wh[i], 0, sizeof wh[i]); wh[i].dwFlags = WHDR_DONE; }
+}
+static void audio_feed(void) {
+    s16 tmp[2048 * 2];
+    int n = spu_out_pull(tmp, 2048);
+    if (!wo || !n) return;
+    int queued = 0; for (int i = 0; i < NBUF; i++) if (!(wh[i].dwFlags & WHDR_DONE)) queued++;
+    if (queued >= NBUF - 2) return;                         /* trop d'avance : on lâche cette trame */
+    WAVEHDR *h = &wh[wnext];
+    if (!(h->dwFlags & WHDR_DONE)) return;
+    if (h->dwFlags & WHDR_PREPARED) waveOutUnprepareHeader(wo, h, sizeof *h);
+    memcpy(wbuf[wnext], tmp, (size_t)n * 4);
+    memset(h, 0, sizeof *h); h->lpData = (LPSTR)wbuf[wnext]; h->dwBufferLength = (DWORD)n * 4;
+    waveOutPrepareHeader(wo, h, sizeof *h); waveOutWrite(wo, h, sizeof *h);
+    wnext = (wnext + 1) % NBUF;
+}
+
 static void present(void) {
     RECT rc; GetClientRect(wnd, &rc);
     int cw = rc.right, ch = rc.bottom; if (cw <= 0 || ch <= 0) return;
@@ -186,12 +213,14 @@ static int run_window(void) {
     HMODULE xi = LoadLibraryA("xinput1_4.dll"); if (!xi) xi = LoadLibraryA("xinput9_1_0.dll");
     if (xi) xget = (XInputGetStateFn)(void *)GetProcAddress(xi, "XInputGetState");
     timeBeginPeriod(1);
+    audio_open();
     LARGE_INTEGER freq, t0, now; QueryPerformanceFrequency(&freq); QueryPerformanceCounter(&t0);
     u64 frame = 0;
     while (running) {
         MSG m; while (PeekMessage(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessage(&m); }
         pad_buttons = key_buttons | pad_xinput();
         run_frame(); frame++;
+        audio_feed();
         grab(); present();
         /* cadence PAL : 50 images par seconde */
         for (;;) {
@@ -201,6 +230,7 @@ static int run_window(void) {
             if (want - el > 0.002) Sleep(1);
         }
     }
+    if (wo) { waveOutReset(wo); waveOutClose(wo); }
     timeEndPeriod(1);
     return 0;
 }
@@ -212,11 +242,13 @@ typedef struct { int frame; char path[260]; } Shot;
 
 int main(int argc, char **argv) {
     P = &machine;
-    const char *bios = 0, *cue = 0; int headless = -1;
+    const char *bios = 0, *cue = 0, *wav = 0; int headless = -1;
     Press press[256]; int npress = 0; Shot shots[256]; int nshots = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bios") && i + 1 < argc) bios = argv[++i];
         else if (!strcmp(argv[i], "--logo")) fastboot = 0;
+        else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav = argv[++i];
+        else if (!strcmp(argv[i], "--no-cd-audio")) { extern int spu_no_cd; spu_no_cd = 1; }
         else if (!strcmp(argv[i], "--headless") && i + 1 < argc) headless = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--trace")) P->trace++;
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc && nshots < 256) {
@@ -279,14 +311,25 @@ int main(int argc, char **argv) {
     cpu_reset(); hw_reset();
 
     if (headless >= 0) {
+        FILE *wf = wav ? fopen(wav, "wb") : 0; u32 wav_n = 0; u8 wh_[44] = { 0 };
+        if (wf) fwrite(wh_, 1, 44, wf);
         for (int f = 1; f <= headless; f++) {
             u16 b = 0; for (int i = 0; i < npress; i++) if (f >= press[i].from && f <= press[i].to) b |= press[i].b;
             pad_buttons = b;
             run_frame();
+            { s16 tmp[4096 * 2]; int n = spu_out_pull(tmp, 4096); if (wf && n) { fwrite(tmp, 4, (size_t)n, wf); wav_n += (u32)n; } }
             for (int i = 0; i < nshots; i++) if (shots[i].frame == f) { grab(); save_png(shots[i].path); }
             if (f % 100 == 0 || (P->trace && f < 30))
                 fprintf(stderr, "image %d pc=%08x istat=%03x imask=%03x sr=%08x irqs=%u vs=%u\n", f, P->cpu.pc, P->i_stat, P->i_mask, P->cpu.cop0[C0_SR], n_irq, *(u32 *)(P->ram + 0x4f6c4));
             if (f % 100 == 0) n_irq = 0;
+            if (P->trace && f % 500 == 0) { void spu_debug(void); spu_debug(); }
+        }
+        if (wf) {                                              /* en-tête WAV 44 100 Hz stéréo 16 bits */
+            u32 v; memcpy(wh_, "RIFF", 4); v = 36 + wav_n * 4; memcpy(wh_ + 4, &v, 4); memcpy(wh_ + 8, "WAVEfmt ", 8);
+            v = 16; memcpy(wh_ + 16, &v, 4); u16 t = 1; memcpy(wh_ + 20, &t, 2); t = 2; memcpy(wh_ + 22, &t, 2);
+            v = 44100; memcpy(wh_ + 24, &v, 4); v = 44100 * 4; memcpy(wh_ + 28, &v, 4); t = 4; memcpy(wh_ + 32, &t, 2); t = 16; memcpy(wh_ + 34, &t, 2);
+            memcpy(wh_ + 36, "data", 4); v = wav_n * 4; memcpy(wh_ + 40, &v, 4);
+            fseek(wf, 0, SEEK_SET); fwrite(wh_, 1, 44, wf); fclose(wf);
         }
         return 0;
     }

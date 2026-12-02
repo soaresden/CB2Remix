@@ -103,28 +103,114 @@ void cd_reset(void) {
 
 static void lba_to_msf(u32 lba, u8 *m, u8 *s, u8 *f) { *m = bcd(lba / 4500); *s = bcd((lba / 75) % 60); *f = bcd(lba % 75); }
 
-/* un secteur arrive : on le garde, et on prévient le processeur (INT1) sauf l'audio XA filtré */
+/* ------------------------------------------------------------------ audio : XA-ADPCM et pistes CD */
+void spu_cd_push(s16 l, s16 r); u32 spu_cd_fill(void);
+static int muted;
+static u8 vol_ll = 0x80, vol_lr = 0, vol_rr = 0x80, vol_rl = 0, pend_ll = 0x80, pend_lr = 0, pend_rr = 0x80, pend_rl = 0;
+
+static void cd_out(s32 l, s32 r) {
+    if (muted) { l = r = 0; }
+    s32 L = (l * vol_ll + r * vol_rl) >> 7, R = (r * vol_rr + l * vol_lr) >> 7;
+    if (L > 32767) L = 32767; if (L < -32768) L = -32768; if (R > 32767) R = 32767; if (R < -32768) R = -32768;
+    spu_cd_push((s16)L, (s16)R);
+}
+
+/* rééchantillonnage 37 800 / 18 900 Hz -> 44 100 Hz (linéaire) */
+static s32 xa_old[2], xa_older[2];
+static s32 rs_prev[2]; static u32 rs_frac;
+static void xa_emit(s32 l, s32 r, u32 rate) {
+    /* entre l'échantillon précédent et celui-ci : sorties à 44 100 Hz */
+    u32 step = (rate << 16) / 44100;
+    while (rs_frac < 0x10000) {
+        s32 L = rs_prev[0] + (((l - rs_prev[0]) * (s32)rs_frac) >> 16), R = rs_prev[1] + (((r - rs_prev[1]) * (s32)rs_frac) >> 16);
+        cd_out(L, R); rs_frac += step;
+    }
+    rs_frac -= 0x10000; rs_prev[0] = l; rs_prev[1] = r;
+}
+
+static void xa_decode(const u8 *raw) {
+    u8 ci = raw[19];
+    int stereo = ci & 1, rate = (ci & 4) ? 18900 : 37800, bits8 = (ci >> 4) & 1;
+    static const int K0[4] = { 0, 60, 115, 98 }, K1[4] = { 0, 0, -52, -55 };
+    static s32 mono[4032], st[2][2016];
+    int nm = 0, ns[2] = { 0, 0 };
+    for (int g = 0; g < 18; g++) {
+        const u8 *grp = raw + 24 + g * 128;
+        int units = bits8 ? 4 : 8;
+        for (int u = 0; u < units; u++) {
+            u8 prm = grp[4 + u];
+            int filt = (prm >> 4) & 3;
+            int ch = stereo ? (u & 1) : 0;
+            for (int j = 0; j < 28; j++) {
+                s32 smp;
+                if (bits8) smp = (s32)(s8)grp[16 + j * 4 + u] << 8;
+                else { int nib = (grp[16 + j * 4 + u / 2] >> ((u & 1) * 4)) & 15; smp = (s32)(s16)(nib << 12); }
+                smp >>= (prm & 15);                                   /* t << (12 - plage) */
+                smp += (xa_old[ch] * K0[filt] + xa_older[ch] * K1[filt] + 32) >> 6;
+                if (smp > 32767) smp = 32767; if (smp < -32768) smp = -32768;
+                xa_older[ch] = xa_old[ch]; xa_old[ch] = smp;
+                if (stereo) st[ch][ns[ch]++] = smp; else mono[nm++] = smp;
+            }
+        }
+    }
+    if (stereo) { int n = ns[0] < ns[1] ? ns[0] : ns[1]; for (int i = 0; i < n; i++) xa_emit(st[0][i], st[1][i], (u32)rate); }
+    else for (int i = 0; i < nm; i++) xa_emit(mono[i], mono[i], (u32)rate);
+}
+
+/* piste CD : 588 échantillons stéréo par secteur (dans un CHD l'audio est rangé gros-boutiste) */
+static int track_of(u32 lba) { int t = 1; for (int i = 1; i <= ntracks; i++) if (track_start[i] && lba >= track_start[i]) t = i; return t; }
+static u32 track_end(int t) {
+    if (t < ntracks) return chd ? chd_disc_first[t + 1] : track_start[t + 1] - 150;   /* le bin : prégap de 2 s avant chaque piste */
+    return disc_end;
+}
+static int play_count;
+static void play_next(void) {
+    u8 raw[2352];
+    int t = track_of(read_lba);
+    if (read_lba >= track_end(t)) {
+        if (mode & 2) { playing = 0; stat = 0x02; u8 s = stat; push(4, &s, 1, 0); return; }   /* AutoPause : INT4 fin de piste */
+    }
+    cd_read_raw(read_lba, raw);
+    for (int i = 0; i < 588; i++) {
+        s16 l, r;
+        if (chd) { l = (s16)(raw[i * 4] << 8 | raw[i * 4 + 1]); r = (s16)(raw[i * 4 + 2] << 8 | raw[i * 4 + 3]); }
+        else { l = (s16)(raw[i * 4] | raw[i * 4 + 1] << 8); r = (s16)(raw[i * 4 + 2] | raw[i * 4 + 3] << 8); }
+        cd_out(l, r);
+    }
+    read_lba++;
+    if ((mode & 4) && (++play_count % 10) == 0) {                     /* Report : position toutes les 10 trames */
+        u8 d[8]; u32 rel = read_lba - track_start[t];
+        d[0] = stat; d[1] = bcd(t); d[2] = 1;
+        if (play_count % 20) lba_to_msf(rel, d + 3, d + 4, d + 5), d[4] |= 0x80; else lba_to_msf(read_lba, d + 3, d + 4, d + 5);
+        d[6] = 0; d[7] = 0;
+        push(1, d, 8, 0);
+    }
+}
+
+/* un secteur de données arrive : on le garde et on prévient le processeur (INT1) ; l'audio XA part au SPU */
 static void read_next(void) {
     u8 raw[2352];
     cd_read_raw(read_lba, raw);
     read_lba++;
-    int is_audio = (raw[15] == 2) && (raw[18] & 0x04);
-    if ((mode & 0x40) && is_audio) {
-        /* XA-ADPCM : ira au son plus tard ; jamais donné au processeur */
-    } else if ((mode & 0x08) && is_audio) {
-    } else {
-        memcpy(sector, raw, 2352); sector_ready = 1;
-        memcpy(last_hdr, raw + 12, 8);
-        stat = 0x22;
-        u8 s = stat; push(1, &s, 1, 0);
+    int is_xa = (raw[15] == 2) && (raw[18] & 0x04);
+    if (is_xa && (mode & 0x40)) {
+        if (!(mode & 0x08) || (raw[16] == filt_file && raw[17] == filt_chan)) xa_decode(raw);
+        return;
     }
+    memcpy(sector, raw, 2352); sector_ready = 1;
+    memcpy(last_hdr, raw + 12, 8);
+    stat = 0x22;
+    u8 s = stat; push(1, &s, 1, 0);
 }
 
 void cd_tick(void) {
     u64 now = P->cpu.cycles;
     /* lecture continue : un secteur par période */
     static u64 next_read;
-    if (reading && now >= next_read && next_read) { next_read = now + period(); read_next(); }
+    if ((reading || playing) && now >= next_read && next_read) {
+        if (reading) { next_read = now + period(); read_next(); }
+        else { next_read = now + CPU_HZ / 75; play_next(); }
+    }
     /* livrer la plus ancienne réponse échue si l'interruption précédente est acquittée */
     if (!(iflag & 7) && nq) {
         int k = -1;
@@ -139,7 +225,7 @@ void cd_tick(void) {
     }
     u64 t = 0;
     for (int i = 0; i < nq; i++) { u64 a = q[i].at < now + 2000 && (iflag & 7) ? now + 2000 : q[i].at; if (!t || a < t) t = a; }
-    if (reading) { if (!next_read) next_read = now + period() + 20000; if (!t || next_read < t) t = next_read; }
+    if (reading || playing) { if (!next_read) next_read = now + period() + 20000; if (!t || next_read < t) t = next_read; }
     else next_read = 0;
     if (t) sched_add(EV_CD, t);
 }
@@ -151,16 +237,17 @@ static void command(u8 c) {
     switch (c) {
     case 0x01: push1(3, ACK); stat &= ~0x10; break;                               /* GetStat */
     case 0x02: seek_lba = (u32)(unbcd(param[0]) * 4500 + unbcd(param[1]) * 75 + unbcd(param[2])); push1(3, ACK); break;
-    case 0x03:                                                                    /* Play : pas encore de son */
+    case 0x03:                                                                    /* Play (piste CD) */
         if (nparam && param[0]) { int t = unbcd(param[0]); if (t >= 1 && t <= ntracks) seek_lba = track_start[t]; }
-        reading = 0; playing = 1; stat = 0x82; push1(3, ACK); break;
+        read_lba = seek_lba; reading = 0; playing = 1; play_count = 0; stat = 0x82; push1(3, ACK); cd_tick(); break;
     case 0x06: case 0x1b:                                                         /* ReadN / ReadS */
         read_lba = seek_lba; reading = 1; playing = 0; stat = 0x22; push1(3, ACK); cd_tick(); break;
     case 0x07: stat = 0x02; push1(3, ACK); push1(2, DONE); break;                /* MotorOn */
     case 0x08: reading = playing = 0; push1(3, ACK); stat = 0x00; push1(2, DONE); break;   /* Stop */
     case 0x09: push1(3, ACK); reading = playing = 0; stat = 0x02; push1(2, reading ? DONE : 9000 + ACK); break;  /* Pause */
     case 0x0a: reading = playing = 0; mode = 0x20; stat = 0x02; push1(3, ACK); push1(2, DONE); break;   /* Init */
-    case 0x0b: case 0x0c: push1(3, ACK); break;                                  /* Mute / Demute */
+    case 0x0b: muted = 1; push1(3, ACK); break;                                  /* Mute */
+    case 0x0c: muted = 0; push1(3, ACK); break;                                  /* Demute */
     case 0x0d: filt_file = param[0]; filt_chan = param[1]; push1(3, ACK); break;
     case 0x0e: mode = param[0]; push1(3, ACK); break;
     case 0x0f: d[0] = stat; d[1] = mode; d[2] = 0; d[3] = filt_file; d[4] = filt_chan; push(3, d, 5, ACK); break;
@@ -209,6 +296,11 @@ void cd_write(int reg, u8 v) {
     switch (reg * 4 + idxreg) {
     case 1 * 4 + 0: command(v); break;
     case 2 * 4 + 0: if (nparam < 16) param[nparam++] = v; break;
+    case 2 * 4 + 2: pend_ll = v; break;                                         /* gauche CD -> gauche SPU */
+    case 3 * 4 + 2: pend_lr = v; break;                                         /* gauche CD -> droite SPU */
+    case 1 * 4 + 3: pend_rr = v; break;                                         /* droite CD -> droite SPU */
+    case 2 * 4 + 3: pend_rl = v; break;                                         /* droite CD -> gauche SPU */
+    case 3 * 4 + 3: if (v & 0x20) { vol_ll = pend_ll; vol_lr = pend_lr; vol_rr = pend_rr; vol_rl = pend_rl; } break;
     case 2 * 4 + 1: ien = v & 0x1f; if (P->trace) fprintf(stderr, "[cd] ien=%02x\n", ien); break;
     case 3 * 4 + 0:                                                              /* demande de données */
         if (v & 0x80) {
