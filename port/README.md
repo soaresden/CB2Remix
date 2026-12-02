@@ -1,0 +1,37 @@
+# Cool Boarders 2 Remix natif (Windows)
+
+Un exécutable Windows qui fait tourner Cool Boarders 2 (et le Remix) sans émulateur à installer, avec à terme un menu
+intégré (interrupteurs du Remix en direct, résolution, 16:9, 60 images/s…), dans l'esprit des portages PC de jeux
+décompilés.
+
+**Aucune donnée du jeu ici** : l'exe lit le `.chd` (ou `.bin/.cue`) et le BIOS **du joueur** au lancement.
+
+## État (2 décembre 2026)
+
+Première étape : la « machine » en C, sur laquelle le code recompilé viendra se brancher.
+
+- processeur R3000A (interpréteur, filet de sécurité du code pas encore traduit), GTE (calculs 3D) ;
+- interruptions, DMA, timers, manette (clavier + manette XInput) ;
+- lecteur CD (lecture du `.chd` v5 directement : zlib, LZMA, FLAC ; ou `.bin/.cue`) ;
+- GPU logiciel (polygones, textures, transparences, transferts), MDEC (vidéos) ;
+- fenêtre Windows 4:3, cadence PAL 50 Hz.
+
+Vérifié : BIOS → logo UEP → film d'intro → écran titre du Remix → menus → descente du Big Air en Compétition.
+
+Pas encore : son (SPU, pistes CD, XA), carte mémoire, recompilation MIPS → C, menu intégré, haute résolution.
+
+## Compiler
+
+```sh
+CC=/chemin/vers/clang ./build.sh        # llvm-mingw ; donne build/cb2native.exe
+```
+
+## Lancer
+
+Mettre `scph5502.bin` (BIOS PAL) à côté de `cb2native.exe`, puis glisser le `.chd` du Remix sur l'exe (ou le mettre
+dans le même dossier).
+
+Touches : flèches, X = croix, C = rond, S = carré, D = triangle, Entrée = START, Retour arrière = SELECT,
+Q/E = L1/R1, A/Z = L2/R2, Échap = quitter. Une manette Xbox (XInput) marche aussi.
+
+Tests sans fenêtre : `cb2native.exe --headless 3000 --press 2200-2206:START --shot 2300:titre.png disque.chd`.

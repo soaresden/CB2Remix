@@ -53,6 +53,9 @@ toucher un mod ; ajouter une entrée « vNN : » à la fin à chaque version).
   sauvegardé 0x80057438 (bit à 1 = coupé ; INV inverse certains bits) ; ses 32 bits sont tous pris : la signature de
   l'écran titre utilise le bit 15 de 0x80057440 (ligne 32). Bloc des interrupteurs copié à 0x801F2000.
 - `batocera/pygame_template.py` + `mkpygame.py` : patcheur autonome (Batocera ou PC, détecte `/userdata/roms`).
+- `port/` : portage natif Windows en cours (`cb2native.exe`, voir `port/README.md`) : machine PS1 en C (processeur,
+  GTE, GPU logiciel, MDEC, CD avec lecture directe du `.chd`), base de la recompilation MIPS → C et du menu intégré.
+  Compilation : `CC=.../clang port/build.sh` ; tests : `--headless N --press F-G:START --shot F:img.png`.
 - `docs/` : enquêtes et notes (racer, competition, progression, pal_vs_usa, remix_usa, boards…).
 
 ## Tests dans l'émulateur (`tools/dev/`)

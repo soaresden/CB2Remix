@@ -1,0 +1,111 @@
+/* Cool Boarders 2 natif : état de la machine (processeur R3000A, mémoire, matériel).
+ * Aucune donnée du jeu ici : le BIOS et le disque sont lus depuis les fichiers du joueur au lancement. */
+#ifndef PSX_H
+#define PSX_H
+#include <stdint.h>
+#include <stddef.h>
+
+typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64;
+typedef int8_t s8; typedef int16_t s16; typedef int32_t s32; typedef int64_t s64;
+
+#define RAM_SIZE   (2 * 1024 * 1024)
+#define BIOS_SIZE  (512 * 1024)
+#define CPU_HZ     33868800
+#define FRAME_CYCLES (CPU_HZ / 50)          /* PAL */
+#define LINES_PER_FRAME 314
+#define LINE_CYCLES (FRAME_CYCLES / LINES_PER_FRAME)
+
+/* ---- processeur */
+typedef struct {
+    u32 r[32], hi, lo, pc, next_pc, cur_pc;
+    u32 cop0[32];
+    int in_delay, branch_taken;
+    u32 load_reg, load_val;                 /* chargement retardé (1 instruction) */
+    u64 cycles;
+} Cpu;
+
+enum { C0_BADV = 8, C0_SR = 12, C0_CAUSE = 13, C0_EPC = 14, C0_PRID = 15 };
+enum { EXC_INT = 0, EXC_ADEL = 4, EXC_ADES = 5, EXC_SYS = 8, EXC_BP = 9, EXC_RI = 10, EXC_COPU = 11, EXC_OV = 12 };
+
+/* ---- GTE */
+typedef struct { u32 d[32], c[32]; } Gte;
+
+/* ---- interruptions */
+enum { IRQ_VBLANK = 0, IRQ_GPU = 1, IRQ_CDROM = 2, IRQ_DMA = 3, IRQ_TMR0 = 4, IRQ_TMR1 = 5, IRQ_TMR2 = 6, IRQ_SIO0 = 7, IRQ_SPU = 9 };
+
+typedef struct Psx Psx;
+struct Psx {
+    Cpu cpu; Gte gte;
+    u8 ram[RAM_SIZE];
+    u8 bios[BIOS_SIZE];
+    u8 scratch[1024];
+    u32 i_stat, i_mask;
+    u32 mem_ctrl[9], ram_size, cache_ctrl;
+    /* DMA */
+    u32 dma_madr[7], dma_bcr[7], dma_chcr[7], dpcr, dicr;
+    /* timers */
+    struct { u32 count, mode, target; u64 last; } tmr[3];
+    u64 frame_start; int line; u64 next_line;
+    int frame_done; u32 frames;
+    /* sortie de debug */
+    int trace;
+};
+
+extern Psx *P;
+
+/* bus */
+u32 mem_read32(u32 a); u16 mem_read16(u32 a); u8 mem_read8(u32 a);
+void mem_write32(u32 a, u32 v); void mem_write16(u32 a, u16 v); void mem_write8(u32 a, u8 v);
+
+/* processeur */
+void cpu_reset(void);
+void cpu_step(void);                 /* une instruction (interpréteur) */
+void cpu_exception(int code, int bd_override);
+void irq_raise(int n);
+int  cpu_irq_pending(void);
+
+/* GTE */
+void gte_command(u32 op);
+u32  gte_read_data(int r); void gte_write_data(int r, u32 v);
+u32  gte_read_ctrl(int r); void gte_write_ctrl(int r, u32 v);
+
+/* matériel */
+void hw_reset(void);
+u32  io_read(u32 a, int size); void io_write(u32 a, u32 v, int size);
+void hw_tick(void);                  /* avance les événements jusqu'à cpu.cycles */
+
+/* GPU */
+void gpu_reset(void);
+void gpu_gp0(u32 v); void gpu_gp1(u32 v);
+u32  gpu_read(void); u32 gpu_stat(void);
+void gpu_dma(u32 madr, u32 bcr, u32 chcr);
+extern u16 *gpu_vram;                /* 1024 x 512 */
+void gpu_display_rect(int *x, int *y, int *w, int *h, int *is24);
+void gpu_vblank(void);
+
+/* CD-ROM */
+int  cd_open(const char *cue);
+void cd_reset(void);
+u8   cd_read(int reg); void cd_write(int reg, u8 v);
+void cd_dma(u32 madr, u32 bcr);
+void cd_tick(void);
+int  cd_read_sector_user(u32 lba, u8 *out2048);
+int  iso_find(const char *name, u32 *lba, u32 *size);
+
+/* SIO0 (manettes) */
+void sio_reset(void);
+u32  sio_read(u32 a, int size); void sio_write(u32 a, u32 v, int size);
+void sio_tick(void);
+extern volatile u16 pad_buttons;     /* actif à 1 : bits de la manette PS (SELECT=0 .. SQUARE=15) */
+
+/* SPU (pour l'instant : registres seulement) */
+void spu_reset(void);
+u16  spu_read(u32 a); void spu_write(u32 a, u16 v);
+void spu_dma(u32 madr, u32 bcr, u32 chcr);
+
+/* événements planifiés (cycles absolus) */
+void sched_add(int id, u64 at);
+enum { EV_CD = 0, EV_SIO = 1, EV_COUNT };
+extern u64 sched_at[EV_COUNT];
+
+#endif
