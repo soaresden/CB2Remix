@@ -151,7 +151,9 @@ static inline int shade(const RState *s, int dx, int dy, int r, int g, int b, in
 }
 
 /* ------------------------------------------------------------------ primitives (triangles et rectangles) */
-typedef struct { int x, y, r, g, b, u, v; } Vtx;
+#define FP 256                        /* sommets des polygones en 1/256 de pixel */
+typedef struct { int x, y, r, g, b, u, v; int fx, fy; } Vtx;   /* x, y entiers ; fx, fy en 1/FP */
+int gpu_subpixel = 1;
 typedef struct {
     int kind;                         /* 0 triangle, 1 rectangle */
     RState st;
@@ -168,21 +170,21 @@ static inline s64 fdiv(s64 a, s64 b) { return a >= 0 ? a / b : -((-a + b - 1) / 
 static inline s64 cdiv(s64 a, s64 b) { return -fdiv(-a, b); }
 
 /* Triangle dans une cible à l'échelle S. Le pixel X de la cible est échantillonné au point (2X + 1 - S) / 2S en
- * coordonnées d'origine (en x1 : X) ; les sommets sont donc pris en unités 1/2S. Pour chaque ligne, l'intervalle des
+ * coordonnées d'origine (en x1 : X) ; les sommets (en 1/FP de pixel) sont donc pris en unités 1/(2S FP). Pour chaque ligne, l'intervalle des
  * pixels intérieurs est calculé exactement sur les trois arêtes. Couleurs et UV : équations de plan. */
 static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N) {
     const RState *s = &p->st;
     const Vtx *p0 = &p->v[0], *p1 = &p->v[1], *p2 = &p->v[2];
     int K = 2 * S, gouraud = p->gouraud, textured = p->textured, raw = p->raw, semi = p->semi, dth = p->dth;
-    s64 x0 = (s64)p0->x * K, y0 = (s64)p0->y * K, x1 = (s64)p1->x * K, y1 = (s64)p1->y * K, x2 = (s64)p2->x * K, y2 = (s64)p2->y * K;
+    s64 x0 = (s64)p0->fx * K, y0 = (s64)p0->fy * K, x1 = (s64)p1->fx * K, y1 = (s64)p1->fy * K, x2 = (s64)p2->fx * K, y2 = (s64)p2->fy * K;
     int X1 = p->minx * S - S, X2 = p->maxx * S + S, Y1 = p->miny * S - S, Y2 = p->maxy * S + S;
     int cx1 = s->cx1 * S, cy1 = s->cy1 * S, cx2 = s->cx2 * S + S - 1, cy2 = s->cy2 * S + S - 1;
     if (X1 < cx1) X1 = cx1; if (Y1 < cy1) Y1 = cy1; if (X2 > cx2) X2 = cx2; if (Y2 > cy2) Y2 = cy2;
     if (X1 > X2 || Y1 > Y2) return;
     /* w0 = arête p1->p2, w1 = p2->p0, w2 = p0->p1 ; w(px,py) = (bx-ax)(py-ay) - (by-ay)(px-ax) */
-    s64 A[3] = { -(y2 - y1) * 2, -(y0 - y2) * 2, -(y1 - y0) * 2 };          /* par pixel en X */
-    s64 B[3] = { (x2 - x1) * 2, (x0 - x2) * 2, (x1 - x0) * 2 };             /* par pixel en Y */
-    s64 px = 2 * (s64)X1 + 1 - S, py = 2 * (s64)Y1 + 1 - S;
+    s64 A[3] = { -(y2 - y1) * 2 * FP, -(y0 - y2) * 2 * FP, -(y1 - y0) * 2 * FP };   /* par pixel en X */
+    s64 B[3] = { (x2 - x1) * 2 * FP, (x0 - x2) * 2 * FP, (x1 - x0) * 2 * FP };      /* par pixel en Y */
+    s64 px = (2 * (s64)X1 + 1 - S) * FP, py = (2 * (s64)Y1 + 1 - S) * FP;
     s64 w[3] = { (x2 - x1) * (py - y1) - (y2 - y1) * (px - x1),
                  (x0 - x2) * (py - y2) - (y0 - y2) * (px - x2),
                  (x1 - x0) * (py - y0) - (y1 - y0) * (px - x0) };
@@ -317,21 +319,23 @@ static void put(const RState *s, int x, int y, u16 c, int semi) {
     }
 }
 
-static inline s64 edge(const Vtx *a, const Vtx *b, int px, int py) { return (s64)(b->x - a->x) * (py - a->y) - (s64)(b->y - a->y) * (px - a->x); }
-
 static void tri(Vtx v0, Vtx v1, Vtx v2, int gouraud, int textured, int raw, int semi) {
-    s64 area = edge(&v0, &v1, v2.x, v2.y);
+    /* le matériel rejette les triangles trop grands (sur les coordonnées entières) */
+    int ix1 = v0.x, ix2 = v0.x, iy1 = v0.y, iy2 = v0.y;
+    const Vtx *vs[3] = { &v0, &v1, &v2 };
+    for (int i = 1; i < 3; i++) { if (vs[i]->x < ix1) ix1 = vs[i]->x; if (vs[i]->x > ix2) ix2 = vs[i]->x; if (vs[i]->y < iy1) iy1 = vs[i]->y; if (vs[i]->y > iy2) iy2 = vs[i]->y; }
+    if (ix2 - ix1 >= 1024 || iy2 - iy1 >= 512) return;
+    s64 area = (s64)(v1.fx - v0.fx) * (v2.fy - v0.fy) - (s64)(v1.fy - v0.fy) * (v2.fx - v0.fx);
     if (area == 0) return;
     if (area < 0) { Vtx t = v1; v1 = v2; v2 = t; }
     Prim p; p.kind = 0;
-    p.minx = p.maxx = v0.x; p.miny = p.maxy = v0.y;
-    const Vtx *vs[3] = { &v0, &v1, &v2 };
-    for (int i = 1; i < 3; i++) { if (vs[i]->x < p.minx) p.minx = vs[i]->x; if (vs[i]->x > p.maxx) p.maxx = vs[i]->x; if (vs[i]->y < p.miny) p.miny = vs[i]->y; if (vs[i]->y > p.maxy) p.maxy = vs[i]->y; }
-    if (p.maxx - p.minx >= 1024 || p.maxy - p.miny >= 512) return;
+    int fx1 = v0.fx, fx2 = v0.fx, fy1 = v0.fy, fy2 = v0.fy;
+    for (int i = 1; i < 3; i++) { if (vs[i]->fx < fx1) fx1 = vs[i]->fx; if (vs[i]->fx > fx2) fx2 = vs[i]->fx; if (vs[i]->fy < fy1) fy1 = vs[i]->fy; if (vs[i]->fy > fy2) fy2 = vs[i]->fy; }
+    p.minx = fx1 >> 8; p.maxx = (fx2 + FP - 1) >> 8; p.miny = fy1 >> 8; p.maxy = (fy2 + FP - 1) >> 8;
     /* règle haut-gauche : les points sur les arêtes droites / basses sont exclus (pas de double tracé) */
-    p.bias[0] = ((v2.y < v1.y) || (v2.y == v1.y && v2.x > v1.x)) ? 0 : -1;     /* arête v1->v2 */
-    p.bias[1] = ((v0.y < v2.y) || (v0.y == v2.y && v0.x > v2.x)) ? 0 : -1;     /* arête v2->v0 */
-    p.bias[2] = ((v1.y < v0.y) || (v1.y == v0.y && v1.x > v0.x)) ? 0 : -1;     /* arête v0->v1 */
+    p.bias[0] = ((v2.fy < v1.fy) || (v2.fy == v1.fy && v2.fx > v1.fx)) ? 0 : -1;     /* arête v1->v2 */
+    p.bias[1] = ((v0.fy < v2.fy) || (v0.fy == v2.fy && v0.fx > v2.fx)) ? 0 : -1;     /* arête v2->v0 */
+    p.bias[2] = ((v1.fy < v0.fy) || (v1.fy == v0.fy && v1.fx > v0.fx)) ? 0 : -1;     /* arête v0->v1 */
     p.v[0] = v0; p.v[1] = v1; p.v[2] = v2;
     p.gouraud = gouraud; p.textured = textured; p.raw = raw; p.semi = semi;
     p.dth = dither && (gouraud || (textured && !raw));
@@ -340,7 +344,16 @@ static void tri(Vtx v0, Vtx v1, Vtx v2, int gouraud, int textured, int raw, int 
 }
 
 static inline int sx11(u32 v) { return ((s32)(v << 21)) >> 21; }
-static void vtx_xy(Vtx *v, u32 w) { v->x = sx11(w) + off_x; v->y = sx11(w >> 16) + off_y; }
+static void vtx_xy(Vtx *v, u32 w) { v->x = sx11(w) + off_x; v->y = sx11(w >> 16) + off_y; v->fx = v->x * FP; v->fy = v->y * FP; }
+/* sommet de polygone : position exacte si elle vient d'une projection du GTE */
+static void vtx_poly(Vtx *v, u32 w) {
+    vtx_xy(v, w);
+    float x, y;
+    if (gpu_subpixel && gte_precise(w, &x, &y)) {
+        v->fx = (int)((x + off_x) * FP + (x + off_x >= 0 ? 0.5f : -0.5f));
+        v->fy = (int)((y + off_y) * FP + (y + off_y >= 0 ? 0.5f : -0.5f));
+    }
+}
 
 static void poly(void) {
     u32 c0 = cmd[0];
@@ -351,7 +364,7 @@ static void poly(void) {
     for (int i = 0; i < n; i++) {
         if (i > 0 && gour) col = cmd[k++];
         v[i].r = col & 0xff; v[i].g = (col >> 8) & 0xff; v[i].b = (col >> 16) & 0xff;
-        vtx_xy(&v[i], cmd[k++]);
+        vtx_poly(&v[i], cmd[k++]);
         if (tex) {
             u32 t = cmd[k++]; v[i].u = t & 0xff; v[i].v = (t >> 8) & 0xff;
             if (i == 0) { clut_x = ((t >> 16) & 0x3f) * 16; clut_y = (t >> 22) & 0x1ff; }

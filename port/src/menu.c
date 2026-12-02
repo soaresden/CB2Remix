@@ -8,7 +8,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-Settings cfg = { 0, 0, 0, 10, 0, 1 };
+Settings cfg = { 0, 0, 0, 10, 0, 1, 1 };
 int menu_open, menu_tab, menu_cursor;
 static int remix;
 
@@ -91,6 +91,7 @@ int menu_lines(MenuLine *out) {
         snprintf(out[n].label, 64, "Format de l'image"); snprintf(out[n++].value, 40, "%s", ASPECT[cfg.aspect]);
         snprintf(out[n].label, 64, "Lissage de l'image"); snprintf(out[n++].value, 40, "%s", cfg.smooth ? "doux" : "net (pixels)");
         snprintf(out[n].label, 64, "Résolution interne"); snprintf(out[n++].value, 40, "%s", RES[cfg.res]);
+        snprintf(out[n].label, 64, "Précision des sommets"); snprintf(out[n++].value, 40, "%s", cfg.subpix ? "fine (sans tremblement)" : "d'origine (tremblement)");
         snprintf(out[n].label, 64, "Taille de la fenêtre"); snprintf(out[n++].value, 40, "%s", SCALE[cfg.scale]);
     } else {
         snprintf(out[n].label, 64, "Volume"); snprintf(out[n++].value, 40, "%d %%", cfg.volume * 10);
@@ -115,7 +116,8 @@ int menu_input(int k) {           /* renvoie 1 si un réglage d'affichage a chan
             case 1: cfg.aspect = (cfg.aspect + 3 + d) % 3; break;
             case 2: cfg.smooth ^= 1; break;
             case 3: cfg.res = (cfg.res + 4 + d) % 4; break;
-            case 4: cfg.scale = (cfg.scale + 4 + d) % 4; break;
+            case 4: cfg.subpix ^= 1; break;
+            case 5: cfg.scale = (cfg.scale + 4 + d) % 4; break;
             }
             changed = 1;
         } else {
@@ -141,6 +143,7 @@ void settings_load(const char *dir) {
         else if (!strcmp(k, "lissage")) cfg.smooth = !!v;
         else if (!strcmp(k, "volume")) cfg.volume = v >= 0 && v <= 10 ? v : 10;
         else if (!strcmp(k, "taille")) cfg.scale = v >= 0 && v < 4 ? v : 0;
+        else if (!strcmp(k, "sous_pixel")) cfg.subpix = !!v;
         else if (!strcmp(k, "resolution")) cfg.res = v >= 1 && v <= 4 ? v - 1 : 1;
     }
     fclose(f);
@@ -148,6 +151,6 @@ void settings_load(const char *dir) {
 void settings_save(void) {
     if (!ini_path[0]) return;
     FILE *f = fopen(ini_path, "w"); if (!f) return;
-    fprintf(f, "plein_ecran=%d\nformat=%d\nlissage=%d\nvolume=%d\ntaille=%d\nresolution=%d\n", cfg.fullscreen, cfg.aspect, cfg.smooth, cfg.volume, cfg.scale, cfg.res + 1);
+    fprintf(f, "plein_ecran=%d\nformat=%d\nlissage=%d\nvolume=%d\ntaille=%d\nresolution=%d\nsous_pixel=%d\n", cfg.fullscreen, cfg.aspect, cfg.smooth, cfg.volume, cfg.scale, cfg.res + 1, cfg.subpix);
     fclose(f);
 }

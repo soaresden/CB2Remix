@@ -90,16 +90,51 @@ static void matrix(int base, s16 m[3][3]) {
     for (int i = 0; i < 9; i++) m[i / 3][i % 3] = v[i];
 }
 
+/* ------------------------------------------------------------------ sommets précis (sous-pixel, comme le PGXP)
+ * À chaque projection, on garde la position d'écran exacte (avant l'arrondi à l'entier) dans une table indexée par le
+ * mot SXY produit. Quand ce mot arrive au GPU comme sommet de polygone, le GPU reprend la position exacte : les
+ * polygones ne « tremblent » plus d'un pixel à l'autre. Une entrée ne sert que pendant 2 images. */
+typedef struct { u32 key, frame; float x, y; } PrecV;
+#define PC_BITS 15
+static PrecV pc[1 << PC_BITS];
+static u32 pc_slot(u32 k) { return (k * 2654435761u) >> (32 - PC_BITS); }
+u32 gte_prec_lookups, gte_prec_hits;
+
+int gte_precise(u32 word, float *x, float *y) {
+    gte_prec_lookups++;
+    const PrecV *e = &pc[pc_slot(word)];
+    if (e->key != word || P->frames - e->frame > 2) return 0;
+    *x = e->x; *y = e->y; gte_prec_hits++;
+    return 1;
+}
+
+static void prec_store(const s64 full[3], int ir_lo) {
+    u32 key = D[14];
+    s32 xi = lo16(key), yi = hi16(key);
+    double k = sf ? 4096.0 : 1.0;
+    double ir[2];
+    for (int c = 0; c < 2; c++) { double v = full[c] / k; ir[c] = v < ir_lo ? ir_lo : v > 0x7fff ? 0x7fff : v; }
+    double z = full[2] / 4096.0; if (z < 0) z = 0; if (z > 0xffff) z = 0xffff;
+    double h = (u16)C[26], q = h < z * 2 ? h / z : 0x1ffff / 65536.0;
+    double x = (s32)C[24] / 65536.0 + q * ir[0], y = (s32)C[25] / 65536.0 + q * ir[1];
+    if (x < -0x400) x = -0x400; if (x > 0x3ff) x = 0x3ff; if (y < -0x400) y = -0x400; if (y > 0x3ff) y = 0x3ff;
+    /* garde-fou : la valeur exacte doit tomber près de l'entier calculé par le matériel */
+    if (x < xi - 1 || x > xi + 2 || y < yi - 1 || y > yi + 2) return;
+    PrecV *e = &pc[pc_slot(key)];
+    e->key = key; e->frame = P->frames; e->x = (float)x; e->y = (float)y;
+}
+
 static void rtp(int i, int last) {
     s16 m[3][3]; matrix(0, m);
     s64 tr[3] = { (s32)C[5], (s32)C[6], (s32)C[7] };
     s64 v[3] = { VX(i), VY(i), VZ(i) };
-    s64 mac3 = 0;
+    s64 mac3 = 0, full[3];
     for (int r = 0; r < 3; r++) {
         s64 a = mac_check(r + 1, tr[r] * 0x1000 + m[r][0] * v[0]);
         a = mac_check(r + 1, a + m[r][1] * v[1]);
         a = mac_check(r + 1, a + m[r][2] * v[2]);
         D[25 + r] = (u32)(s32)(a >> (sf * 12));
+        full[r] = a;
         if (r == 2) mac3 = a;
     }
     D[9] = (u32)sat_ir(1, (s32)D[25], lm);
@@ -115,6 +150,7 @@ static void rtp(int i, int last) {
     s64 x = (s64)q * IR1 + (s32)C[24]; set_mac0(x);
     s64 y = (s64)q * IR2 + (s32)C[25]; set_mac0(y);
     push_sxy(x >> 16, y >> 16);
+    prec_store(full, lm ? 0 : -0x8000);
     if (last) { s64 z = (s64)q * (s16)C[27] + (s32)C[28]; set_mac0(z); set_ir0(z >> 12); }
 }
 

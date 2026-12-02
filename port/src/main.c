@@ -3,6 +3,7 @@
  *   --bios fichier       BIOS PlayStation du joueur (défaut : scph5502.bin à côté de l'exe ou dans emu/sys)
  *   --logo               démarrage complet par le BIOS (logo PlayStation) au lieu du démarrage rapide
  *   --headless N         sans fenêtre : N images puis sortie (tests)
+ *   --no-subpixel        sommets entiers comme la console (sinon positions exactes du GTE)
  *   --scale N            résolution interne x1..x4 (sinon cb2native.ini ; x1 en test)
  *   --shot F:fichier     capture PNG à l'image F (répétable, mode headless)
  *   --press F-G:BOUTONS  boutons tenus des images F à G (ex. 300-310:START ; noms : CROSS CIRCLE SQUARE TRIANGLE
@@ -395,6 +396,7 @@ static int run_window(void) {
         u16 xb = pad_xinput();
         pad_buttons = menu_open ? 0 : (key_buttons | xb);
         if (gpu_scale != cfg.res + 1) { gpu_set_scale(cfg.res + 1); grab(); }   /* changé dans le menu */
+        gpu_subpixel = cfg.subpix;
         if (!menu_open) { run_frame(); audio_feed(); grab(); }
         present();
         frame++;
@@ -420,7 +422,7 @@ typedef struct { int frame; char path[260]; } Shot;
 
 int main(int argc, char **argv) {
     P = &machine;
-    const char *bios = 0, *cue = 0, *wav = 0, *cardf = 0, *mshot = 0; int headless = -1, mtab = 0, scale_opt = 0;
+    const char *bios = 0, *cue = 0, *wav = 0, *cardf = 0, *mshot = 0; int headless = -1, mtab = 0, scale_opt = 0, nosub = 0;
     Press press[256]; int npress = 0; Shot shots[256]; int nshots = 0;
     int mk_f[16], mk_t[16], mk_c[16], nmk = 0;           /* test : --menu-key F:onglet:ligne (comme Entrée dans le menu) */
     for (int i = 1; i < argc; i++) {
@@ -434,6 +436,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--headless") && i + 1 < argc) headless = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--trace")) P->trace++;
         else if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale_opt = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--no-subpixel")) nosub = 1;
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc && nshots < 256) {
             char *s = argv[++i], *c = strchr(s, ':'); if (!c) continue;
             shots[nshots].frame = atoi(s); snprintf(shots[nshots].path, 260, "%s", c + 1); nshots++;
@@ -502,6 +505,8 @@ int main(int argc, char **argv) {
     if (scale_opt) cfg.res = (scale_opt < 1 ? 1 : scale_opt > 4 ? 4 : scale_opt) - 1;
     else if (headless >= 0) cfg.res = 0;
     gpu_set_scale(cfg.res + 1);
+    if (nosub) cfg.subpix = 0;
+    gpu_subpixel = cfg.subpix;
 
     cpu_reset(); hw_reset();
 
@@ -516,7 +521,7 @@ int main(int argc, char **argv) {
             { s16 tmp[4096 * 2]; int n = spu_out_pull(tmp, 4096); if (wf && n) { fwrite(tmp, 4, (size_t)n, wf); wav_n += (u32)n; } }
             for (int i = 0; i < nshots; i++) if (shots[i].frame == f) { grab(); save_png(shots[i].path); }
             if (f % 100 == 0 || (P->trace && f < 30))
-                fprintf(stderr, "image %d pc=%08x istat=%03x imask=%03x sr=%08x irqs=%u vs=%u t=%ld ms\n", f, P->cpu.pc, P->i_stat, P->i_mask, P->cpu.cop0[C0_SR], n_irq, *(u32 *)(P->ram + 0x4f6c4), (long)(clock() * 1000 / CLOCKS_PER_SEC));
+                fprintf(stderr, "image %d pc=%08x istat=%03x imask=%03x sr=%08x irqs=%u vs=%u t=%ld ms sommets précis %u/%u\n", f, P->cpu.pc, P->i_stat, P->i_mask, P->cpu.cop0[C0_SR], n_irq, *(u32 *)(P->ram + 0x4f6c4), (long)(clock() * 1000 / CLOCKS_PER_SEC), gte_prec_hits, gte_prec_lookups);
             if (f % 100 == 0) n_irq = 0;
             if (P->trace && f % 500 == 0) { void spu_debug(void); spu_debug(); }
         }

@@ -83,6 +83,9 @@ extern u16 *gpu_vram;                /* 1024 x 512 */
 extern u16 *gpu_hvram;               /* (1024 x 512) x gpu_scale², NULL en x1 : affichage seulement */
 extern int gpu_scale;
 void gpu_set_scale(int s);
+int  gte_precise(u32 sxy, float *x, float *y);   /* position exacte d'un sommet projeté (sous-pixel) */
+extern u32 gte_prec_lookups, gte_prec_hits;
+extern int gpu_subpixel;
 void gpu_flush(void);                /* dessine le lot en attente dans la mémoire agrandie */
 void gpu_display_rect(int *x, int *y, int *w, int *h, int *is24);
 void gpu_vblank(void);

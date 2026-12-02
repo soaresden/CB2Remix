@@ -19,7 +19,13 @@ Première étape : la « machine » en C, sur laquelle le code recompilé viendr
   sert seulement à l'affichage. Arêtes des polygones et placage des textures deviennent fins ; les textures restent
   celles du jeu ; les sprites, transferts et films (24 bits) gardent leurs pixels d'origine, agrandis. La copie agrandie
   est dessinée par lots sur plusieurs cœurs (bandes de 8 lignes), sans changer l'image. Mesuré pendant une descente du
-  Big Air (processeur 16 cœurs) : x1 220 images/s, x2 et x3 125, x4 85 (il en faut 50) ;
+  Big Air (processeur 16 cœurs) : x1 220 images/s, x2 et x3 125, x4 85 à 100 (il en faut 50) ;
+- **précision sous-pixel des sommets** (comme le PGXP des émulateurs ; réglage « Précision des sommets ») : à chaque
+  projection du GTE (RTPS/RTPT), la position d'écran exacte, avant l'arrondi à l'entier, est gardée dans une table
+  indexée par le mot SXY produit ; quand ce mot arrive au GPU comme sommet de polygone, le GPU reprend la position
+  exacte (au 1/256 de pixel). Les polygones ne sautent plus d'un pixel à l'autre. Descente du Big Air : 96 % des
+  sommets retrouvés (le reste : sommets calculés par le jeu lui-même), 92 % tombent exactement sur l'entier du
+  matériel, les autres à 1 près ; pas de coût mesurable ;
 - son : SPU (24 voix ADPCM, enveloppes ADSR), musique des pistes CD, audio XA des vidéos ;
 - carte mémoire (`carte_memoire_1.mcd` à côté de l'exe ; une carte `.srm` / `.mcd` de Batocera s'y copie telle quelle) ;
 - fenêtre Windows, cadence PAL 50 Hz, plein écran (Alt+Entrée ou F11), accéléré (Tab maintenu) ;
@@ -30,8 +36,8 @@ Première étape : la « machine » en C, sur laquelle le code recompilé viendr
 
 Vérifié : BIOS → logo UEP → film d'intro → écran titre du Remix → menus → descente du Big Air en Compétition.
 
-Pas encore : réverbération et bruit du SPU, recompilation MIPS → C, 60 images/s, précision sous-pixel des sommets
-(les polygones « tremblent » comme sur la console, aussi en haute résolution).
+Pas encore : réverbération et bruit du SPU, recompilation MIPS → C, 60 images/s, correction de perspective des
+textures (les textures « gondolent » encore sur les grands polygones, comme sur la console).
 À vérifier à l'oreille : l'audio des vidéos (XA) sort environ 1,45 fois plus fort que dans Beetle (même forme d'onde,
 corrélation 0,995).
 
@@ -52,4 +58,4 @@ Q/E = L1/R1, A/Z = L2/R2, Échap = quitter. Une manette Xbox (XInput) marche aus
 Tests sans fenêtre : `cb2native.exe --headless 3000 --press 2200-2206:START --shot 2300:titre.png --wav son.wav disque.chd`
 (`--no-cd-audio` coupe la musique pour n'écouter que les voix du SPU, `--trace` journalise CD / SPU / carte,
 `--card f.mcd` branche une carte, `--menu-key F:onglet:ligne` actionne une ligne du menu à l'image F,
-`--menu-shot onglet img.png` capture le menu à la fin, `--scale N` rend en xN ; sans fenêtre, x1 par défaut).
+`--menu-shot onglet img.png` capture le menu à la fin, `--scale N` rend en xN ; sans fenêtre, x1 par défaut ; `--no-subpixel` garde les sommets entiers).
