@@ -15,11 +15,16 @@ Première étape : la « machine » en C, sur laquelle le code recompilé viendr
 - lecteur CD (lecture du `.chd` v5 directement : zlib, LZMA, FLAC ; ou `.bin/.cue`) ;
 - GPU logiciel (polygones, textures, transparences, transferts), MDEC (vidéos) ;
 - son : SPU (24 voix ADPCM, enveloppes ADSR), musique des pistes CD, audio XA des vidéos ;
-- fenêtre Windows 4:3, cadence PAL 50 Hz.
+- carte mémoire (`carte_memoire_1.mcd` à côté de l'exe ; une carte `.srm` / `.mcd` de Batocera s'y copie telle quelle) ;
+- fenêtre Windows, cadence PAL 50 Hz, plein écran (Alt+Entrée ou F11), accéléré (Tab maintenu) ;
+- **menu intégré** (F1 ou Échap ; L3+R3 à la manette) : les interrupteurs de l'écran REMIX (onglets COMP FREE AIR
+  PIPE PARK GAME, lus et écrits en direct dans la mémoire du jeu : 16:9 et chocs tout de suite, les autres à la scène
+  suivante), l'affichage (plein écran, format auto/4:3/16:9 — auto suit l'option 16:9 du Remix —, lissage, taille de
+  fenêtre) et le volume. Réglages gardés dans `cb2native.ini`.
 
 Vérifié : BIOS → logo UEP → film d'intro → écran titre du Remix → menus → descente du Big Air en Compétition.
 
-Pas encore : réverbération et bruit du SPU, carte mémoire, recompilation MIPS → C, menu intégré, haute résolution.
+Pas encore : réverbération et bruit du SPU, recompilation MIPS → C, rendu en haute résolution, 60 images/s.
 À vérifier à l'oreille : l'audio des vidéos (XA) sort environ 1,45 fois plus fort que dans Beetle (même forme d'onde,
 corrélation 0,995).
 
@@ -38,4 +43,6 @@ Touches : flèches, X = croix, C = rond, S = carré, D = triangle, Entrée = STA
 Q/E = L1/R1, A/Z = L2/R2, Échap = quitter. Une manette Xbox (XInput) marche aussi.
 
 Tests sans fenêtre : `cb2native.exe --headless 3000 --press 2200-2206:START --shot 2300:titre.png --wav son.wav disque.chd`
-(`--no-cd-audio` coupe la musique pour n'écouter que les voix du SPU, `--trace` journalise CD / SPU).
+(`--no-cd-audio` coupe la musique pour n'écouter que les voix du SPU, `--trace` journalise CD / SPU / carte,
+`--card f.mcd` branche une carte, `--menu-key F:onglet:ligne` actionne une ligne du menu à l'image F,
+`--menu-shot onglet img.png` capture le menu à la fin).

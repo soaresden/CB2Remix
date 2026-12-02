@@ -1,0 +1,21 @@
+#ifndef MENU_H
+#define MENU_H
+#include "psx.h"
+
+typedef struct { int fullscreen, aspect, smooth, volume, scale; } Settings;   /* aspect : 0 auto, 1 4:3, 2 16:9 ; scale 0..3 = x1..x4 */
+extern Settings cfg;
+extern int menu_open, menu_tab, menu_cursor;
+
+typedef struct { char label[64]; char value[40]; } MenuLine;
+enum { MK_UP, MK_DOWN, MK_LEFT, MK_RIGHT, MK_OK, MK_BACK, MK_TAB_PREV, MK_TAB_NEXT };
+
+void menu_init(int has_remix);
+int  menu_ntabs(void);
+const char *menu_tab_name(int t);
+int  menu_lines(MenuLine *out);
+int  menu_input(int key);
+int  remix_widescreen(void);
+void settings_load(const char *dir);
+void settings_save(void);
+
+#endif

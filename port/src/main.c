@@ -8,6 +8,7 @@
  *                        START SELECT UP DOWN LEFT RIGHT L1 R1 L2 R2, séparés par +)
  */
 #include "psx.h"
+#include "menu.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -43,7 +44,7 @@ static int load_file(const char *path, void *dst, size_t n) {
     size_t r = fread(dst, 1, n, f); fclose(f); return r == n;
 }
 
-static int fastboot = 1, booted;
+static int fastboot = 1, booted, remix_present;
 
 /* une image : le processeur tourne jusqu'au VBlank */
 static void run_frame(void) {
@@ -92,11 +93,10 @@ static void chunk(FILE *f, const char *t, const u8 *d, u32 n) {
     u32 c = crc32_(0, (const u8 *)t, 4); c = crc32_(c, d, n); u8 e[4]; be32(e, c); fwrite(e, 1, 4, f);
 }
 int spu_out_pull(s16 *dst, int n);
-static void save_png(const char *path) {
-    FILE *f = fopen(path, "wb"); if (!f) return;
-    int w = fb_w, h = fb_h; size_t rl = (size_t)w * 3 + 1, raw_n = rl * h;
+static void save_png_buf(const char *path, const u32 *img, int w, int h) {
+    FILE *f = fopen(path, "wb"); if (!f) return; size_t rl = (size_t)w * 3 + 1, raw_n = rl * h;
     u8 *raw = malloc(raw_n);
-    for (int j = 0; j < h; j++) { u8 *o = raw + j * rl; *o++ = 0; for (int i = 0; i < w; i++) { u32 c = fb[j * w + i]; *o++ = c >> 16; *o++ = c >> 8; *o++ = (u8)c; } }
+    for (int j = 0; j < h; j++) { u8 *o = raw + j * rl; *o++ = 0; for (int i = 0; i < w; i++) { u32 c = img[j * w + i]; *o++ = c >> 16; *o++ = c >> 8; *o++ = (u8)c; } }
     size_t nb = (raw_n + 65534) / 65535; u8 *z = malloc(2 + raw_n + nb * 5 + 4); size_t k = 0;
     z[k++] = 0x78; z[k++] = 0x01;
     for (size_t o = 0; o < raw_n; o += 65535) {
@@ -111,11 +111,13 @@ static void save_png(const char *path) {
     chunk(f, "IHDR", ih, 13); chunk(f, "IDAT", z, (u32)k); chunk(f, "IEND", 0, 0);
     fclose(f); free(raw); free(z);
 }
+static void save_png(const char *path) { save_png_buf(path, fb, fb_w, fb_h); }
 
 /* ------------------------------------------------------------------ fenêtre */
 #ifdef _WIN32
 static HWND wnd; static volatile int running = 1;
 static u16 key_buttons;
+static int turbo;
 
 static const struct { int vk; u16 b; } keymap[] = {
     { VK_UP, B_UP }, { VK_DOWN, B_DOWN }, { VK_LEFT, B_LEFT }, { VK_RIGHT, B_RIGHT },
@@ -123,29 +125,99 @@ static const struct { int vk; u16 b; } keymap[] = {
     { VK_RETURN, B_START }, { VK_BACK, B_SELECT }, { VK_RSHIFT, B_SELECT },
     { 'Q', B_L1 }, { 'E', B_R1 }, { 'A', B_L2 }, { 'Z', B_R2 } };
 
+/* ------------------------------------------------------------------ fenêtre : taille, plein écran */
+static WINDOWPLACEMENT wp_saved = { sizeof(WINDOWPLACEMENT) };
+static int is_full;
+static void apply_window(void) {
+    if (cfg.fullscreen && !is_full) {
+        GetWindowPlacement(wnd, &wp_saved);
+        MONITORINFO mi = { sizeof mi }; GetMonitorInfo(MonitorFromWindow(wnd, MONITOR_DEFAULTTOPRIMARY), &mi);
+        SetWindowLong(wnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
+        SetWindowPos(wnd, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
+                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED);
+        is_full = 1;
+    } else if (!cfg.fullscreen && is_full) {
+        SetWindowLong(wnd, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);
+        SetWindowPlacement(wnd, &wp_saved);
+        SetWindowPos(wnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        is_full = 0;
+    }
+    if (!is_full) {
+        int w = 640 + cfg.scale * 320, h = 480 + cfg.scale * 240;
+        RECT r = { 0, 0, w, h }; AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+        RECT cur; GetClientRect(wnd, &cur);
+        if (cur.right != w || cur.bottom != h) SetWindowPos(wnd, 0, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
+    }
+}
+
+static void menu_key(int k) { if (menu_input(k)) apply_window(); }
+
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_CLOSE: running = 0; return 0;
+    case WM_SYSKEYDOWN:
+        if (w == VK_RETURN) { cfg.fullscreen ^= 1; apply_window(); settings_save(); return 0; }   /* Alt+Entrée */
+        break;
     case WM_KEYDOWN: case WM_KEYUP: {
         int down = m == WM_KEYDOWN, vk = (int)w;
         if (vk == VK_SHIFT) vk = MapVirtualKey((l >> 16) & 0xff, MAPVK_VSC_TO_VK_EX);
-        if (vk == VK_ESCAPE && down) { running = 0; return 0; }
+        if (vk == VK_TAB) { turbo = down; return 0; }
+        if (vk == VK_F11 && down) { cfg.fullscreen ^= 1; apply_window(); settings_save(); return 0; }
+        if ((vk == VK_F1 || vk == VK_ESCAPE) && down) {
+            if (menu_open) menu_key(MK_BACK); else { menu_open = 1; key_buttons = 0; }
+            return 0;
+        }
+        if (menu_open) {
+            if (!down) return 0;
+            switch (vk) {
+            case VK_UP: menu_key(MK_UP); break;
+            case VK_DOWN: menu_key(MK_DOWN); break;
+            case VK_LEFT: menu_key(MK_LEFT); break;
+            case VK_RIGHT: menu_key(MK_RIGHT); break;
+            case VK_RETURN: case 'X': case VK_SPACE: menu_key(MK_OK); break;
+            case VK_BACK: case 'C': menu_key(MK_BACK); break;
+            case 'Q': case VK_PRIOR: menu_key(MK_TAB_PREV); break;
+            case 'E': case VK_NEXT: menu_key(MK_TAB_NEXT); break;
+            }
+            return 0;
+        }
         for (size_t i = 0; i < sizeof keymap / sizeof *keymap; i++)
             if (keymap[i].vk == vk) { if (down) key_buttons |= keymap[i].b; else key_buttons &= ~keymap[i].b; }
         return 0;
     }
     case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); EndPaint(h, &ps); return 0; }
+    case WM_ERASEBKGND: return 1;
     }
     return DefWindowProc(h, m, w, l);
 }
 
+/* ------------------------------------------------------------------ manette XInput */
 typedef DWORD (WINAPI *XInputGetStateFn)(DWORD, XINPUT_STATE *);
 static XInputGetStateFn xget;
+static WORD xprev;
 
 static u16 pad_xinput(void) {
     if (!xget) return 0;
-    XINPUT_STATE s; if (xget(0, &s) != ERROR_SUCCESS) return 0;
+    XINPUT_STATE s; if (xget(0, &s) != ERROR_SUCCESS) { xprev = 0; return 0; }
     WORD b = s.Gamepad.wButtons; u16 r = 0;
+    int lx = s.Gamepad.sThumbLX, ly = s.Gamepad.sThumbLY;
+    if (lx < -16000) b |= XINPUT_GAMEPAD_DPAD_LEFT; if (lx > 16000) b |= XINPUT_GAMEPAD_DPAD_RIGHT;
+    if (ly > 16000) b |= XINPUT_GAMEPAD_DPAD_UP; if (ly < -16000) b |= XINPUT_GAMEPAD_DPAD_DOWN;
+    WORD press = b & ~xprev; xprev = b;
+    /* L3 + R3 : menu */
+    WORD both = XINPUT_GAMEPAD_LEFT_THUMB | XINPUT_GAMEPAD_RIGHT_THUMB;
+    if ((b & both) == both && (press & both)) { if (menu_open) menu_key(MK_BACK); else menu_open = 1; return 0; }
+    if (menu_open) {
+        if (press & XINPUT_GAMEPAD_DPAD_UP) menu_key(MK_UP);
+        if (press & XINPUT_GAMEPAD_DPAD_DOWN) menu_key(MK_DOWN);
+        if (press & XINPUT_GAMEPAD_DPAD_LEFT) menu_key(MK_LEFT);
+        if (press & XINPUT_GAMEPAD_DPAD_RIGHT) menu_key(MK_RIGHT);
+        if (press & XINPUT_GAMEPAD_A) menu_key(MK_OK);
+        if (press & (XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_START)) menu_key(MK_BACK);
+        if (press & XINPUT_GAMEPAD_LEFT_SHOULDER) menu_key(MK_TAB_PREV);
+        if (press & XINPUT_GAMEPAD_RIGHT_SHOULDER) menu_key(MK_TAB_NEXT);
+        return 0;
+    }
     if (b & XINPUT_GAMEPAD_DPAD_UP) r |= B_UP; if (b & XINPUT_GAMEPAD_DPAD_DOWN) r |= B_DOWN;
     if (b & XINPUT_GAMEPAD_DPAD_LEFT) r |= B_LEFT; if (b & XINPUT_GAMEPAD_DPAD_RIGHT) r |= B_RIGHT;
     if (b & XINPUT_GAMEPAD_A) r |= B_CROSS; if (b & XINPUT_GAMEPAD_B) r |= B_CIRCLE;
@@ -153,12 +225,10 @@ static u16 pad_xinput(void) {
     if (b & XINPUT_GAMEPAD_START) r |= B_START; if (b & XINPUT_GAMEPAD_BACK) r |= B_SELECT;
     if (b & XINPUT_GAMEPAD_LEFT_SHOULDER) r |= B_L1; if (b & XINPUT_GAMEPAD_RIGHT_SHOULDER) r |= B_R1;
     if (s.Gamepad.bLeftTrigger > 100) r |= B_L2; if (s.Gamepad.bRightTrigger > 100) r |= B_R2;
-    int lx = s.Gamepad.sThumbLX, ly = s.Gamepad.sThumbLY;
-    if (lx < -16000) r |= B_LEFT; if (lx > 16000) r |= B_RIGHT; if (ly > 16000) r |= B_UP; if (ly < -16000) r |= B_DOWN;
     return r;
 }
 
-/* son : waveOut, une trame (882 échantillons stéréo) par image */
+/* ------------------------------------------------------------------ son : waveOut, une trame (882 échantillons stéréo) par image */
 int spu_out_pull(s16 *dst, int n); u32 spu_out_avail(void);
 #define NBUF 12
 static HWAVEOUT wo; static WAVEHDR wh[NBUF]; static s16 wbuf[NBUF][2048 * 2]; static int wnext;
@@ -174,31 +244,117 @@ static void audio_feed(void) {
     int n = spu_out_pull(tmp, 2048);
     if (!wo || !n) return;
     int queued = 0; for (int i = 0; i < NBUF; i++) if (!(wh[i].dwFlags & WHDR_DONE)) queued++;
-    if (queued >= NBUF - 2) return;                         /* trop d'avance : on lâche cette trame */
+    if (queued >= NBUF - 2) return;                         /* trop d'avance (turbo) : on lâche cette trame */
     WAVEHDR *h = &wh[wnext];
     if (!(h->dwFlags & WHDR_DONE)) return;
     if (h->dwFlags & WHDR_PREPARED) waveOutUnprepareHeader(wo, h, sizeof *h);
-    memcpy(wbuf[wnext], tmp, (size_t)n * 4);
+    for (int i = 0; i < n * 2; i++) wbuf[wnext][i] = (s16)(tmp[i] * cfg.volume / 10);
     memset(h, 0, sizeof *h); h->lpData = (LPSTR)wbuf[wnext]; h->dwBufferLength = (DWORD)n * 4;
     waveOutPrepareHeader(wo, h, sizeof *h); waveOutWrite(wo, h, sizeof *h);
     wnext = (wnext + 1) % NBUF;
 }
 
-static void present(void) {
-    RECT rc; GetClientRect(wnd, &rc);
-    int cw = rc.right, ch = rc.bottom; if (cw <= 0 || ch <= 0) return;
-    /* 4:3 au centre */
-    int dw = cw, dh = cw * 3 / 4; if (dh > ch) { dh = ch; dw = ch * 4 / 3; }
+/* ------------------------------------------------------------------ image + menu, dessinés dans un tampon puis copiés */
+static HDC bdc; static HBITMAP bbm; static int bw, bh;
+static HFONT font_big, font_txt, font_small;
+static u32 dim[1024 * 576];
+
+static void txt(HDC dc, int x, int y, const char *u8) {
+    wchar_t w[256]; int n = MultiByteToWideChar(CP_UTF8, 0, u8, -1, w, 256); if (n > 0) TextOutW(dc, x, y, w, n - 1);
+}
+static int txt_w(HDC dc, const char *u8) {
+    wchar_t w[256]; int n = MultiByteToWideChar(CP_UTF8, 0, u8, -1, w, 256); SIZE sz = { 0, 0 };
+    if (n > 0) GetTextExtentPoint32W(dc, w, n - 1, &sz); return sz.cx;
+}
+
+static void draw_menu(HDC dc, int cw, int ch) {
+    int pw = cw * 86 / 100, ph = ch * 82 / 100, px = (cw - pw) / 2, py = (ch - ph) / 2;
+    HBRUSH bg = CreateSolidBrush(RGB(16, 18, 30)); RECT pr = { px, py, px + pw, py + ph }; FillRect(dc, &pr, bg); DeleteObject(bg);
+    HBRUSH edge = CreateSolidBrush(RGB(240, 200, 40)); FrameRect(dc, &pr, edge); DeleteObject(edge);
+    SetBkMode(dc, TRANSPARENT);
+    int lh = ph / 18;
+    SelectObject(dc, font_big); SetTextColor(dc, RGB(240, 200, 40));
+    txt(dc, px + lh, py + lh / 2, remix_present ? "COOL BOARDERS 2 REMIX" : "COOL BOARDERS 2");
+    /* onglets */
+    SelectObject(dc, font_txt);
+    int x = px + lh, y = py + lh * 2 + lh / 4;
+    for (int t = 0; t < menu_ntabs(); t++) {
+        const char *n = menu_tab_name(t);
+        if (t < 6 && !remix_present) continue;
+        SIZE sz = { txt_w(dc, n), ch / 30 };
+        if (t == menu_tab) { RECT r = { x - 6, y - 2, x + sz.cx + 6, y + sz.cy + 4 }; HBRUSH b = CreateSolidBrush(RGB(240, 200, 40)); FillRect(dc, &r, b); DeleteObject(b); SetTextColor(dc, RGB(16, 18, 30)); }
+        else SetTextColor(dc, RGB(150, 160, 190));
+        txt(dc, x, y, n);
+        x += sz.cx + lh;
+    }
+    MenuLine L[16]; int n = menu_lines(L);
+    y = py + lh * 3 + lh / 3;
+    for (int i = 0; i < n; i++, y += lh) {
+        int sel = i == menu_cursor;
+        if (sel) { RECT r = { px + lh / 2, y - 2, px + pw - lh / 2, y + lh - 4 }; HBRUSH b = CreateSolidBrush(RGB(50, 56, 90)); FillRect(dc, &r, b); DeleteObject(b); }
+        SetTextColor(dc, sel ? RGB(255, 255, 255) : RGB(200, 205, 220));
+        txt(dc, px + lh, y, L[i].label);
+        int on = !strcmp(L[i].value, "ON");
+        SetTextColor(dc, on ? RGB(90, 230, 120) : !strcmp(L[i].value, "OFF") ? RGB(240, 90, 80) : RGB(240, 200, 40));
+        txt(dc, px + pw - lh - txt_w(dc, L[i].value), y, L[i].value);
+    }
+    SelectObject(dc, font_small); SetTextColor(dc, RGB(130, 140, 170));
+    const char *h1 = menu_tab < 6 ? "Effet à la scène suivante (16:9 et chocs : tout de suite). Sauvé avec la carte mémoire."
+                                  : "Alt+Entrée ou F11 : plein écran    Tab maintenu : accéléré    Alt+F4 : quitter";
+    const char *h2 = "Haut/Bas : choisir    Gauche/Droite, Entrée (A) : changer    Q/E (LB/RB) : onglet    Échap, F1 (L3+R3) : fermer";
+    int fh = lh * 3 / 5;
+    txt(dc, px + lh, py + ph - lh / 3 - fh * 2 - fh / 2, h1);
+    txt(dc, px + lh, py + ph - lh / 3 - fh, h2);
+}
+
+static void render(HDC dc, int cw, int ch) {
+    if (!bdc || bw != cw || bh != ch) {
+        if (bdc) { DeleteObject(bbm); DeleteDC(bdc); }
+        bdc = CreateCompatibleDC(dc); bbm = CreateCompatibleBitmap(dc, cw, ch); SelectObject(bdc, bbm); bw = cw; bh = ch;
+        if (font_big) { DeleteObject(font_big); DeleteObject(font_txt); DeleteObject(font_small); }
+        int fh = ch / 30 < 12 ? 12 : ch / 30;
+        font_big = CreateFontA(fh * 2, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
+        font_txt = CreateFontA(fh, 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
+        font_small = CreateFontA(fh * 3 / 4, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI");
+    }
+    PatBlt(bdc, 0, 0, cw, ch, BLACKNESS);
+    /* format : 4:3, ou 16:9 (le Remix rend alors une image 16:9 compressée en largeur) */
+    int wide = cfg.aspect == 2 || (cfg.aspect == 0 && remix_widescreen());
+    int an = wide ? 16 : 4, ad = wide ? 9 : 3;
+    int dw = cw, dh = cw * ad / an; if (dh > ch) { dh = ch; dw = ch * an / ad; }
     int dx = (cw - dw) / 2, dy = (ch - dh) / 2;
-    HDC dc = GetDC(wnd);
+    const u32 *src = fb;
+    if (menu_open) { for (int i = 0; i < fb_w * fb_h; i++) dim[i] = (fb[i] >> 2) & 0x3f3f3f; src = dim; }
     BITMAPINFO bi; memset(&bi, 0, sizeof bi);
     bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = fb_w; bi.bmiHeader.biHeight = -fb_h;
     bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
-    SetStretchBltMode(dc, COLORONCOLOR);
-    if (dx > 0) { PatBlt(dc, 0, 0, dx, ch, BLACKNESS); PatBlt(dc, dx + dw, 0, cw - dx - dw, ch, BLACKNESS); }
-    if (dy > 0) { PatBlt(dc, 0, 0, cw, dy, BLACKNESS); PatBlt(dc, 0, dy + dh, cw, ch - dy - dh, BLACKNESS); }
-    StretchDIBits(dc, dx, dy, dw, dh, 0, 0, fb_w, fb_h, fb, &bi, DIB_RGB_COLORS, SRCCOPY);
+    SetStretchBltMode(bdc, cfg.smooth ? HALFTONE : COLORONCOLOR); SetBrushOrgEx(bdc, 0, 0, 0);
+    StretchDIBits(bdc, dx, dy, dw, dh, 0, 0, fb_w, fb_h, src, &bi, DIB_RGB_COLORS, SRCCOPY);
+    if (menu_open) draw_menu(bdc, cw, ch);
+}
+
+static void present(void) {
+    RECT rc; GetClientRect(wnd, &rc);
+    int cw = rc.right, ch = rc.bottom; if (cw <= 0 || ch <= 0) return;
+    HDC dc = GetDC(wnd);
+    render(dc, cw, ch);
+    BitBlt(dc, 0, 0, cw, ch, bdc, 0, 0, SRCCOPY);
     ReleaseDC(wnd, dc);
+}
+
+/* test : l'image avec le menu ouvert sur l'onglet t, en PNG 960 x 720 */
+static void menu_shot(const char *path, int tab) {
+    HDC sc = GetDC(0);
+    menu_open = 1; menu_tab = tab; menu_cursor = 1;
+    render(sc, 960, 720);
+    static u32 px[960 * 720];
+    BITMAPINFO bi; memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = 960; bi.bmiHeader.biHeight = -720;
+    bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+    GetDIBits(bdc, bbm, 0, 720, px, &bi, DIB_RGB_COLORS);
+    ReleaseDC(0, sc);
+    save_png_buf(path, px, 960, 720);
+    menu_open = 0;
 }
 
 static int run_window(void) {
@@ -207,9 +363,10 @@ static int run_window(void) {
     wc.lpfnWndProc = wndproc; wc.hInstance = hi; wc.lpszClassName = "CB2Native"; wc.hCursor = LoadCursor(0, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
     RegisterClass(&wc);
-    RECT r = { 0, 0, 960, 720 }; AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
-    wnd = CreateWindow("CB2Native", "Cool Boarders 2 Remix - natif", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+    RECT r = { 0, 0, 640 + cfg.scale * 320, 480 + cfg.scale * 240 }; AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
+    wnd = CreateWindow("CB2Native", "Cool Boarders 2 Remix - natif  (F1 : menu)", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
                        CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, 0, 0, hi, 0);
+    apply_window();
     HMODULE xi = LoadLibraryA("xinput1_4.dll"); if (!xi) xi = LoadLibraryA("xinput9_1_0.dll");
     if (xi) xget = (XInputGetStateFn)(void *)GetProcAddress(xi, "XInputGetState");
     timeBeginPeriod(1);
@@ -218,10 +375,12 @@ static int run_window(void) {
     u64 frame = 0;
     while (running) {
         MSG m; while (PeekMessage(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessage(&m); }
-        pad_buttons = key_buttons | pad_xinput();
-        run_frame(); frame++;
-        audio_feed();
-        grab(); present();
+        u16 xb = pad_xinput();
+        pad_buttons = menu_open ? 0 : (key_buttons | xb);
+        if (!menu_open) { run_frame(); audio_feed(); grab(); }
+        present();
+        frame++;
+        if (turbo && !menu_open) { QueryPerformanceCounter(&t0); frame = 0; continue; }
         /* cadence PAL : 50 images par seconde */
         for (;;) {
             QueryPerformanceCounter(&now);
@@ -230,6 +389,7 @@ static int run_window(void) {
             if (want - el > 0.002) Sleep(1);
         }
     }
+    settings_save();
     if (wo) { waveOutReset(wo); waveOutClose(wo); }
     timeEndPeriod(1);
     return 0;
@@ -242,12 +402,16 @@ typedef struct { int frame; char path[260]; } Shot;
 
 int main(int argc, char **argv) {
     P = &machine;
-    const char *bios = 0, *cue = 0, *wav = 0; int headless = -1;
+    const char *bios = 0, *cue = 0, *wav = 0, *cardf = 0, *mshot = 0; int headless = -1, mtab = 0;
     Press press[256]; int npress = 0; Shot shots[256]; int nshots = 0;
+    int mk_f[16], mk_t[16], mk_c[16], nmk = 0;           /* test : --menu-key F:onglet:ligne (comme Entrée dans le menu) */
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bios") && i + 1 < argc) bios = argv[++i];
         else if (!strcmp(argv[i], "--logo")) fastboot = 0;
         else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav = argv[++i];
+        else if (!strcmp(argv[i], "--card") && i + 1 < argc) cardf = argv[++i];
+        else if (!strcmp(argv[i], "--menu-shot") && i + 2 < argc) { mtab = atoi(argv[++i]); mshot = argv[++i]; }
+        else if (!strcmp(argv[i], "--menu-key") && i + 1 < argc && nmk < 16) { if (sscanf(argv[++i], "%d:%d:%d", &mk_f[nmk], &mk_t[nmk], &mk_c[nmk]) == 3) nmk++; }
         else if (!strcmp(argv[i], "--no-cd-audio")) { extern int spu_no_cd; spu_no_cd = 1; }
         else if (!strcmp(argv[i], "--headless") && i + 1 < argc) headless = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--trace")) P->trace++;
@@ -308,6 +472,15 @@ int main(int argc, char **argv) {
         return 1;
     }
 
+    /* carte mémoire : à côté de l'exe en fenêtre ; en test, seulement avec --card */
+    void card_open(const char *path);
+    if (cardf) card_open(cardf);
+    else if (headless < 0) { char cp[700]; snprintf(cp, sizeof cp, "%scarte_memoire_1.mcd", dir); card_open(cp); }
+
+    { u8 s16[2048]; if (cd_read_sector_user(16, s16)) for (int i = 0; i + 8 <= 2048; i++) if (!memcmp(s16 + i, "CB2REMIX", 8)) { remix_present = 1; break; } }
+    menu_init(remix_present);
+    if (headless < 0) settings_load(dir);
+
     cpu_reset(); hw_reset();
 
     if (headless >= 0) {
@@ -316,6 +489,7 @@ int main(int argc, char **argv) {
         for (int f = 1; f <= headless; f++) {
             u16 b = 0; for (int i = 0; i < npress; i++) if (f >= press[i].from && f <= press[i].to) b |= press[i].b;
             pad_buttons = b;
+            for (int i = 0; i < nmk; i++) if (mk_f[i] == f) { menu_tab = mk_t[i]; menu_cursor = mk_c[i]; menu_input(MK_OK); }
             run_frame();
             { s16 tmp[4096 * 2]; int n = spu_out_pull(tmp, 4096); if (wf && n) { fwrite(tmp, 4, (size_t)n, wf); wav_n += (u32)n; } }
             for (int i = 0; i < nshots; i++) if (shots[i].frame == f) { grab(); save_png(shots[i].path); }
@@ -324,6 +498,9 @@ int main(int argc, char **argv) {
             if (f % 100 == 0) n_irq = 0;
             if (P->trace && f % 500 == 0) { void spu_debug(void); spu_debug(); }
         }
+#ifdef _WIN32
+        if (mshot) { grab(); menu_shot(mshot, mtab); }
+#endif
         if (wf) {                                              /* en-tête WAV 44 100 Hz stéréo 16 bits */
             u32 v; memcpy(wh_, "RIFF", 4); v = 36 + wav_n * 4; memcpy(wh_ + 4, &v, 4); memcpy(wh_ + 8, "WAVEfmt ", 8);
             v = 16; memcpy(wh_ + 16, &v, 4); u16 t = 1; memcpy(wh_ + 20, &t, 2); t = 2; memcpy(wh_ + 22, &t, 2);
