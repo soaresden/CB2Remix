@@ -60,6 +60,12 @@ void mem_write32(u32 a, u32 v); void mem_write16(u32 a, u16 v); void mem_write8(
 /* processeur */
 void cpu_reset(void);
 void cpu_step(void);                 /* une instruction (interpréteur) */
+#define RC_MAXB 64                   /* longueur maximale d'un bloc */
+void cpu_block_interp(void);         /* un bloc (interpréteur) */
+void cpu_block(void);                /* un bloc : code recompilé s'il existe, sinon interpréteur (recomp.c) */
+int  rc_is_branch(u32 op); int rc_is_term(u32 op);
+const u32 *rc_code_ptr(u32 a);
+extern int cpu_exc_taken;
 void cpu_exception(int code, int bd_override);
 void irq_raise(int n);
 int  cpu_irq_pending(void);

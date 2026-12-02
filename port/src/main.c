@@ -4,6 +4,11 @@
  *   --logo               démarrage complet par le BIOS (logo PlayStation) au lieu du démarrage rapide
  *   --headless N         sans fenêtre : N images puis sortie (tests)
  *   --cpu N              cycles comptés par instruction (2 ; 1 = processeur émulé deux fois plus rapide)
+ *   --exec MODE          interp (instruction par instruction), blocs (interpréteur par blocs), recomp (code traduit en C
+ *                        quand il existe, défaut)
+ *   --collect fichier    note les blocs exécutés (ajoutés au fichier) ; en fenêtre : cb2native_blocs.bin à côté de l'exe
+ *   --gen-c dossier      traduit en C les blocs notés (avec --collect ; sans disque : rien d'autre)
+ *   --hash fichier       empreinte de la RAM et des registres à chaque image (comparaison des modes)
  *   --ibench             test de vitesse : 2 images interpolées par VBlank
  *   --interp             enregistre les images pour l'interpolation ; --ishot F:alpha:img.png capture l'image
  *                        interpolée (alpha 0 : image précédente du jeu, 1 : dernière) à l'image F ; --tshot F:r:img.png
@@ -30,6 +35,8 @@
 
 static Psx machine;
 extern u32 n_irq;
+extern int rc_mode, rc_collecting; extern u64 rc_hits, rc_misses;
+void rc_collect_load(const char *path); int rc_collect_save(const char *path); int rc_generate(const char *dir);
 
 /* ------------------------------------------------------------------ boutons */
 enum { B_SELECT = 1 << 0, B_START = 1 << 3, B_UP = 1 << 4, B_RIGHT = 1 << 5, B_DOWN = 1 << 6, B_LEFT = 1 << 7,
@@ -63,7 +70,7 @@ static void run_frame(void) {
             booted = 1;
             P->cpu.pc = P->cpu.r[31]; P->cpu.next_pc = P->cpu.pc + 4;
         }
-        cpu_step();
+        if (rc_mode) cpu_block(); else cpu_step();
         hw_tick();
     }
 }
@@ -464,6 +471,7 @@ typedef struct { int frame; char path[260]; } Shot;
 
 int main(int argc, char **argv) {
     P = &machine;
+    const char *collectf = 0, *gendir = 0, *hashf = 0;
     const char *bios = 0, *cue = 0, *wav = 0, *cardf = 0, *mshot = 0; int headless = -1, mtab = 0, scale_opt = 0, nosub = 0, nopersp = 0, interp_opt = 0, ibench = 0;
     struct { int f, t; double a; char path[260]; } ishots[256]; int nishots = 0;   /* test : --ishot F:alpha:img.png, --tshot F:retard:img.png */
     Press press[256]; int npress = 0; Shot shots[256]; int nshots = 0;
@@ -489,6 +497,10 @@ int main(int argc, char **argv) {
             ishots[nishots].f = atoi(s); ishots[nishots].t = tm; ishots[nishots].a = atof(c1 + 1); snprintf(ishots[nishots].path, 260, "%s", c2 + 1); nishots++; interp_opt = 1;
         }
         else if (!strcmp(argv[i], "--cpu") && i + 1 < argc) cpu_cyc = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--exec") && i + 1 < argc) { const char *m = argv[++i]; rc_mode = !strcmp(m, "interp") ? 0 : !strcmp(m, "blocs") ? 1 : 2; }
+        else if (!strcmp(argv[i], "--collect") && i + 1 < argc) collectf = argv[++i];
+        else if (!strcmp(argv[i], "--gen-c") && i + 1 < argc) gendir = argv[++i];
+        else if (!strcmp(argv[i], "--hash") && i + 1 < argc) hashf = argv[++i];
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc && nshots < 256) {
             char *s = argv[++i], *c = strchr(s, ':'); if (!c) continue;
             shots[nshots].frame = atoi(s); snprintf(shots[nshots].path, 260, "%s", c + 1); nshots++;
@@ -497,6 +509,12 @@ int main(int argc, char **argv) {
             int a = atoi(s), b = a; char *d = strchr(s, '-'); if (d && d < c) b = atoi(d + 1);
             press[npress].from = a; press[npress].to = b; press[npress].b = parse_buttons(c + 1); npress++;
         } else cue = argv[i];
+    }
+    if (collectf) rc_collect_load(collectf);
+    if (gendir && !cue) {                                       /* traduction seule */
+        int n = rc_generate(gendir);
+        fprintf(stderr, "%d blocs traduits en C dans %s\n", n, gendir);
+        return n > 0 ? 0 : 1;
     }
     /* dossier de l'exe : on y cherche le BIOS et, sans argument, le .chd du Remix */
     char dir[600] = "";
@@ -567,6 +585,7 @@ int main(int argc, char **argv) {
     cpu_reset(); hw_reset();
 
     if (headless >= 0) {
+        FILE *hf = hashf ? fopen(hashf, "w") : 0;
         FILE *wf = wav ? fopen(wav, "wb") : 0; u32 wav_n = 0; u8 wh_[44] = { 0 };
         if (wf) fwrite(wh_, 1, 44, wf);
         for (int f = 1; f <= headless; f++) {
@@ -583,12 +602,22 @@ int main(int argc, char **argv) {
             }
             if (f % 100 == 0 || (P->trace && f < 30))
                 fprintf(stderr, "image %d pc=%08x istat=%03x imask=%03x sr=%08x irqs=%u vs=%u t=%ld msflips %u rtp %u/%u\n", f, P->cpu.pc, P->i_stat, P->i_mask, P->cpu.cop0[C0_SR], n_irq, *(u32 *)(P->ram + 0x4f6c4), (long)(clock() * 1000 / CLOCKS_PER_SEC), gpu_flips, gte_rtp_known, gte_rtp_total);
-            if (f % 100 == 0) n_irq = 0;
+            if (f % 100 == 0) { if (rc_mode) fprintf(stderr, "  blocs : %llu traduits, %llu interprétés\n", (unsigned long long)rc_hits, (unsigned long long)rc_misses); n_irq = 0; }
+            if (hf) {
+                u64 h = 1469598103934665603ull;
+                for (u32 k = 0; k < RAM_SIZE / 8; k++) { h ^= ((u64 *)P->ram)[k]; h *= 1099511628211ull; }
+                for (int k = 0; k < 32; k++) { h ^= P->cpu.r[k]; h *= 1099511628211ull; }
+                h ^= P->cpu.pc; h *= 1099511628211ull; h ^= P->cpu.cycles; h *= 1099511628211ull;
+                fprintf(hf, "%d %016llx %08x %llu\n", f, (unsigned long long)h, P->cpu.pc, (unsigned long long)P->cpu.cycles);
+            }
             if (P->trace && f % 500 == 0) { void spu_debug(void); spu_debug(); }
         }
 #ifdef _WIN32
         if (mshot) { grab(); menu_shot(mshot, mtab); }
 #endif
+        if (hf) fclose(hf);
+        if (collectf) fprintf(stderr, "%d blocs notés dans %s\n", rc_collect_save(collectf), collectf);
+        if (gendir) fprintf(stderr, "%d blocs traduits en C dans %s\n", rc_generate(gendir), gendir);
         if (wf) {                                              /* en-tête WAV 44 100 Hz stéréo 16 bits */
             u32 v; memcpy(wh_, "RIFF", 4); v = 36 + wav_n * 4; memcpy(wh_ + 4, &v, 4); memcpy(wh_ + 8, "WAVEfmt ", 8);
             v = 16; memcpy(wh_ + 16, &v, 4); u16 t = 1; memcpy(wh_ + 20, &t, 2); t = 2; memcpy(wh_ + 22, &t, 2);
@@ -599,7 +628,13 @@ int main(int argc, char **argv) {
         return 0;
     }
 #ifdef _WIN32
-    return run_window();
+    {
+        char cbf[700]; snprintf(cbf, sizeof cbf, "%scb2native_blocs.bin", dir);
+        if (!collectf) { collectf = cbf; rc_collect_load(cbf); }
+        int r = run_window();
+        rc_collect_save(collectf);
+        return r;
+    }
 #else
     fprintf(stderr, "fenêtre : Windows seulement (utiliser --headless)\n"); return 1;
 #endif

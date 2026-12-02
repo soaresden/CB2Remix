@@ -8,9 +8,10 @@ décompilés.
 
 ## État (2 décembre 2026)
 
-Première étape : la « machine » en C, sur laquelle le code recompilé viendra se brancher.
+La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
 
-- processeur R3000A (interpréteur, filet de sécurité du code pas encore traduit), GTE (calculs 3D) ;
+- **code du jeu recompilé MIPS → C** (voir plus bas) ; processeur R3000A interprété pour ce qui n'est pas encore
+  traduit ; GTE (calculs 3D) ;
 - interruptions, DMA, timers, manette (clavier + manette XInput) ;
 - lecteur CD (lecture du `.chd` v5 directement : zlib, LZMA, FLAC ; ou `.bin/.cue`) ;
 - GPU logiciel (polygones, textures, transparences, transferts), MDEC (vidéos) ;
@@ -51,7 +52,30 @@ Première étape : la « machine » en C, sur laquelle le code recompilé viendr
 
 Vérifié : BIOS → logo UEP → film d'intro → écran titre du Remix → menus → descente du Big Air en Compétition.
 
-Pas encore : réverbération et bruit du SPU, recompilation MIPS → C, 60 images/s.
+Pas encore : réverbération et bruit du SPU ; réécriture du C généré en C lisible, fonction par fonction.
+
+## Recompilation MIPS → C
+
+Le code du jeu vient du disque du joueur : le C qui en sort est fabriqué sur sa machine (`build/gen/`, ignoré par git)
+et l'exe qui le contient ne se distribue pas.
+
+1. **Collecte** : pendant une partie, chaque bloc exécuté par l'interpréteur est noté avec ses mots de code tels qu'ils
+   sont en mémoire (overlays et retouches du Remix compris), ainsi que les blocs qu'on atteint par ses branchements.
+   En fenêtre : `cb2native_blocs.bin` à côté de l'exe, complété à chaque partie ; en test : `--collect fichier`.
+2. **Traduction** : `CC=/chemin/clang ./recomp.sh cb2native_blocs.bin` écrit une fonction C par bloc (`build/gen/rc_*.c`,
+   avec l'assembleur d'origine en commentaire) et recompile l'exe avec (une dizaine de secondes pour 13 000 blocs).
+3. **Exécution** : au début de chaque bloc, l'exe prend la fonction dont les mots d'origine sont exactement ceux en
+   mémoire (plusieurs overlays partagent les mêmes adresses ; une retouche du Remix en direct change de version) ;
+   sinon l'interpréteur fait le bloc, et le note pour la prochaine traduction.
+
+Un bloc va jusqu'au premier saut ou branchement et son instruction de délai (64 instructions au plus) ; les
+interruptions sont regardées entre deux blocs. Le C généré reproduit l'interpréteur par blocs à l'identique (chargements
+retardés, cycles comptés avant chaque accès au matériel, exceptions) : `--exec blocs` et `--exec recomp` donnent la même
+partie au bit près (`--hash` : empreinte de la RAM et des registres à chaque image). Vérifié sur 5 600 images (démarrage,
+film, menus, descente du Big Air), aussi avec une retouche de code par le menu en pleine partie ; 99,9998 % des blocs
+exécutés le sont en C. Vitesse sur cette partie : 12,7 s au lieu de 19 s avec l'interpréteur d'origine (en course, le
+rendu graphique compte plus que le processeur). `--exec interp` garde l'ancien interpréteur instruction par
+instruction.
 À vérifier à l'oreille : l'audio des vidéos (XA) sort environ 1,45 fois plus fort que dans Beetle (même forme d'onde,
 corrélation 0,995).
 
