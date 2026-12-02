@@ -8,6 +8,10 @@
  *                        quand il existe, défaut)
  *   --collect fichier    note les blocs exécutés (ajoutés au fichier) ; en fenêtre : cb2native_blocs.bin à côté de l'exe
  *   --gen-c dossier      traduit en C les blocs notés (avec --collect ; sans disque : rien d'autre)
+ *   --profile fichier    instructions exécutées par bloc traduit (adresse, nombre)
+ *   --couverture L R     appels de chaque fonction de la liste L (tools/fonctions.py tout) avec son code d'origine -> R
+ *   --verifier           compare chaque fonction lisible (src/game) au code d'origine, appel par appel
+ *   --sans-lisible       code d'origine traduit partout (pas de fonctions lisibles)
  *   --hash fichier       empreinte de la RAM et des registres à chaque image (comparaison des modes)
  *   --ibench             test de vitesse : 2 images interpolées par VBlank
  *   --interp             enregistre les images pour l'interpolation ; --ishot F:alpha:img.png capture l'image
@@ -471,7 +475,7 @@ typedef struct { int frame; char path[260]; } Shot;
 
 int main(int argc, char **argv) {
     P = &machine;
-    const char *collectf = 0, *gendir = 0, *hashf = 0;
+    const char *collectf = 0, *gendir = 0, *hashf = 0, *proff = 0, *coverf = 0;
     const char *bios = 0, *cue = 0, *wav = 0, *cardf = 0, *mshot = 0; int headless = -1, mtab = 0, scale_opt = 0, nosub = 0, nopersp = 0, interp_opt = 0, ibench = 0;
     struct { int f, t; double a; char path[260]; } ishots[256]; int nishots = 0;   /* test : --ishot F:alpha:img.png, --tshot F:retard:img.png */
     Press press[256]; int npress = 0; Shot shots[256]; int nshots = 0;
@@ -501,6 +505,10 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--collect") && i + 1 < argc) collectf = argv[++i];
         else if (!strcmp(argv[i], "--gen-c") && i + 1 < argc) gendir = argv[++i];
         else if (!strcmp(argv[i], "--hash") && i + 1 < argc) hashf = argv[++i];
+        else if (!strcmp(argv[i], "--couverture") && i + 2 < argc) { void game_cover_load(const char *); game_cover_load(argv[++i]); coverf = argv[++i]; }
+        else if (!strcmp(argv[i], "--verifier")) { extern int game_verify; game_verify = 1; }
+        else if (!strcmp(argv[i], "--sans-lisible")) { extern int game_on; game_on = 0; }
+        else if (!strcmp(argv[i], "--profile") && i + 1 < argc) { extern int rc_profiling; rc_profiling = 1; proff = argv[++i]; }
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc && nshots < 256) {
             char *s = argv[++i], *c = strchr(s, ':'); if (!c) continue;
             shots[nshots].frame = atoi(s); snprintf(shots[nshots].path, 260, "%s", c + 1); nshots++;
@@ -616,6 +624,9 @@ int main(int argc, char **argv) {
         if (mshot) { grab(); menu_shot(mshot, mtab); }
 #endif
         if (hf) fclose(hf);
+        { void game_report(void); game_report(); }
+        if (coverf) { void game_cover_save(const char *); game_cover_save(coverf); }
+        if (proff) { void rc_profile_save(const char *); rc_profile_save(proff); }
         if (collectf) fprintf(stderr, "%d blocs notés dans %s\n", rc_collect_save(collectf), collectf);
         if (gendir) fprintf(stderr, "%d blocs traduits en C dans %s\n", rc_generate(gendir), gendir);
         if (wf) {                                              /* en-tête WAV 44 100 Hz stéréo 16 bits */

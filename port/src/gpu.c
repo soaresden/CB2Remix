@@ -779,7 +779,7 @@ void gpu_dma(u32 madr, u32 bcr, u32 chcr) {
     u32 n = (bcr & 0xffff) * ((bcr >> 16) ? (bcr >> 16) : 1);
     if (mode == 0) n = (bcr & 0xffff) ? (bcr & 0xffff) : 0x10000;
     if (chcr & 1) for (u32 i = 0; i < n; i++) gpu_gp0(*(u32 *)(P->ram + ((madr + i * 4) & 0x1ffffc)));
-    else for (u32 i = 0; i < n; i++) *(u32 *)(P->ram + ((madr + i * 4) & 0x1ffffc)) = gpu_read();
+    else for (u32 i = 0; i < n; i++) dma_w32(madr + i * 4, gpu_read());
 }
 
 void gpu_display_rect(int *x, int *y, int *w, int *h, int *is24) {

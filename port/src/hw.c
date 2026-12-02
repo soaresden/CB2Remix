@@ -39,7 +39,7 @@ static void dma_run(int ch) {
         u32 a = madr;
         for (u32 k = 0; k < n; k++) {
             u32 v = (k == n - 1) ? 0xffffff : ((a - 4) & 0x1fffff);
-            *(u32 *)(P->ram + (a & 0x1ffffc)) = v; a -= 4;
+            dma_w32(a, v); a -= 4;
         }
         break;
     }

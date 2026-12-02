@@ -66,6 +66,12 @@ void cpu_block(void);                /* un bloc : code recompilé s'il existe, s
 int  rc_is_branch(u32 op); int rc_is_term(u32 op);
 const u32 *rc_code_ptr(u32 a);
 extern int cpu_exc_taken;
+extern int rc_atomic;                /* pas d'interruption (vérification des fonctions lisibles) */
+u32  rc_io_read(u32 a, int size); void rc_io_write(u32 a, u32 v, int size);   /* matériel, notable/rejouable (game.c) */
+int  game_try(u32 pc);
+void rc_dma_note(u32 a, u32 v);      /* écriture d'un DMA en RAM, notée pendant une vérification (game.c) */
+extern int rc_io_mode;
+static inline void dma_w32(u32 a, u32 v) { *(u32 *)(P->ram + (a & 0x1ffffc)) = v; if (rc_io_mode == 1) rc_dma_note(a, v); }               /* fonction lisible à cette adresse (game.c) */
 void cpu_exception(int code, int bd_override);
 void irq_raise(int n);
 int  cpu_irq_pending(void);

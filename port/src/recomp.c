@@ -80,12 +80,28 @@ static const RBlock *rc_find(u32 pc) {
 static void collect(u32 pc);
 int rc_collecting;
 
+/* profil (--profile) : instructions exécutées par bloc, pour trouver les fonctions qui comptent */
+int rc_profiling;
+static u32 *pf_pc; static u64 *pf_n; static u32 pf_mask;
+static void prof(u32 pc, u32 n) {
+    if (!pf_pc) { pf_mask = (1u << 17) - 1; pf_pc = calloc(pf_mask + 1, 4); pf_n = calloc(pf_mask + 1, 8); }
+    u32 h = ((pc >> 2) * 2654435761u) & pf_mask;
+    while (pf_pc[h] && pf_pc[h] != pc) h = (h + 1) & pf_mask;
+    pf_pc[h] = pc; pf_n[h] += n;
+}
+void rc_profile_save(const char *path) {
+    FILE *f = fopen(path, "w"); if (!f || !pf_pc) { if (f) fclose(f); return; }
+    for (u32 i = 0; i <= pf_mask; i++) if (pf_pc[i]) fprintf(f, "%08x %llu\n", pf_pc[i], (unsigned long long)pf_n[i]);
+    fclose(f);
+}
+
 void cpu_block(void) {
     Cpu *c = &P->cpu;
-    if (!c->load_reg && !c->branch_taken && !(c->pc & 3) && !cpu_irq_pending()) {
+    if (!c->load_reg && !c->branch_taken && !(c->pc & 3) && (rc_atomic || !cpu_irq_pending())) {
+        if (game_try(c->pc)) return;
         if (rc_mode == 2) {
             const RBlock *b = rc_find(c->pc);
-            if (b) { rc_hits++; b->fn(c); return; }
+            if (b) { rc_hits++; if (rc_profiling) prof(b->pc, b->n); b->fn(c); return; }
             rc_misses++;
         }
         if (rc_collecting) collect(c->pc);

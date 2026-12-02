@@ -19,7 +19,7 @@ u32 mem_read32(u32 a) {
     if (p < 0x00800000) return *(u32 *)(P->ram + (p & (RAM_SIZE - 1)));
     if (p >= 0x1fc00000 && p < 0x1fc80000) return *(u32 *)(P->bios + (p & (BIOS_SIZE - 1)));
     if ((p & 0xfffffc00) == 0x1f800000) return *(u32 *)(P->scratch + (p & 0x3ff));
-    if (p >= 0x1f801000 && p < 0x1f803000) return io_read(p, 4);
+    if (p >= 0x1f801000 && p < 0x1f803000) return rc_io_read(p, 4);
     if (a == 0xfffe0130) return P->cache_ctrl;
     if (p >= 0x1f000000 && p < 0x1f800000) return 0xffffffff;
     return 0;
@@ -29,7 +29,7 @@ u16 mem_read16(u32 a) {
     if (p < 0x00800000) return *(u16 *)(P->ram + (p & (RAM_SIZE - 1)));
     if (p >= 0x1fc00000 && p < 0x1fc80000) return *(u16 *)(P->bios + (p & (BIOS_SIZE - 1)));
     if ((p & 0xfffffc00) == 0x1f800000) return *(u16 *)(P->scratch + (p & 0x3ff));
-    if (p >= 0x1f801000 && p < 0x1f803000) return (u16)io_read(p, 2);
+    if (p >= 0x1f801000 && p < 0x1f803000) return (u16)rc_io_read(p, 2);
     if (p >= 0x1f000000 && p < 0x1f800000) return 0xffff;
     return 0;
 }
@@ -38,7 +38,7 @@ u8 mem_read8(u32 a) {
     if (p < 0x00800000) return P->ram[p & (RAM_SIZE - 1)];
     if (p >= 0x1fc00000 && p < 0x1fc80000) return P->bios[p & (BIOS_SIZE - 1)];
     if ((p & 0xfffffc00) == 0x1f800000) return P->scratch[p & 0x3ff];
-    if (p >= 0x1f801000 && p < 0x1f803000) return (u8)io_read(p, 1);
+    if (p >= 0x1f801000 && p < 0x1f803000) return (u8)rc_io_read(p, 1);
     if (p >= 0x1f000000 && p < 0x1f800000) return 0xff;
     return 0;
 }
@@ -47,7 +47,7 @@ void mem_write32(u32 a, u32 v) {
     u32 p = phys(a);
     if (p < 0x00800000) { *(u32 *)(P->ram + (p & (RAM_SIZE - 1))) = v; return; }
     if ((p & 0xfffffc00) == 0x1f800000) { *(u32 *)(P->scratch + (p & 0x3ff)) = v; return; }
-    if (p >= 0x1f801000 && p < 0x1f803000) { io_write(p, v, 4); return; }
+    if (p >= 0x1f801000 && p < 0x1f803000) { rc_io_write(p, v, 4); return; }
     if (a == 0xfffe0130) { P->cache_ctrl = v; return; }
 }
 void mem_write16(u32 a, u16 v) {
@@ -55,14 +55,14 @@ void mem_write16(u32 a, u16 v) {
     u32 p = phys(a);
     if (p < 0x00800000) { *(u16 *)(P->ram + (p & (RAM_SIZE - 1))) = v; return; }
     if ((p & 0xfffffc00) == 0x1f800000) { *(u16 *)(P->scratch + (p & 0x3ff)) = v; return; }
-    if (p >= 0x1f801000 && p < 0x1f803000) { io_write(p, v, 2); return; }
+    if (p >= 0x1f801000 && p < 0x1f803000) { rc_io_write(p, v, 2); return; }
 }
 void mem_write8(u32 a, u8 v) {
     if (ISOLATED) return;
     u32 p = phys(a);
     if (p < 0x00800000) { P->ram[p & (RAM_SIZE - 1)] = v; return; }
     if ((p & 0xfffffc00) == 0x1f800000) { P->scratch[p & 0x3ff] = v; return; }
-    if (p >= 0x1f801000 && p < 0x1f803000) { io_write(p, v, 1); return; }
+    if (p >= 0x1f801000 && p < 0x1f803000) { rc_io_write(p, v, 1); return; }
 }
 
 /* ------------------------------------------------------------------ interruptions et exceptions */
@@ -296,7 +296,7 @@ void cpu_block_interp(void) {
     for (int n = 0; n < RC_MAXB; n++) {
         const u32 *w = rc_code_ptr(c->pc);
         u32 op = w ? *w : 0;
-        step(n == 0);
+        step(n == 0 && !rc_atomic);
         if (cpu_exc_taken || !w) break;
         if (prev_branch || rc_is_term(op)) break;
         prev_branch = rc_is_branch(op);

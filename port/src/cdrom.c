@@ -325,7 +325,7 @@ void cd_dma(u32 madr, u32 bcr) {
     for (u32 k = 0; k < n; k++) {
         u32 w = 0;
         for (int b = 0; b < 4; b++) { u8 x = dpos < ndata ? data[dpos++] : 0; w |= (u32)x << (b * 8); }
-        *(u32 *)(P->ram + ((madr + k * 4) & 0x1ffffc)) = w;
+        dma_w32(madr + k * 4, w);
     }
 }
 

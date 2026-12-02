@@ -166,7 +166,7 @@ void dma_finish(int ch);
 static int transfer(void) {
     u32 n = (out_bcr >> 16) * (out_bcr & 0xffff); if (!n) n = out_bcr & 0xffff;
     if (out_len - out_pos < n) return 0;
-    for (u32 k = 0; k < n; k++) *(u32 *)(P->ram + ((out_madr + k * 4) & 0x1ffffc)) = out_buf[out_pos++];
+    for (u32 k = 0; k < n; k++) dma_w32(out_madr + k * 4, out_buf[out_pos++]);
     out_pending = 0;
     return 1;
 }

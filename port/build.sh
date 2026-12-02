@@ -20,4 +20,16 @@ if [ -f build/gen/rc_table.c ] && [ -z "$NO_RECOMP" ]; then
 else
     GEN="stub/rc_none.c"
 fi
-"$CC" -O2 -Wall -Wno-unused-function -Wno-misleading-indentation -Isrc -o build/cb2native.exe src/*.c $GEN -lgdi32 -luser32 -lwinmm "$@"
+# fonctions lisibles : GAME_ONLY="src/game/a.c src/game/b.c" pour n'en compiler que certaines (travail en parallèle)
+GAMEF=${GAME_ONLY:-src/game/*.c}
+OUT=${OUT:-build/cb2native.exe}
+LISTE=${OUT%.exe}_liste.c
+# la liste des tables (une par fichier de src/game) est refaite à chaque compilation
+{
+    echo "/* Généré par build.sh : les tables de fonctions lisibles de src/game. */"
+    echo '#include "game.h"'
+    T=$(cat $GAMEF | sed -n 's/^const GameFn \(game_[A-Za-z0-9_]*\)\[\].*/\1/p')
+    for t in $T; do echo "extern const GameFn $t[];"; done
+    printf 'const GameFn *const game_tables[] = {'; for t in $T; do printf ' %s,' "$t"; done; echo ' 0 };'
+} > "$LISTE"
+"$CC" -O2 -Wall -Wno-unused-function -Wno-misleading-indentation -Isrc -o "$OUT" src/*.c $GAMEF "$LISTE" $GEN -lgdi32 -luser32 -lwinmm "$@"

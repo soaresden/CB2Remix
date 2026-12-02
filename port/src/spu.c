@@ -198,7 +198,7 @@ void spu_dma(u32 madr, u32 bcr, u32 chcr) {
     for (u32 k = 0; k < n; k++) {
         check_irq(xfer_addr);
         if (chcr & 1) { u32 w = *(u32 *)(P->ram + ((madr + k * 4) & 0x1ffffc)); memcpy(spu_ram + (xfer_addr & 0x7fffc), &w, 4); }
-        else { u32 w; memcpy(&w, spu_ram + (xfer_addr & 0x7fffc), 4); *(u32 *)(P->ram + ((madr + k * 4) & 0x1ffffc)) = w; }
+        else { u32 w; memcpy(&w, spu_ram + (xfer_addr & 0x7fffc), 4); dma_w32(madr + k * 4, w); }
         xfer_addr = (xfer_addr + 4) & 0x7ffff;
     }
 }
