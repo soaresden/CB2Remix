@@ -236,9 +236,9 @@ static void sbc1_initTrackObjects(u32 m, u32 owner, u32 variant, u32 alt) {
     CALL4(0x80064ACCu, m, owner, 1, (u32)a);
 }
 
-/* 0x8006500C : charge (mode 1, 2) ou retire (mode 3) les objets du segment seg au passage du rider ; upto : dernier
- * objet à poser (0 : un seul) */
-static void sbc1_streamSegment(u32 m, s32 seg, s32 mode, s32 upto) {
+/* 0x8006500C : pose l'animation n° seg du bloc d'animation m (rider + 484) : modes 1, 2 : applique les pistes des
+ * images suivantes (jusqu'à upto ; 0 : une seule), mode 3 : revient d'une image */
+static void sbc1_anim_set(u32 m, s32 seg, s32 mode, s32 upto) {
     u32 e = m + 4 * seg;
     s32 first = rds32(e + 840);
     s32 n = rds32(e + 436);
@@ -274,7 +274,7 @@ static void sbc1_streamSegment(u32 m, s32 seg, s32 mode, s32 upto) {
 static void sbc1_poolAlloc_(void)         { V0 = sbc1_poolAlloc(A0, A1, A2, A3); }
 static void sbc1_spawnSegment_(void)      { u32 b = game_arg(4); SP -= 64; sbc1_spawnSegment(A0, A1, A2, A3, b); SP += 64; }
 static void sbc1_initTrackObjects_(void)  { SP -= 48; sbc1_initTrackObjects(A0, A1, A2, A3); SP += 48; }
-static void sbc1_streamSegment_(void)     { SP -= 64; sbc1_streamSegment(A0, (s32)A1, (s32)A2, (s32)A3); SP += 64; }
+static void sbc1_anim_set_(void)     { SP -= 64; sbc1_anim_set(A0, (s32)A1, (s32)A2, (s32)A3); SP += 64; }
 
 /* ------------------------------------------------------------------ textures en miroir */
 #define FLIP_IMAGE8     0x80013A34u   /* retourne une image 8 bits de 2 x 4096 octets (lignes de 2048 octets ?) */
@@ -1350,7 +1350,7 @@ const GameFn game_sbc1_b[] = {
     { 0x80064B94, 69, 0x4ABC5FFC, sbc1_poolAlloc_,         "sbc1_poolAlloc",         OUT_V0, 266 },
     { 0x80064ACC, 50, 0xAF290923, sbc1_spawnSegment_,      "sbc1_spawnSegment",      0,      33488 },
     { 0x8006491C,108, 0xDAC45644, sbc1_initTrackObjects_,  "sbc1_initTrackObjects",  0,      39330 },
-    { 0x8006500C,142, 0x19DF61DC, sbc1_streamSegment_,     "sbc1_streamSegment",     0,      4187 },
+    { 0x8006500C,142, 0x19DF61DC, sbc1_anim_set_,     "sbc1_anim_set",     0,      4187 },
     { 0x80064CA8,118, 0x2A88580A, sbc1_mirrorTextures_,    "sbc1_mirrorTextures",    0,      69 },
     { 0x80068E78,102, 0xD91BA724, sbc1_riderMatrices_,     "sbc1_riderMatrices",     0,      618 },
     { 0x8006A2D4,156, 0xC9A41C97, sbc1_readTrickCombos_,   "sbc1_readTrickCombos",   OUT_V0, 632 },

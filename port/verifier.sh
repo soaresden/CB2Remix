@@ -4,6 +4,8 @@
 #   course  : démarrage, film, menus, descente du Big Air en Compétition (5600 images) ;
 #   hasard7, hasard11 : boutons tirés au hasard pendant 15000 images (menus, modes, descentes…).
 #   CB2_BIOS=scph5502.bin CB2_REMIX=remix.chd CB2_ORIG=origine.chd [PARCOURS="course hasard7"] ./verifier.sh [exe]
+# SEUL="src/game/x.c …" : ne vérifie que les fonctions de ces fichiers (les autres tournent en version lisible, sans
+# vérification : la cadence, donc le chemin des parcours au hasard, reste proche de celle de l'exe complet).
 # PARCOURS=tous : les trois. Affiche, par parcours et par disque, les écarts (lignes LISIBLE) et le bilan de chaque
 # fonction lisible appelée (« couvert » : part des instructions d'origine exécutées pendant les appels vérifiés).
 # Pendant l'appel vérifié d'une fonction, tout ce qu'elle appelle est le code d'origine : une fonction appelée
@@ -26,14 +28,18 @@ run() {   # parcours, disque, fichier de sortie, options de vérification
 }
 # noms des fonctions pas encore vérifiées (ni trop longues), séparés par des virgules (les appels faits pendant une
 # vérification ne sont pas comptés : une fonction appelée seulement de là a « appels 0 »)
-reste() { grep -a "^  [A-Za-z_][A-Za-z0-9_]* *[0-9a-f]\{8\}  appels" "$1" | grep -av "trop longue" | awk '$6 == 0 { printf "%s%s", s, $1; s = "," }'; }
+# SEUL : noms des fonctions des tables de ces fichiers (séparés par des virgules), et filtre des lignes de bilan
+NOMS=; [ -n "$SEUL" ] && NOMS=$(sed -n 's/^ *{ *0x[0-9A-Fa-f]\{8\}, *[0-9]*, *0x[0-9A-Fa-f]\{8\}, *[A-Za-z0-9_]*, *"\([A-Za-z0-9_]*\)".*/\1/p' $SEUL | paste -sd,)
+garde() { if [ -n "$SEUL" ]; then awk -v n="$NOMS" 'BEGIN { k = split(n, t, ","); for (i = 1; i <= k; i++) ok[t[i]] = 1 } !/appels/ || ok[$1]'; else cat; fi; }
+reste() { grep -a "^  [A-Za-z_][A-Za-z0-9_]* *[0-9a-f]\{8\}  appels" "$1" | garde | grep -av "trop longue" | awk '$6 == 0 { printf "%s%s", s, $1; s = "," }'; }
 show() {   # sortie, image finale attendue
-    grep -a "^LISIBLE\|^  [A-Za-z_][A-Za-z0-9_]* *[0-9a-f]\{8\}  appels" "$1" | grep -av "appels        0 "
+    grep -a "^LISIBLE\|^  [A-Za-z_][A-Za-z0-9_]* *[0-9a-f]\{8\}  appels" "$1" | garde | grep -av "appels        0 "
     grep -a "^image $2" "$1" >/dev/null || { echo "!! la partie ne va pas au bout :"; tail -3 "$1"; }
 }
 for p in $PARCOURS; do
     F=$(fin $p)
-    run $p "$CB2_REMIX" "$T/r1" --verifier & run $p "$CB2_ORIG" "$T/o1" --verifier; wait
+    V1=--verifier; [ -n "$SEUL" ] && V1="--verifier-seulement ${NOMS:-aucune}"
+    run $p "$CB2_REMIX" "$T/r1" "$V1" & run $p "$CB2_ORIG" "$T/o1" "$V1"; wait
     echo "== $p, disque du Remix"; show "$T/r1" $F
     echo "== $p, disque d'origine"; show "$T/o1" $F
     PR=; PO=

@@ -653,7 +653,7 @@ static u32 sbc1_segment_cross(u32 p1, u32 p2, u32 q1, u32 q2, u32 out) {
 #define GS_IDMATRIX     0x80059160u   /* MATRIX (32 octets, exe) : matrice unité */
 #define SBC1_GROUND_HEIGHT  0x8006DC8Cu   /* sbc1_groundHeight(pos, seg, sonde, sub) */
 #define SBC1_FIND_SEGMENT   0x8006F508u   /* sbc1_findSegment(o) */
-#define SBC1_STREAM_SEGMENT 0x8006500Cu   /* sbc1_streamSegment(m, seg, mode, upto) */
+#define SBC1_ANIM_SET 0x8006500Cu   /* sbc1_anim_set(m, n, mode, upto), sbc1_b.c */
 #define SBC1_CAMERA_PUSH    0x80060478u   /* sbc1_camera_push(cam, pos) */
 #define SBC1_RIDER_STEP_A   0x80089044u
 #define SBC1_RIDER_STEP_B   0x80061B04u
@@ -695,7 +695,7 @@ static void sbc1_rider_update(u32 r, u32 seg, u32 mode, s32 flying) {
         wr32(pos + 4, (u32)h);
     }
     CALL2(SBC1_CAMERA_PUSH, cam, pos);
-    CALL4(SBC1_STREAM_SEGMENT, r + 484, seg, mode, 0);
+    CALL4(SBC1_ANIM_SET, r + 484, seg, mode, 0);
     u32 keep = rd32(r + 3188);
     wr32(r + 1732, seg);
     for (int i = 0; i < 32; i += 4) wr32(r + 396 + i, rd32(GS_IDMATRIX + i));

@@ -218,8 +218,7 @@ static void sbc1_zone_edges_(void) { sbc1_zone_edges(A0, A1, A2); }
 #define SBC1_JUMP_SCORE      0x80069E4Cu   /* note du saut qui se termine (r, saut) */
 #define SBC1_SAY             0x800692C8u   /* voix du rider (numéro, jeu de voix) */
 #define SBC1_SLOPE_AVERAGE   0x800622F0u   /* sbc1_slope_average(r) : (pente avant << 16) | pente de côté */
-#define SBC1_ANIM_SET        0x8006500Cu   /* pose une animation (bloc r + 484, numéro, mode, vitesse) ; nommée
-                                            * sbc1_streamSegment dans sbc1_b.c */
+#define SBC1_ANIM_SET        0x8006500Cu   /* pose une animation (bloc r + 484, numéro, mode, vitesse), sbc1_b.c */
 #define SBC1_GRAB_STEP       0x8006A8C0u   /* grab en cours (r) */
 #define SBC1_RIDER_MATRICES  0x80068E78u   /* sbc1_riderMatrices(r) */
 #define SBC1_CAMERA_PUSH     0x80060478u   /* sbc1_camera_push(caméra, position) */

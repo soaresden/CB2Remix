@@ -32,7 +32,7 @@
 #define SBC1_FX_9               0x80080AD4u
 #define SBC1_FX_9_EXTRA         0x80080B94u
 #define SBC1_DRAW_COURSE_SPRITES 0x80080788u
-#define SBC1_DRAW_ARROW         0x8007DBA8u
+#define SBC1_SLIDE_SOUND        0x8007DBA8u   /* son de la glisse, sbc1_c.c */
 
 /* fonctions de ce fichier, appelées par leur adresse (version lisible ou code d'origine) */
 #define SBC1_RESET_OBJECTS       0x8005E93Cu
@@ -290,8 +290,9 @@ static void sbc1_draw_track_sprites(u32 ot, u32 r) {
     SP += 48;
 }
 
-/* 0x8005E97C : flèche de direction du rider r (angle vers sa cible, relatif à son cap) */
-static void sbc1_draw_rider_arrow(u32 r, u32 a1) {
+/* 0x8005E97C : son de glisse du rider r à la vitesse a1 : angle de la planche par rapport à la trajectoire, au sol
+ * ou non, sorte de neige (forcée à 4 sur certaines pistes) */
+static void sbc1_rider_slide_sound(u32 r, u32 a1) {
     SP -= 48;
     s32 hidden = rds16(r + 150) == 0 ? -1 : 0;
     s32 style = rds16(r + 1838);
@@ -302,7 +303,7 @@ static void sbc1_draw_rider_arrow(u32 r, u32 a1) {
     if ((track == 3 || track == 5 || track == 9) && rds32(r + 328) == -1 && hidden == -1) style = 4;
     if ((u32)rd16(rd32(r + 1752)) - 3 < 2) hidden = 0;
     wr32(SP + 16, extra);
-    CALL4(SBC1_DRAW_ARROW, a1, (u32)(s32)(s16)rel, (u32)hidden, (u32)style);
+    CALL4(SBC1_SLIDE_SOUND, a1, (u32)(s32)(s16)rel, (u32)hidden, (u32)style);
     SP += 48;
 }
 
@@ -1126,7 +1127,7 @@ static void sbc1_fx_valid_(void)          { V0 = (u32)sbc1_fx_valid((s32)A0, A1)
 static void sbc1_draw_fx_(void) { FRAME(40, sbc1_draw_fx(A0, A1, (s32)A2, (s32)A3)); }
 static void sbc1_same_side_(void)         { V0 = (u32)sbc1_same_side(A0, A1, A2); }
 static void sbc1_draw_track_sprites_(void){ sbc1_draw_track_sprites(A0, A1); }
-static void sbc1_draw_rider_arrow_(void)  { sbc1_draw_rider_arrow(A0, A1); }
+static void sbc1_rider_slide_sound_(void)  { sbc1_rider_slide_sound(A0, A1); }
 static void sbc1_rider_fx_(void) { FRAME(32, sbc1_rider_fx(A0, A1, A2, A3)); }
 static void sbc1_draw_shadows_(void)      { sbc1_draw_shadows((s32)A0, A1); }
 static void sbc1_attach_camera_(void)     { sbc1_attach_camera(A0, A1, A2); }
@@ -1161,7 +1162,7 @@ const GameFn game_sbc1_a[] = {
     { 0x8005E598, 78, 0x0847B01B, sbc1_draw_fx_,            "sbc1_draw_fx",            0,      63 },
     { 0x8005E810, 75, 0x4445C1A9, sbc1_same_side_,          "sbc1_same_side",          OUT_V0, 65 },
     { 0x8005E6D0, 80, 0x972089AB, sbc1_draw_track_sprites_, "sbc1_draw_track_sprites", 0,      39 },
-    { 0x8005E97C, 71, 0x1EA7F977, sbc1_draw_rider_arrow_,   "sbc1_draw_rider_arrow",   0,      1199 },
+    { 0x8005E97C, 71, 0x1EA7F977, sbc1_rider_slide_sound_,   "sbc1_rider_slide_sound",   0,      1199 },
     { 0x8005EBEC, 33, 0x4B70979A, sbc1_rider_fx_,           "sbc1_rider_fx",           0,      73 },
     { 0x8005F270, 51, 0x1FE271A5, sbc1_draw_shadows_,       "sbc1_draw_shadows",       0,      173 },
     { 0x8005F7BC, 19, 0xF4C75D9B, sbc1_attach_camera_,      "sbc1_attach_camera",      0,      19 },
