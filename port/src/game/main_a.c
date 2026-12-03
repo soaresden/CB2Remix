@@ -87,7 +87,7 @@
 #define CLOSE_EVENT      0x8003CB8Cu
 #define CD_READY_CB      0x80040B64u   /* CdReadyCallback (probablement) */
 #define CD_CONTROL       0x80040B7Cu   /* CdControl(commande, paramètre, résultat) (probablement) */
-#define CD_CONTROL_B     0x80040CB4u   /* CdControlB (probablement) */
+#define CD_CONTROL_F     0x80040CB4u   /* CdControlF (commande, paramètres) : n'attend pas la fin */
 #define CD_MIX           0x80040F24u   /* CdMix(CdlATV *) (probablement) */
 #define SET_DEF_DRAWENV  0x80027F6Cu   /* SetDefDrawEnv(env, x, y, w, h) */
 #define SET_DEF_DISPENV  0x8002803Cu   /* SetDefDispEnv(env, x, y, w, h) */
@@ -99,7 +99,7 @@
 #define HEAP_INIT        0x8001F220u   /* prépare le tas du jeu (début, fin) */
 #define MALLOC           0x8001F270u   /* réserve un bloc du tas */
 #define FREE             0x8001F448u   /* rend un bloc au tas */
-#define SNDQ_PLAY        0x80016AB0u   /* joue un son de SNDQ (voix, son) */
+#define CMDQ_ADD_BANK1   0x80016AB0u   /* cmdq_add_bank1 (main_h.c) : son de la banque 1 ajouté à la file CMDQ */
 #define GET_GRAPH_TYPE   0x800297A0u
 #define SPRITE_ADD       0x800129C0u   /* sprite_add (prims.c) */
 #define TPAGE_ADD        0x80012BDCu   /* tpage_add (prims.c) */
@@ -342,7 +342,7 @@ static void sndq_clear(void) {
 static void sndq_update(void) {
     SP -= 32;
     if (rd8(SNDQ + rd32(SNDQ_HEAD)) != 0xFF && CALL1(SPU_GET_KEY_STATUS, 0x20000) != 1) {
-        CALL2(SNDQ_PLAY, 0x20000, rd8(SNDQ + rd32(SNDQ_HEAD)));
+        CALL2(CMDQ_ADD_BANK1, 0x20000, rd8(SNDQ + rd32(SNDQ_HEAD)));
         wr8(SNDQ + rd32(SNDQ_HEAD), 0xFF);
         wr32(SNDQ_HEAD, (u32)(((s32)rd32(SNDQ_HEAD) + 1) % 64));
     }
@@ -376,7 +376,7 @@ static u32 cmdq_add(s32 n, u32 b) {
 /* 0x800173C4 : arrête la musique du CD-DA (CdlPause) */
 static void cdda_stop(void) {
     SP -= 24;
-    CALL2(CD_CONTROL_B, 9, 0);
+    CALL2(CD_CONTROL_F, 9, 0);
     wr32(CDDA_MODE, 0);
     SP += 24;
 }
@@ -615,17 +615,17 @@ static void cmdq_process(void) {
 static void cdda_report(u32 status, u32 res) {
     SP -= 40;
     s32 mode = (s32)rd32(CDDA_MODE);
-    if (mode == 0) { CALL2(CD_CONTROL_B, 9, 0); goto out; }
+    if (mode == 0) { CALL2(CD_CONTROL_F, 9, 0); goto out; }
     if (mode == 6) {                                    /* pause en gardant la position */
         u32 r = SP + 24;
         if (CALL3(CD_CONTROL, 1, 0, r) == 1 && (rd8(r) & 0x80)) {
             if (CALL3(CD_CONTROL, 0x11, 0, r) == 1) {   /* CdlGetlocP */
                 wr8(CDDA_RESUME, rd8(r + 5)); wr8(CDDA_RESUME + 1, rd8(r + 6));
                 wr8(CDDA_RESUME + 2, rd8(r + 7)); wr8(CDDA_RESUME + 3, rd8(r));
-                CALL2(CD_CONTROL_B, 9, 0);
+                CALL2(CD_CONTROL_F, 9, 0);
             } else {                                    /* position inconnue : début de la plage */
                 copy_bytes(CDDA_RESUME, CDDA_TRACKS + 4 * rd8(CDDA_TRACK + 3), 4);
-                CALL3(CD_CONTROL_B, 9, 0, CDDA_RESUME); /* (le jeu laisse cette adresse en 3e paramètre) */
+                CALL3(CD_CONTROL_F, 9, 0, CDDA_RESUME); /* (le jeu laisse cette adresse en 3e paramètre) */
             }
         }
         if (rd32(CDDA_MODE) != 6) { wr32(CDDA_PREV_MODE, rd32(CDDA_MODE)); wr32(CDDA_MODE, 6); }
@@ -639,7 +639,7 @@ static void cdda_report(u32 status, u32 res) {
         s32 vol = rds32(CDDA_FADE_VOL);
         vol -= vol < 33 ? rds32(CDDA_FADE_STEP) / 2 : rds32(CDDA_FADE_STEP);
         wr32(CDDA_FADE_VOL, (u32)vol);
-        if (vol <= 0) { CALL2(CD_CONTROL_B, 9, 0); wr32(CDDA_MODE, 0); }
+        if (vol <= 0) { CALL2(CD_CONTROL_F, 9, 0); wr32(CDDA_MODE, 0); }
     }
     copy_bytes(CDDA_REPORT, res, 8);
     if (rd8(res + 4) & 0x80) {                          /* position relative */
@@ -652,11 +652,11 @@ static void cdda_report(u32 status, u32 res) {
     if (rds32(CDDA_TRACK_END) >= (s32)CALL1(CD_POS_TO_INT, CDDA_POS)) goto out;
     switch (rd32(CDDA_MODE)) {                          /* fin de la plage */
     case 2:                                             /* en boucle */
-        CALL2(CD_CONTROL_B, 3, CDDA_TRACKS + 4 * rd8(CDDA_TRACK + 3));
+        CALL2(CD_CONTROL_F, 3, CDDA_TRACKS + 4 * rd8(CDDA_TRACK + 3));
         wr32(CDDA_PLAY_IDX, rd32(CDDA_PLAY_IDX) + 1);
         break;
     case 1: case 3:                                     /* une fois */
-        CALL2(CD_CONTROL_B, 9, 0);
+        CALL2(CD_CONTROL_F, 9, 0);
         wr32(CDDA_MODE, 0);
         break;
     case 5: {                                           /* liste de lecture (9 plages) */
@@ -669,7 +669,7 @@ static void cdda_report(u32 status, u32 res) {
         u32 end = CALL1(CD_POS_TO_INT, CDDA_TRACK);
         wr32(CDDA_TRACK_END, end);
         if (rd32(CDDA_EARLY_END)) wr32(CDDA_TRACK_END, end - 75);
-        CALL2(CD_CONTROL_B, 3, CDDA_TRACKS + 4 * rd8(CDDA_TRACK + 3));
+        CALL2(CD_CONTROL_F, 3, CDDA_TRACKS + 4 * rd8(CDDA_TRACK + 3));
         break;
     }
     }

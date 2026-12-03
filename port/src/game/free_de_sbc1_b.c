@@ -441,59 +441,9 @@ static u32 free_findSegment(u32 o) {
     return r;
 }
 
-/* ------------------------------------------------------------------ noms des figures */
-#define STRCAT          0x80044CB0u
-#define STRCPY          0x80044CE0u
-#define STRLEN          0x80044CF0u
-#define SPRINTF         0x80044D60u
-#define TRICK_NAMES     0x80098944u   /* pointeurs vers les noms des figures */
-#define SPIN_NAMES      0x80098978u   /* pointeurs vers les noms des rotations (sens, avant / arrière) */
-#define S_FAKIE_TO      0x80097008u   /* "Fakie to " */
-#define S_BACKSIDE      0x80097014u   /* "BackSide " */
-#define S_DEG           0x80097020u   /* "%d " */
-#define S_TO            0x80097024u   /* " to " */
-
-/* 0x8006C9B4 : écrit le nom de la figure t dans out (rotation : « Fakie to », « BackSide », sens, degrés ; sinon
- * figure ou enchaînement « A to B ») sans espaces à la fin ; renvoie sa longueur */
-static u32 free_trickName(u32 t, u32 out, u32 grab) {
-    SP -= 48;
-    u32 buf = SP + 16;
-    wr8(out, 0);
-    if (grab == 0) {
-        if (rd8(t + 1) && (rd32(t + 32) != 0 || rds16(t + 28) >= 0))
-            for (int k = 0; k < 10; k++) wr8(out + k, rd8(S_FAKIE_TO + k));
-        if (rd8(t + 2)) CALL2(STRCAT, out, S_BACKSIDE);
-        s32 spin = rds16(t + 34);
-        if (spin != 0) {
-            u32 k = (u32)spin >> 31;
-            if (rds16(t + 32) != 0) { k += 2; if (rds16(t + 36) != 0) k += 2; }
-            CALL2(STRCAT, out, rd32(SPIN_NAMES + 4 * k));
-        }
-        s32 deg = rds16(t + 32);
-        if (deg != 0) {
-            if (deg < 0) deg = -deg;
-            CALL3(SPRINTF, buf, S_DEG, (u32)(deg * 180));
-            CALL2(STRCAT, out, buf);
-        }
-    } else {
-        s32 a = rds16(t + 28);
-        if (a >= 0) CALL2(STRCPY, out, rd32(TRICK_NAMES + 4 * a));
-        s32 b = rds16(t + 30);
-        if (b >= 0) {
-            CALL2(STRCAT, out, S_TO);
-            CALL2(STRCAT, out, rd32(TRICK_NAMES + 4 * b));
-        }
-    }
-    u32 n = CALL1(STRLEN, out);
-    while (n != 0 && rd8(out + n - 1) == ' ') { wr8(out + n - 1, 0); n--; }
-    SP += 48;
-    return n;
-}
-
 static void free_groundHeight_(void) { V0 = free_groundHeight(A0, (s32)A1, A2, A3); }
 static void free_groundProbe_(void)  { V0 = free_groundProbe(A0, (s32)A1, A2, A3); }
 static void free_findSegment_(void)  { V0 = free_findSegment(A0); }
-static void free_trickName_(void)    { V0 = free_trickName(A0, A1, A2); }
 
 /* ------------------------------------------------------------------ piste : plan du sol, pente, contact */
 #define RSIN            0x8001F6ACu   /* libgte rsin(angle) (4096 = 1) */
@@ -848,27 +798,26 @@ const GameFn game_free_de_sbc1_b[] = {
     { 0x80063C18, 18, 0xA94F9D43, free_resetRecord_,       "free_resetRecord",       0,      18 },
     { 0x80063C60,146, 0x650F28D3, free_setupLights_,       "free_setupLights",       0,      961 },
     { 0x80063EA8, 10, 0xE774814C, free_ringInit_,          "free_ringInit",          0,      10 },
-    { 0x80063ED0, 22, 0x3818D06E, free_80063780_,          "free_80063780",          0,      1143 },
-    { 0x80063F28,203, 0x43D0F1E1, free_buildTrackModel_,   "free_buildTrackModel",   0,      47074 },
+    { 0x80063ED0, 22, 0x3818D06E, free_80063780_,          "free_80063780",          0,      1132 },
+    { 0x80063F28,203, 0x43D0F1E1, free_buildTrackModel_,   "free_buildTrackModel",   0,      226015 },
     { 0x800652E0, 50, 0x8DC14043, free_spawnSegment_,      "free_spawnSegment",      0,      33488 },
     { 0x800653A8, 69, 0x571698FB, free_poolAlloc_,         "free_poolAlloc",         OUT_V0, 266 },
     { 0x8006679C,118, 0x61463794, free_mirrorTextures_,    "free_mirrorTextures",    0,      69 },
-    { 0x80066B6C,142, 0x4F01F503, free_anim_set_,     "free_anim_set",     0,      4187 },
-    { 0x80066DAC,255, 0xD5DE63CA, free_riderStats_,        "free_riderStats",        OUT_V0, 171 },
-    { 0x8006AB88,133, 0x287754E4, free_placeInSegment_,    "free_placeInSegment",    OUT_V0, 1547 },
+    { 0x80066B6C,142, 0x4F01F503, free_anim_set_,     "free_anim_set",     0,      3712 },
+    { 0x80066DAC,255, 0xD5DE63CA, free_riderStats_,        "free_riderStats",        OUT_V0, 175 },
+    { 0x8006AB88,133, 0x287754E4, free_placeInSegment_,    "free_placeInSegment",    OUT_V0, 2045 },
     { 0x8006B25C, 36, 0xBE4022B1, free_8006A1EC_,          "free_8006A1EC",          0,      36 },
     { 0x8006B2EC, 22, 0xBB86174E, free_checksum_,          "free_checksum",          OUT_V0, 22 },
-    { 0x8006B5B4,146, 0x3C4820D7, free_riderAxes_,         "free_riderAxes",         0,      271 },
-    { 0x8006B7FC, 77, 0xE80F2E64, free_axisLatch_,         "free_axisLatch",         OUT_V0, 34 },
+    { 0x8006B5B4,146, 0x3C4820D7, free_riderAxes_,         "free_riderAxes",         0,      190 },
+    { 0x8006B7FC, 77, 0xE80F2E64, free_axisLatch_,         "free_axisLatch",         OUT_V0, 17 },
     { 0x8006B964, 81, 0x73DCB7E2, free_initShadowPrim_,    "free_initShadowPrim",    0,      136 },
-    { 0x8006BAA8, 75, 0x9F9C3714, free_riderSpeed_,        "free_riderSpeed",        OUT_V0, 122 },
+    { 0x8006BAA8, 75, 0x9F9C3714, free_riderSpeed_,        "free_riderSpeed",        OUT_V0, 287 },
     { 0x8006BD10,156, 0x9EBFE73A, free_drawShadow_,        "free_drawShadow",        0,      429 },
-    { 0x8006C9B4,128, 0x967580A3, free_trickName_,         "free_trickName",         OUT_V0, 286 },
-    { 0x8006CF34,208, 0x164DA46F, free_drawRaceHud_,       "free_drawRaceHud",       0,       50 },
-    { 0x8006D458,133, 0x3FA953F7, free_setupCourseSpecials_, "free_setupCourseSpecials", 0,    35 },
-    { 0x8006ED88,193, 0x41AFCB2E, free_groundHeight_,      "free_groundHeight",      OUT_V0, 660 },
-    { 0x80070604, 59, 0x12337428, free_findSegment_,       "free_findSegment",       OUT_V0, 1341 },
-    { 0x800706F0, 61, 0x9BE03E81, free_groundProbe_,       "free_groundProbe",       OUT_V0, 1283 },
-    { 0x800707E4,151, 0xDAAF2641, free_projectOnGround_,   "free_projectOnGround",   0,      224 },
-    { 0x80070E4C,136, 0x0386EBF6, free_slopeAngle_,        "free_slopeAngle",        OUT_V0, 256 },
+    { 0x8006CF34,208, 0x164DA46F, free_drawRaceHud_,       "free_drawRaceHud",       0,       6275 },
+    { 0x8006D458,133, 0x3FA953F7, free_setupCourseSpecials_, "free_setupCourseSpecials", 0,    33 },
+    { 0x8006ED88,193, 0x41AFCB2E, free_groundHeight_,      "free_groundHeight",      OUT_V0, 627 },
+    { 0x80070604, 59, 0x12337428, free_findSegment_,       "free_findSegment",       OUT_V0, 1819 },
+    { 0x800706F0, 61, 0x9BE03E81, free_groundProbe_,       "free_groundProbe",       OUT_V0, 1496 },
+    { 0x800707E4,151, 0xDAAF2641, free_projectOnGround_,   "free_projectOnGround",   0,      225 },
+    { 0x80070E4C,136, 0x0386EBF6, free_slopeAngle_,        "free_slopeAngle",        OUT_V0, 258 },
     { 0 } };

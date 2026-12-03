@@ -40,7 +40,7 @@
 #define PLAYER_CUR      0x8008FFC8u   /* u32 : joueur en cours */
 #define PLAYER_AUX      0x8008E848u   /* 12 octets par joueur */
 #define PLAYER_AUX_CUR  0x80090DC8u   /* u32 : entrée de PLAYER_AUX du joueur en cours */
-#define DEMO_FLAG       0x8008FFC0u
+#define MENU_CURSOR     0x8008FFC0u   /* s32 : ligne choisie du menu de la course (sbc1_menu, sbc1_f.c) */
 /* manettes */
 #define PAD_BUTTONS     0x8008FFD0u   /* u32 : boutons des deux manettes (manette 1 en bas, manette 2 en haut) */
 #define PAD_BUF1        0x8008FFD4u   /* tampon de la manette 1 (36 octets), puis celui de la manette 2 */
@@ -102,7 +102,7 @@ static void sbc1_col_reset(void) {
 }
 
 /* 0x80073D60 */
-static void sbc1_demo_flag_clear(void) { wr32(DEMO_FLAG, 0); }
+static void sbc1_menu_cursor_clear(void) { wr32(MENU_CURSOR, 0); }
 
 /* 0x80074848 : choisit le joueur en cours */
 static void sbc1_player_select(u32 n) {
@@ -564,8 +564,8 @@ static void sbc1_dome_init(u8 r, u8 g, u8 b, s32 theta0, s32 h) {
 }
 
 #define DRAW_STRIPS     0x800136C4u   /* exe : bandes texturées (ot, prim, a2, a3, arg5, arg6 = description) */
-#define BANNER_PART_A   0x8007A930u   /* deuxième élément de l'annonce (ot, prim, dx, échelle) */
-#define BANNER_PART_B   0x8007AB0Cu   /* lettres de l'annonce (ot, prim, image) */
+#define BANNER_FRAME    0x8007A930u   /* cadre de l'annonce (ot, prim, angle, échelle) */
+#define BANNER_SHARDS   0x8007AB0Cu   /* éclats de l'annonce (ot, prim, image) */
 #define BANNER_DESC     0x8008BD48u   /* description des bandes (10 octets, recopiée sur la pile) */
 #define BANNER_WAVE     0x8008E908u   /* s16[11] : ondulation des bandes, images 5 à 15 */
 
@@ -590,16 +590,16 @@ static u32 sbc1_banner_draw(u32 ot, u32 prim, u32 cnt, u32 pause) {
         else if ((t -= 11) < 20) prim = banner_strips(f, ot, prim, 0, (u32)-63);
         else if ((t -= 20) < 10) {
             u32 p = banner_strips(f, ot, prim, 0, (u32)-63);
-            prim = CALL4(BANNER_PART_A, ot, p, (u32)((t - 10) * 768), (u32)(t << 10));
+            prim = CALL4(BANNER_FRAME, ot, p, (u32)((t - 10) * 768), (u32)(t << 10));
         } else if ((t -= 10) < 4) {
-            u32 p = CALL3(BANNER_PART_B, ot, prim, (u32)t);
-            prim = CALL4(BANNER_PART_A, ot, p, 0, (u32)(((4 - t) << 10) + 6144));
+            u32 p = CALL3(BANNER_SHARDS, ot, prim, (u32)t);
+            prim = CALL4(BANNER_FRAME, ot, p, 0, (u32)(((4 - t) << 10) + 6144));
         } else if ((t -= 4) < 20) {
-            u32 p = CALL3(BANNER_PART_B, ot, prim, (u32)(t + 4));
-            prim = CALL4(BANNER_PART_A, ot, p, 0, 6144);
+            u32 p = CALL3(BANNER_SHARDS, ot, prim, (u32)(t + 4));
+            prim = CALL4(BANNER_FRAME, ot, p, 0, 6144);
         } else if ((t -= 20) < 10) {                                                              /* départ */
-            u32 p = CALL3(BANNER_PART_B, ot, prim, (u32)(t + 24));
-            prim = CALL4(BANNER_PART_A, ot, p, (u32)(-t * 768), (u32)((10 - t) * 3 * 2048 / 10));
+            u32 p = CALL3(BANNER_SHARDS, ot, prim, (u32)(t + 24));
+            prim = CALL4(BANNER_FRAME, ot, p, (u32)(-t * 768), (u32)((10 - t) * 3 * 2048 / 10));
         } else wr32(cnt, (u32)-1);
         t = rds32(cnt);
         if (t >= 0 && !pause) wr32(cnt, (u32)(t + 1));
@@ -1080,7 +1080,7 @@ static u32 sbc1_collide(u32 r, u32 pos, u32 old, u32 arg) {
 static void sbc1_col_mesh_set_(void)    { sbc1_col_mesh_set(A0, A1); }
 static void sbc1_col_seen_clear_(void)  { sbc1_col_seen_clear(); }
 static void sbc1_col_reset_(void)       { sbc1_col_reset(); }
-static void sbc1_demo_flag_clear_(void) { sbc1_demo_flag_clear(); }
+static void sbc1_menu_cursor_clear_(void) { sbc1_menu_cursor_clear(); }
 static void sbc1_player_select_(void)   { sbc1_player_select(A0); }
 static void sbc1_slot_clear_(void)      { sbc1_slot_clear(A0); }
 static void sbc1_pads_clear_(void)      { sbc1_pads_clear(); }
@@ -1128,7 +1128,7 @@ const GameFn game_sbc1_c[] = {
     { 0x800706D0, 19, 0x577DD8C2, sbc1_col_mesh_set_,    "sbc1_col_mesh_set",    0,      19 },
     { 0x80071BA4, 12, 0x5F64C1B1, sbc1_col_seen_clear_,  "sbc1_col_seen_clear",  0,      264 },
     { 0x8007071C, 83, 0x713BC154, sbc1_col_reset_,       "sbc1_col_reset",       0,      330 },
-    { 0x80073D60,  4, 0xFAD843E7, sbc1_demo_flag_clear_, "sbc1_demo_flag_clear", 0,      4 },
+    { 0x80073D60,  4, 0xFAD843E7, sbc1_menu_cursor_clear_, "sbc1_menu_cursor_clear", 0,      4 },
     { 0x80074848, 19, 0xE8049911, sbc1_player_select_,   "sbc1_player_select",   0,      19 },
     { 0x80074AA8, 25, 0xB74E5DF8, sbc1_slot_clear_,      "sbc1_slot_clear",      0,      25 },
     { 0x80075584,  8, 0xEBD91564, sbc1_pads_clear_,      "sbc1_pads_clear",      0,      8 },

@@ -93,5 +93,34 @@ appelée sur le parcours de test n'a pas sa place ici (elle ne serait pas vérif
 - Pas comparés : la pile morte (16 Ko sous le SP d'entrée) et le bloc où le BIOS sauve les registres à chaque
   exception (TCB du fil courant, 0xC0 octets : réécrit à la suivante).
 - Une version lisible qui ne revient pas (plus de 20 millions de blocs pendant sa vérification) compte comme écart.
-- Le code d'origine est exécuté d'un bloc, sans interruption : une fonction qui attend le CD, la carte mémoire, la
-  VSync ou la fin d'un transfert est « trop longue » et ne peut pas être vérifiée.
+- Le code d'origine est exécuté d'un bloc, sans interruption : un appel qui attend le CD, la carte mémoire, la VSync
+  ou la fin d'un transfert est « trop long » (plus de 20 millions de blocs) ; il est laissé au code d'origine sans être
+  vérifié, et après 3 appels trop longs la fonction n'est plus vérifiée du tout (« (trop longue) » dans le bilan).
+- `SEUL="src/game/a.c src/game/b.c" ./verifier.sh exe` : ne vérifie que les fonctions des tables de ces fichiers (les
+  autres tournent en version lisible : la cadence, donc le chemin des parcours au hasard, reste celle de l'exe
+  complet). Le filtre se fait par nom : deux fonctions de même nom dans deux fichiers se mélangent.
+- Parcours (`PARCOURS=…`, `tous` pour les cinq) : `course` (Big Air), `hasard7` (SBC1, SBC2), `hasard11` (FREE),
+  `hasard27` (OMT, BP, SBC2), `hasard37` (BP, FREE, HP). Un coût déclaré change la cadence, donc le chemin d'un
+  parcours au hasard : remettre les coûts mesurés avant la vérification finale.
+
+## Overlays de course : copies
+
+Les overlays de course (SBC1, SBC2, FREE, BP, HP, OMT…) se chargent tous à 0x8005AEA8 et partagent beaucoup de
+fonctions, au même code près des adresses (variables, appelées). `tools/copies.py` relève la correspondance des
+adresses entre deux overlays (cibles des `jal`, adresses formées par `lui` + `addiu`/`ori`/chargement/rangement,
+alignement des deux codes) et écrit `<cible>_de_<fichier>.c`, où chaque adresse de l'overlay est remplacée par son
+équivalente et le préfixe des noms changé :
+
+```sh
+python3 tools/copies.py FS sbc1 sbc2 src/game/sbc1_*.c                     # copies à vérifier
+PARCOURS=tous ./verifier.sh exe > v.txt                                     # (exe compilé avec les copies)
+python3 tools/copies.py FS sbc1 sbc2 src/game/sbc1_*.c --couts v.txt --verifiees   # vérifiées, coûts mesurés
+```
+
+Une copie ne se modifie pas à la main : corriger l'original et refaire la copie (les fichiers `*_de_*.c` se refont
+tous d'un coup, en les effaçant d'abord : une fonction déjà lisible dans la cible n'est pas recopiée). Seules les
+fonctions dont tout le code n'utilise que des adresses retrouvées sont copiées ; les autres (structures décalées)
+sont réécrites à la main. `--verifiees` ne garde que les copies vérifiées sans écart et allées au bout sur toutes les
+sorties données ; une fonction dont le code n'a qu'une correspondance ambiguë dans la cible (deux fonctions au code
+identique, comme le groupe d'animations et son annulation) n'est copiée que si les références la désignent. Bloc d'un rider : celui de FREE a 8 octets de plus insérés entre +1960 et +2120, celui de
+SBC2 16 octets à partir d'environ +2044.

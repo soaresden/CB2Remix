@@ -24,6 +24,9 @@ const char *game_verify_only;
 #define MAGIC_RET 0xFFFFFFF0u                 /* adresse de retour des appels faits depuis le C */
 
 /* ------------------------------------------------------------------ table */
+/* appels « origine trop longue » (plus de 20 millions de blocs : attente du CD, de la VSync…) : chacun est laissé au
+ * code d'origine sans être vérifié ; après TOO_LONG_MAX, la fonction n'est plus vérifiée du tout */
+#define TOO_LONG_MAX 3
 typedef struct { const GameFn *f; u64 calls, ok, bad, orig_ins, orig_n; int io_bad, too_long, noverif; u8 *seen; } GState;
 /* couverture : instructions de la fonction d'origine exécutées pendant ses appels vérifiés (seen[i] = mot i). Une
  * branche jamais prise pendant le parcours de test n'est pas vérifiée : « couvert » le dit. */
@@ -184,8 +187,11 @@ static void verify(GState *g) {
     run_until(ret, sp0, 20000000, &over);
     cov_g = 0;
     rc_io_mode = 0; rc_no_override--; rc_atomic = 0;
-    if (over) {                                   /* trop long (attente ?) : on laisse l'origine finir normalement */
-        g->too_long = 1; fprintf(stderr, "LISIBLE %s : origine trop longue, pas vérifiée\n", g->f->name); return;
+    if (over) {                                   /* trop long (attente ?) : on laisse l'origine finir normalement ; */
+        g->too_long++;                            /* cet appel n'est pas vérifié (abandon après TOO_LONG_MAX) */
+        fprintf(stderr, "LISIBLE %s : origine trop longue, appel pas vérifié%s\n", g->f->name,
+                g->too_long >= TOO_LONG_MAX ? " (abandon)" : "");
+        return;
     }
     Cpu c1 = *c; Gte g1 = P->gte;
     memcpy(snap1, P->ram, RAM_SIZE); memcpy(scr1, P->scratch, 1024);
@@ -289,7 +295,7 @@ int game_try(u32 pc) {
     Cpu *c = &P->cpu;
     g->calls++;
     /* appels vérifiés : les VERIFY_K premiers, puis un sur 64 (jusqu'à 3 VERIFY_K) pour voir d'autres situations */
-    if (game_verify && !g->noverif && !g->too_long &&
+    if (game_verify && !g->noverif && g->too_long < TOO_LONG_MAX &&
         (g->ok + g->bad < VERIFY_K || (g->calls % 64 == 0 && g->ok + g->bad < 3 * VERIFY_K))) { verify(g); return 1; }
     u32 ret = c->r[31];
     int inc = game_in_c; game_in_c = 1;
@@ -308,8 +314,10 @@ void game_report(void) {
         if (game_verify && !g->noverif) {
             u32 nseen = 0; if (g->seen) for (u32 k = 0; k < g->f->nwords; k++) nseen += g->seen[k];
             fprintf(stderr, "  %-28s %08x  appels %8llu  vérifiés %3llu  écarts %llu%s  origine %.0f instr./appel (déclaré %u)  couvert %u%%\n", g->f->name, g->f->addr,
-                    (unsigned long long)g->calls, (unsigned long long)g->ok, (unsigned long long)g->bad, g->too_long ? "  (trop longue)" : "",
+                    (unsigned long long)g->calls, (unsigned long long)g->ok, (unsigned long long)g->bad, g->too_long >= TOO_LONG_MAX ? "  (trop longue)" : "",
                     g->orig_n ? (double)g->orig_ins / g->orig_n : 0.0, g->f->cost, nseen * 100 / g->f->nwords);
+            if (g->too_long && g->too_long < TOO_LONG_MAX)
+                fprintf(stderr, "    %d appel(s) trop long(s), pas vérifié(s)\n", g->too_long);
         }
     }
     fprintf(stderr, "fonctions lisibles : %d, appelées : %d\n", ngs, used);

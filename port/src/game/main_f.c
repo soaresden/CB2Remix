@@ -276,20 +276,9 @@ static u32 CD_ready(u32 mode, u32 result) {
 
 /* ================================================================ libcd : positions sur le disque */
 
-static u8 to_bcd(s32 x) { return (u8)((x / 10) * 16 + x % 10); }
 static s32 from_bcd(u8 x) { return (x >> 4) * 10 + (x & 15); }
 
-/* 0x80040FA8 : numéro de secteur -> minute, seconde, secteur en BCD (75 secteurs par seconde, 2 s d'amorce) */
-static u32 CdIntToPos(s32 i, u32 p) {
-    s32 t = (s32)((u32)i + 150);
-    s32 sec = t / 75, frame = t - sec * 75;
-    s32 min = sec / 60;
-    sec -= min * 60;
-    wr8(p + 2, to_bcd(frame));
-    wr8(p + 1, to_bcd(sec));
-    wr8(p, to_bcd(min));
-    return p;
-}
+/* 0x80040FA8 CdIntToPos : main_i.c */
 
 /* 0x800410AC : l'inverse */
 static u32 CdPosToInt(u32 p) {
@@ -541,7 +530,6 @@ static void CdDataCallback_(void) { SP -= 24; V0 = CdDataCallback(A0); SP += 24;
 static void CD_getintr_(void) { SP -= 48; V0 = CD_getintr(); SP += 48; }
 static void CD_intr_handler_(void) { SP -= 40; CD_intr_handler(); SP += 40; }
 static void CD_ready_(void)        { SP -= 64; V0 = CD_ready(A0, A1); SP += 64; }
-static void CdIntToPos_(void)      { V0 = CdIntToPos((s32)A0, A1); }
 static void CdPosToInt_(void)      { V0 = CdPosToInt(A0); }
 static void cd_namecmp_(void) { SP -= 24; V0 = cd_namecmp(A0, A1); SP += 24; }
 static void CD_searchdir_(void) { SP -= 40; V0 = CD_searchdir(A0, A1); SP += 40; }
@@ -567,8 +555,6 @@ const GameFn game_main_f[] = {
     { 0x80040F24,   8, 0x3A52EF44, CdMix_,            "CdMix",            OUT_V0, 42 },
     { 0x80040F44,   8, 0x2AEF5E8B, CdGetSector_,      "CdGetSector",      OUT_V0, 66 },
     { 0x80040F64,   9, 0x415576AB, CdDataCallback_,   "CdDataCallback",   OUT_V0, 40 },
-    /* 0x80040FA8 CdIntToPos (65 mots, CRC A5F632DC) : écrite plus haut mais pas dans la table, son premier appel
-     * vérifié est déclaré « origine trop longue » (outil), elle ne serait donc jamais vérifiée */
     { 0x800410AC,  32, 0xD053DA84, CdPosToInt_,       "CdPosToInt",       OUT_V0, 32 },
     { 0x8004112C, 354, 0x79EC0742, CD_getintr_,       "CD_getintr",       OUT_V0, 66 },
     { 0x80041934, 179, 0x0C35B517, CD_ready_,         "CD_ready",         OUT_V0, 141 },

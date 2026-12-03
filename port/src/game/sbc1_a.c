@@ -70,7 +70,7 @@
 #define SBC1_GEOM_OFS_Y     0x80091040u   /* s32 : (y) */
 
 #define MALLOC              0x8001F270u   /* allocation dans le tas du jeu (taille arrondie à 16) ; 0 si plein */
-#define SQUARE_ROOT0        0x8001FCACu   /* SquareRoot0(x) : racine carrée entière (par le GTE) */
+#define SQUARE_ROOT12       0x8001FCACu   /* SquareRoot12(x) (SDK) : racine carrée en virgule fixe à 12 bits */
 #define RSIN                0x8001F6ACu   /* rsin(a) (4096 = un tour, résultat sur 4096) */
 #define RCOS                0x8001F778u   /* rcos(a) */
 #define SET_LIGHT_ANGLES    0x8002E700u   /* matrice des lumières à partir d'angles (pile de matrices autour) */
@@ -128,7 +128,7 @@
 #define SBC1_CAMERA_FOLLOW  0x80060CE0u   /* caméra qui suit le rider (rider, distance, actif) */
 #define SBC1_CAMERA_FIRST   0x800606B4u   /* caméra subjective (rider, valeur gardée +400, actif) */
 
-#define SQUARE_ROOT_B       0x8001F97Cu   /* racine carrée (autre routine de l'exe) */
+#define SQUARE_ROOT0        0x8001F97Cu   /* SquareRoot0(x) (SDK) : racine carrée entière */
 #define ROT_MATRIX_Y        0x80020BACu   /* RotMatrixY(angle, m) probable */
 #define GET_TPAGE           0x80028B0Cu   /* GetTPage(tp, abr, x, y) probable */
 #define SET_DRAW_MODE       0x8002A7C4u   /* SetDrawMode(p, dfe, dtd, tpage, tw) probable */
@@ -525,7 +525,7 @@ static void sbc1_limit_speed(u32 r, s32 a1, s32 a2, s32 a3) {
     if (a2 != 0) lim >>= 1;
     else if (sign < 0 && a1 == 0) lim = (s32)((u32)lim * (u32)pct) / 100;
     s32 vx = rds32(r + 18656) >> 6, vz = rds32(r + 18664) >> 6;
-    s32 speed = (s32)CALL1(SQUARE_ROOT0, (u32)vx * (u32)vx + (u32)vz * (u32)vz);
+    s32 speed = (s32)CALL1(SQUARE_ROOT12, (u32)vx * (u32)vx + (u32)vz * (u32)vz);
     if (braking != 0) {
         if (state == 3 || state == 4) {
             lim = 0;
@@ -556,7 +556,7 @@ static u32 sbc1_steer_velocity(u32 r, s32 max_turn, s32 div) {
     s32 vx = rds32(r + 18656), vz = rds32(r + 18664);
     s16 heading = (s16)rd16(r + 474);
     u32 sq = (u32)(vx >> 6) * (u32)(vx >> 6) + (u32)(vz >> 6) * (u32)(vz >> 6);
-    s32 speed = (s32)CALL1(SQUARE_ROOT0, sq);
+    s32 speed = (s32)CALL1(SQUARE_ROOT12, sq);
     s32 dir = (s32)CALL2(RATAN2, 0u - (u32)vx, 0u - (u32)vz);
     s32 rel = (s32)((u32)(dir - heading) << 20) >> 20;
     s32 a = rel < 0 ? -rel : rel;
@@ -830,7 +830,7 @@ static u32 sbc1_update_camera(u32 r, u32 on) {
     case 0:                                           /* derrière le rider, recul selon la vitesse */
     case 6: {                                         /* (6 : plus haut, la hauteur monte de 50) */
         s32 vx = rds32(r + 18656) >> 6, vz = rds32(r + 18664) >> 6;
-        s32 speed = (s32)CALL1(SQUARE_ROOT0, (u32)vx * (u32)vx + (u32)vz * (u32)vz);
+        s32 speed = (s32)CALL1(SQUARE_ROOT12, (u32)vx * (u32)vx + (u32)vz * (u32)vz);
         s32 d = (s32)((u32)speed * 36) / 10;
         CALL3(SBC1_CAMERA_FOLLOW, r, (u32)((s32)((u32)d * 17) / 11), on);
         wr32(cam + 400, 0);
@@ -912,7 +912,7 @@ static void sbc1_camera_follow(u32 r, u32 on) {
         if (j < 0) j = i + 1;                         /* position la plus ancienne de l'historique */
         u32 e0 = cam + 300 + 24 * (u32)i, e1 = cam + 300 + 24 * (u32)j;
         u32 dx = rd32(e0) - rd32(e1), dz = rd32(e0 + 8) - rd32(e1 + 8);
-        s32 a = (s32)CALL1(SQUARE_ROOT_B, dx * dx + dz * dz);
+        s32 a = (s32)CALL1(SQUARE_ROOT0, dx * dx + dz * dz);
         a = a < 11 ? 0 : (s32)CALL2(RATAN2, rd32(e0 + 4) - rd32(e1 + 4), (u32)a);
         s32 p = (s32)((u32)a * 3600) >> 12;
         if (p > 800) p = 800;

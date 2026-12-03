@@ -87,12 +87,15 @@ sont exactement ceux qu'elle décrit (taille et CRC32) : une fonction retouchée
 à la même adresse, garde le code d'origine traduit. Aucune donnée du jeu dans ces fichiers (adresses, tailles, CRC et
 constantes entières seulement).
 
-État (2 décembre 2026) : **589 fonctions, 69 295 mots de code d'origine** (environ 85 % du code exécuté du démarrage à
-une descente) : bibliothèques de Sony (libgpu, libgs, libgte, libcd, libspu, libetc, libcard, libc), exe du jeu (sons,
-CD-DA, file de lecture du CD, tas, manettes, câble, textes), overlays INIT, MAIN_SEL, MODE_SEL et SBC1 (la course :
-caméra, physique, contrôle en l'air, collisions, adversaires, tableau des résultats, décor et ciel…). Pas réécrites :
-les boucles qui attendent la VSync, le lecteur ou la carte mémoire (elles ne se vérifient pas d'un bloc), les entrées
-des overlays.
+État (3 décembre 2026) : **1 410 fonctions, 191 394 mots de code d'origine**, dont 847 écrites à la main et 563
+copies d'une fonction d'un overlay de course dans un autre (`tools/copies.py`, même code aux adresses près) :
+bibliothèques de Sony (libgpu, libgs, libgte, libcd, libspu, libetc, libcard, libc), exe du jeu (sons, CD-DA, file de
+lecture du CD, tas, manettes, câble, textes), overlays INIT, MAIN_SEL, MODE_SEL, et les courses SBC1, SBC2 et FREE
+(caméra, physique, contrôle en l'air, collisions, adversaires, tableau des résultats, décor et ciel…), en partie BP,
+HP et OMT par les copies. Sur le chemin principal (du démarrage à une descente), environ 85 % du code exécuté passe
+par une version lisible ; sur l'ensemble du code du jeu (tous les overlays, tous les modes), c'est bien moins (de
+l'ordre d'un quart). Pas réécrites : les boucles qui attendent la VSync, le lecteur ou la carte mémoire (elles ne se
+vérifient pas d'un bloc), les entrées des overlays.
 
 **Vérification** (`--verifier`, `verifier.sh`) : pour chaque appel vérifié (les 40 premiers de chaque fonction, puis
 un sur 64), le code d'origine est exécuté d'un bloc depuis l'état d'entrée, accès au matériel notés ; puis, depuis le
@@ -100,8 +103,9 @@ même état, la version lisible, accès au matériel rejoués ; registres de sor
 scratchpad doivent être identiques (sauf la pile morte et la zone où le BIOS sauve les registres). Passes suivantes
 (`--verifier-seulement`) pour les fonctions appelées seulement pendant l'appel vérifié d'une autre ; « couvert » :
 part du code d'origine exécutée pendant les appels vérifiés. `PARCOURS=tous ./verifier.sh` : descente du Big Air et
-deux parcours de 15 000 images aux boutons tirés au hasard (`--hasard F-G:graine` : menus, modes, descentes), sur le
-disque du Remix et sur le disque d'origine. Dernier passage : aucun écart, partie menée au bout dans les six cas.
+quatre parcours de 15 000 images aux boutons tirés au hasard (`--hasard F-G:graine` : menus, modes, descentes ; ils
+passent par SBC1, SBC2, FREE, BP, HP et OMT), sur le disque du Remix et sur le disque d'origine. Un appel dont le code
+d'origine dépasse 20 millions de blocs (attente) n'est pas vérifié ; après trois, la fonction ne l'est plus.
 Chaque fonction compte un coût moyen d'instructions d'origine (cadence du jeu) : le calcul est le même, la cadence peut
 glisser de quelques images (pendant les chargements) par rapport à `--sans-lisible`.
 

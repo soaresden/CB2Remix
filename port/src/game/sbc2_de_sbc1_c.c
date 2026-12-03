@@ -41,7 +41,7 @@
 #define PLAYER_CUR      0x8009AB80u   /* u32 : joueur en cours */
 #define PLAYER_AUX      0x80091228u   /* 12 octets par joueur */
 #define PLAYER_AUX_CUR  0x8009B980u   /* u32 : entrée de PLAYER_AUX du joueur en cours */
-#define DEMO_FLAG       0x8009AB78u
+#define MENU_CURSOR     0x8009AB78u   /* s32 : ligne choisie du menu de la course (sbc2_menu, sbc2_f.c) */
 /* manettes */
 #define PAD_BUTTONS     0x8009AB88u   /* u32 : boutons des deux manettes (manette 1 en bas, manette 2 en haut) */
 #define PAD_BUF1        0x8009AB8Cu   /* tampon de la manette 1 (36 octets), puis celui de la manette 2 */
@@ -103,7 +103,7 @@ static void sbc2_col_reset(void) {
 }
 
 /* 0x80074D88 */
-static void sbc2_demo_flag_clear(void) { wr32(DEMO_FLAG, 0); }
+static void sbc2_menu_cursor_clear(void) { wr32(MENU_CURSOR, 0); }
 
 /* 0x80075870 : choisit le joueur en cours */
 static void sbc2_player_select(u32 n) {
@@ -512,8 +512,8 @@ static void sbc2_dome_init(u8 r, u8 g, u8 b, s32 theta0, s32 h) {
 }
 
 #define DRAW_STRIPS     0x800136C4u   /* exe : bandes texturées (ot, prim, a2, a3, arg5, arg6 = description) */
-#define BANNER_PART_A   0x8007B818u   /* deuxième élément de l'annonce (ot, prim, dx, échelle) */
-#define BANNER_PART_B   0x8007B9F4u   /* lettres de l'annonce (ot, prim, image) */
+#define BANNER_FRAME    0x8007B818u   /* cadre de l'annonce (ot, prim, angle, échelle) */
+#define BANNER_SHARDS   0x8007B9F4u   /* éclats de l'annonce (ot, prim, image) */
 #define BANNER_DESC     0x8008E418u   /* description des bandes (10 octets, recopiée sur la pile) */
 #define BANNER_WAVE     0x800912E8u   /* s16[11] : ondulation des bandes, images 5 à 15 */
 
@@ -538,16 +538,16 @@ static u32 sbc2_banner_draw(u32 ot, u32 prim, u32 cnt, u32 pause) {
         else if ((t -= 11) < 20) prim = banner_strips(f, ot, prim, 0, (u32)-63);
         else if ((t -= 20) < 10) {
             u32 p = banner_strips(f, ot, prim, 0, (u32)-63);
-            prim = CALL4(BANNER_PART_A, ot, p, (u32)((t - 10) * 768), (u32)(t << 10));
+            prim = CALL4(BANNER_FRAME, ot, p, (u32)((t - 10) * 768), (u32)(t << 10));
         } else if ((t -= 10) < 4) {
-            u32 p = CALL3(BANNER_PART_B, ot, prim, (u32)t);
-            prim = CALL4(BANNER_PART_A, ot, p, 0, (u32)(((4 - t) << 10) + 6144));
+            u32 p = CALL3(BANNER_SHARDS, ot, prim, (u32)t);
+            prim = CALL4(BANNER_FRAME, ot, p, 0, (u32)(((4 - t) << 10) + 6144));
         } else if ((t -= 4) < 20) {
-            u32 p = CALL3(BANNER_PART_B, ot, prim, (u32)(t + 4));
-            prim = CALL4(BANNER_PART_A, ot, p, 0, 6144);
+            u32 p = CALL3(BANNER_SHARDS, ot, prim, (u32)(t + 4));
+            prim = CALL4(BANNER_FRAME, ot, p, 0, 6144);
         } else if ((t -= 20) < 10) {                                                              /* départ */
-            u32 p = CALL3(BANNER_PART_B, ot, prim, (u32)(t + 24));
-            prim = CALL4(BANNER_PART_A, ot, p, (u32)(-t * 768), (u32)((10 - t) * 3 * 2048 / 10));
+            u32 p = CALL3(BANNER_SHARDS, ot, prim, (u32)(t + 24));
+            prim = CALL4(BANNER_FRAME, ot, p, (u32)(-t * 768), (u32)((10 - t) * 3 * 2048 / 10));
         } else wr32(cnt, (u32)-1);
         t = rds32(cnt);
         if (t >= 0 && !pause) wr32(cnt, (u32)(t + 1));
@@ -828,7 +828,7 @@ static void sbc2_fx_quads_init(u32 mirror) {
 static void sbc2_col_mesh_set_(void)    { sbc2_col_mesh_set(A0, A1); }
 static void sbc2_col_seen_clear_(void)  { sbc2_col_seen_clear(); }
 static void sbc2_col_reset_(void)       { sbc2_col_reset(); }
-static void sbc2_demo_flag_clear_(void) { sbc2_demo_flag_clear(); }
+static void sbc2_menu_cursor_clear_(void) { sbc2_menu_cursor_clear(); }
 static void sbc2_player_select_(void)   { sbc2_player_select(A0); }
 static void sbc2_slot_clear_(void)      { sbc2_slot_clear(A0); }
 static void sbc2_pads_clear_(void)      { sbc2_pads_clear(); }
@@ -869,33 +869,33 @@ static void sbc2_fx_quads_init_(void) { sbc2_fx_quads_init(A0); }
 
 const GameFn game_sbc2_de_sbc1_c[] = {
     { 0x80071A94, 19, 0x16D16D1C, sbc2_col_mesh_set_,    "sbc2_col_mesh_set",    0,      19 },
-    { 0x80071AE0, 83, 0x66355720, sbc2_col_reset_,       "sbc2_col_reset",       0,      330 },
+    { 0x80071AE0, 83, 0x66355720, sbc2_col_reset_,       "sbc2_col_reset",       0,      328 },
     { 0x80072F8C, 12, 0x916171C5, sbc2_col_seen_clear_,  "sbc2_col_seen_clear",  0,      264 },
-    { 0x80073120, 189, 0xF8633F87, sbc2_segment_cross_, "sbc2_segment_cross", OUT_V0, 68 },
-    { 0x80074D88,  4, 0x699576A9, sbc2_demo_flag_clear_, "sbc2_demo_flag_clear", 0,      4 },
+    { 0x80073120, 189, 0xF8633F87, sbc2_segment_cross_, "sbc2_segment_cross", OUT_V0, 67 },
+    { 0x80074D88,  4, 0x699576A9, sbc2_menu_cursor_clear_, "sbc2_menu_cursor_clear", 0,      4 },
     { 0x80075870, 19, 0xB0D64029, sbc2_player_select_,   "sbc2_player_select",   0,      19 },
     { 0x80075AD0, 25, 0xB74E5DF8, sbc2_slot_clear_,      "sbc2_slot_clear",      0,      25 },
     { 0x800765AC,  8, 0x8B50F64A, sbc2_pads_clear_,      "sbc2_pads_clear",      0,      8 },
-    { 0x800765CC, 45, 0x8B19EFDC, sbc2_pads_read_,       "sbc2_pads_read",       OUT_V0, 106 },
+    { 0x800765CC, 45, 0x8B19EFDC, sbc2_pads_read_,       "sbc2_pads_read",       OUT_V0, 140 },
     { 0x80076680,  2, 0xE38BCEA5, sbc2_pads_hook_,       "sbc2_pads_hook",       OUT_V0, 2 },
     { 0x80076ABC, 77, 0x6AEEF234, sbc2_screen_sprite2_set_, "sbc2_screen_sprite2_set", 0,      179 },
-    { 0x80076BF0, 18, 0x4941611C, sbc2_alloc_bufs_a_,    "sbc2_alloc_bufs_a",    OUT_V0, 344 },
+    { 0x80076BF0, 18, 0x4941611C, sbc2_alloc_bufs_a_,    "sbc2_alloc_bufs_a",    OUT_V0, 484 },
     { 0x800771EC, 162, 0x8946AA3D, sbc2_hud_init_, "sbc2_hud_init", 0, 2226 },
     { 0x80077474, 80, 0x6A5C5123, sbc2_screen_sprite_set_, "sbc2_screen_sprite_set", 0,      182 },
     { 0x800775B4, 79, 0x7A4E662C, sbc2_quad_set_,          "sbc2_quad_set",          0,      139 },
     { 0x800776F0, 100, 0x2DB846EF, sbc2_sprite_add_,       "sbc2_sprite_add",        OUT_V0, 201 },
-    { 0x80077880, 24, 0x3A37DCF8, sbc2_alloc_bufs_b_,    "sbc2_alloc_bufs_b",    OUT_V0, 588 },
-    { 0x80079678, 139, 0x80E4605C, sbc2_dome_init_, "sbc2_dome_init", 0, 22530 },
-    { 0x8007A4B0, 51, 0x99FF081A, sbc2_rpoints_init_,      "sbc2_rpoints_init",      0,      30536 },
-    { 0x8007A9FC, 69, 0x0FBD947D, sbc2_particles_new_,     "sbc2_particles_new",     OUT_V0, 310 },
-    { 0x8007AB10, 268, 0x3868DFB3, sbc2_particles_emit_, "sbc2_particles_emit", 0, 476 },
-    { 0x8007AF40, 352, 0x06533F20, sbc2_particles_draw_, "sbc2_particles_draw", 0, 601 },
+    { 0x80077880, 24, 0x3A37DCF8, sbc2_alloc_bufs_b_,    "sbc2_alloc_bufs_b",    OUT_V0, 798 },
+    { 0x80079678, 139, 0x80E4605C, sbc2_dome_init_, "sbc2_dome_init", 0, 22600 },
+    { 0x8007A4B0, 51, 0x99FF081A, sbc2_rpoints_init_,      "sbc2_rpoints_init",      0,      30616 },
+    { 0x8007A9FC, 69, 0x0FBD947D, sbc2_particles_new_,     "sbc2_particles_new",     OUT_V0, 350 },
+    { 0x8007AB10, 268, 0x3868DFB3, sbc2_particles_emit_, "sbc2_particles_emit", 0, 512 },
+    { 0x8007AF40, 352, 0x06533F20, sbc2_particles_draw_, "sbc2_particles_draw", 0, 1399 },
     { 0x8007B4C0, 34, 0xB1BEA31E, sbc2_particles_reset_, "sbc2_particles_reset", 0,      174 },
-    { 0x8007B568, 172, 0x4F4C822C, sbc2_banner_draw_, "sbc2_banner_draw", OUT_V0, 35 },
-    { 0x8007E4B0, 74, 0x779F0FF9, sbc2_gauge_level_,       "sbc2_gauge_level",       OUT_V0, 16 },
+    { 0x8007B568, 172, 0x4F4C822C, sbc2_banner_draw_, "sbc2_banner_draw", OUT_V0, 111 },
+    { 0x8007E4B0, 74, 0x779F0FF9, sbc2_gauge_level_,       "sbc2_gauge_level",       OUT_V0, 37 },
     { 0x8007E940, 75, 0xE479DA89, sbc2_wind_start_,        "sbc2_wind_start",        0,      1324 },
-    { 0x8007EA90, 335, 0x2CD1018D, sbc2_slide_sound_, "sbc2_slide_sound", OUT_V0, 1107 },
+    { 0x8007EA90, 335, 0x2CD1018D, sbc2_slide_sound_, "sbc2_slide_sound", OUT_V0, 1104 },
     { 0x800803B0, 364, 0xB5A4C464, sbc2_fx_quads_init_, "sbc2_fx_quads_init", 0, 870 },
-    { 0x80081100, 48, 0x7CF02193, sbc2_texture_scroll_,    "sbc2_texture_scroll",    0,      552 },
+    { 0x80081100, 48, 0x7CF02193, sbc2_texture_scroll_,    "sbc2_texture_scroll",    0,      717 },
     { 0x800811C0, 28, 0x441A3609, sbc2_clut_save_,       "sbc2_clut_save",       OUT_V0, 895 },
     { 0 } };

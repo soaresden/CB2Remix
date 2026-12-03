@@ -2,19 +2,21 @@
 # Vérifie les fonctions lisibles (src/game) d'un exe, appel par appel, avec le disque du Remix et le disque d'origine
 # du joueur, sur un ou plusieurs parcours de test :
 #   course  : démarrage, film, menus, descente du Big Air en Compétition (5600 images) ;
-#   hasard7, hasard11 : boutons tirés au hasard pendant 15000 images (menus, modes, descentes…).
+#   hasardN : boutons tirés au hasard (graine N) pendant 15000 images (menus, modes, descentes…) ; hasard7 passe par
+#     SBC1 et SBC2, hasard11 par FREE, hasard27 par OMT, BP et SBC2, hasard37 par BP, FREE et HP.
 #   CB2_BIOS=scph5502.bin CB2_REMIX=remix.chd CB2_ORIG=origine.chd [PARCOURS="course hasard7"] ./verifier.sh [exe]
 # SEUL="src/game/x.c …" : ne vérifie que les fonctions de ces fichiers (les autres tournent en version lisible, sans
 # vérification : la cadence, donc le chemin des parcours au hasard, reste proche de celle de l'exe complet).
-# PARCOURS=tous : les trois. Affiche, par parcours et par disque, les écarts (lignes LISIBLE) et le bilan de chaque
-# fonction lisible appelée (« couvert » : part des instructions d'origine exécutées pendant les appels vérifiés).
+# PARCOURS=tous : course hasard7 hasard11 hasard27 hasard37. Affiche, par parcours et par disque, les écarts (lignes
+# LISIBLE) et le bilan de chaque fonction lisible appelée (« couvert » : part des instructions d'origine exécutées
+# pendant les appels vérifiés).
 # Pendant l'appel vérifié d'une fonction, tout ce qu'elle appelle est le code d'origine : une fonction appelée
 # seulement de là reste à « vérifiés 0 ». Les passes suivantes (« passe 2 »…) ne vérifient que celles-là, les autres
 # tournant en version lisible.
 cd "$(dirname "$0")"
 EXE=${1:-build/cb2native.exe}
 PARCOURS=${PARCOURS:-course}
-[ "$PARCOURS" = tous ] && PARCOURS="course hasard7 hasard11"
+[ "$PARCOURS" = tous ] && PARCOURS="course hasard7 hasard11 hasard27 hasard37"
 T=$(mktemp -d)
 opts() {   # options du parcours $1
     case $1 in

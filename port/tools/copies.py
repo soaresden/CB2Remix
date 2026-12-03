@@ -7,7 +7,9 @@ retrouve tel quel dans le programme cible, ce script relève la correspondance d
 des jal, adresses formées par lui + addiu/ori/lw/sw…) et écrit une copie du fichier où chaque adresse de l'overlay est
 remplacée par son équivalente :
 
-  python3 copies.py FS SRC_PROG DST_PROG src/game/sbc1_a.c [...]   ->  src/game/<dst>_de_<fichier source>.c
+  python3 copies.py FS SRC_PROG DST_PROG src/game/sbc1_a.c [...] [--couts sortie_de_verifier.sh ...] [--verifiees]
+      ->  src/game/<dst>_de_<fichier source>.c   (--couts : coût mesuré de chaque copie au lieu de celui de l'original ;
+      --verifiees : ne garde que les copies vérifiées sans écart dans ces sorties)
 
 Ne garde que les fonctions dont tout le code (aides comprises) n'utilise que des adresses trouvées ; la copie se
 vérifie ensuite comme les autres (verifier.sh). Lit seulement les fichiers du joueur (FS) ; n'écrit que du code.
@@ -166,10 +168,12 @@ def items(src):
                 if depth == 0:
                     k = j + 1
                     while k < n and src[k] in ' \t': k += 1
-                    if k < n and src[k] == ';': k += 1
+                    semi = k < n and src[k] == ';'
+                    if semi: k += 1
                     # une fonction finit à sa '}' ; un initialiseur (= { … };) au ';'
                     head = src[i:src.index('{', i)]
-                    if '=' not in head or k > j + 1:
+                    # (struct { … } nom[] = { … } : pas de parenthèse avant la première accolade)
+                    if ('=' not in head and '(' in head) or semi:
                         j = k; break
             elif ch == ';' and depth == 0: j += 1; break
             j += 1
@@ -178,14 +182,32 @@ def items(src):
         text = src[start:e]
         head = src[i:j]
         m = re.search(r'(\w+)\s*\(', head.split('{')[0]) if '(' in head.split('{')[0].split('=')[0] else None
-        if not m: m = re.search(r'(\w+)\s*(\[[^\]]*\]\s*)*(=|;)', head)
+        if not m:                                    # nom d'une variable : hors des accolades (struct { … } nom)
+            top = head
+            while re.search(r'\{[^{}]*\}', top): top = re.sub(r'\{[^{}]*\}', ' ', top)
+            m = re.search(r'(\w+)\s*(\[[^\]]*\]\s*)*(=|;)', top)
+            if re.match(r'\s*(typedef\s+)?enum\b[^{]*\{', head) and (not m or m.group(1) == 'enum'):
+                m = re.search(r'\{\s*(\w+)()()', head)    # enum sans nom : sa première constante
         res.append((start, e, m.group(1) if m else None, text)); i = e; start = i
     if start < n: res.append((start, n, None, src[start:]))
     return res
 
 
 def main():
-    fs, sp, dp, files = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:]
+    args = sys.argv[1:]
+    only_ok = '--verifiees' in args
+    if only_ok: args.remove('--verifiees')
+    costs = {}; bad_runs = set()   # coût mesuré (« origine N instr./appel ») des sorties de verifier.sh données
+    while '--couts' in args:
+        k = args.index('--couts'); path = args[k + 1]; del args[k:k + 2]
+        for ln in open(path, encoding='utf-8', errors='replace'):
+            m = re.match(r'\s+(\w+)\s+([0-9a-f]{8})\s+appels\s+\d+\s+vérifiés\s+(\d+)\s+écarts\s+(\d+)\s+(?:\(trop longue\)\s+)?origine\s+(\d+)', ln)
+            if not m: continue
+            k = (int(m.group(2), 16), m.group(1))
+            if int(m.group(4)) or '(trop longue)' in ln: bad_runs.add(k)       # un écart, ou jamais allée au bout
+            elif int(m.group(3)) > 0: costs[k] = max(costs.get(k, 0), int(m.group(5)))
+    for k in bad_runs: costs.pop(k, None)
+    fs, sp, dp, files = args[0], args[1], args[2], args[3:]
     _, _, fa_list = F.functions(fs, sp)
     _, _, fb_list = F.functions(fs, dp)
     byn = defaultdict(list)
@@ -228,13 +250,21 @@ def main():
         for addr, n, crc, wrap, name, ln in tables(path):
             f = fa_by.get(addr)
             if not f or f['crc'] != crc: continue
-            gs = [g for g in pairs.get(addr, ()) if (g['addr'], g['crc']) not in done]
-            if len(gs) == 1: keep[wrap] = (gs[0], ln, name)
+            gs = list(pairs.get(addr, ()))           # une seule correspondance, même si l'autre est déjà lisible :
+            if len(gs) > 1: gs = [g for g in gs if g['addr'] == amap.get(addr)]  # sinon celle des références
+            if len(gs) != 1 or (gs[0]['addr'], gs[0]['crc']) in done: continue   # (code identique, tables différentes)
+            if only_ok and (gs[0]['addr'], re.sub(r'\b%s_' % sp, dp + '_', name)) not in costs: continue
+            keep[wrap] = (gs[0], ln, name)
         if not keep:
             print('%s : aucune fonction à copier' % path); continue
         its = items(src)
         # valeurs de chaque élément ; éléments « mauvais » (adresse sans équivalent), puis propagation
         names = {nm: k for k, (_, _, nm, _) in enumerate(its) if nm}
+        for k, (_, _, nm, text) in enumerate(its):           # constantes d'un enum : toutes définies par l'élément
+            code = re.sub(r'/\*.*?\*/|//[^\n]*', ' ', text, flags=re.S)
+            e = re.match(r'\s*(typedef\s+)?enum\b[^{]*\{([^}]*)\}', code)
+            if e:
+                for w in re.findall(r'(\w+)\s*(?:=[^,]*)?(?:,|$)', e.group(2).strip()): names.setdefault(w, k)
         bad = set(); uses = []
         for k, (_, _, nm, text) in enumerate(its):
             code = re.sub(r'/\*.*?\*/|//[^\n]*', ' ', text, flags=re.S)
@@ -249,6 +279,8 @@ def main():
             for k, u in enumerate(uses):
                 if k not in bad and u & bad: bad.add(k); changed = True
         keep = {w: v for w, v in keep.items() if w in names and names[w] not in bad}
+        if not keep:
+            print('%s : aucune fonction à copier' % path); continue
         # éléments nécessaires : depuis les enveloppes gardées (et les éléments sans nom : include, commentaires)
         need = set(); todo = [names[w] for w in keep]
         for g, ln, name in keep.values():                # noms utilisés par les lignes de table gardées (OUT_…)
@@ -278,6 +310,8 @@ def main():
             m = re.match(r'(\s*\{\s*)0x[0-9A-Fa-f]{8}(,\s*\d+,\s*)0x[0-9A-Fa-f]{8}(.*)', ln.rstrip('\n'))
             row = '%s0x%08X%s0x%08X%s' % (m.group(1), g['addr'], m.group(2), g['crc'], m.group(3))
             row = re.sub(r'\b%s_' % sp, dp + '_', row)
+            c = costs.get((g['addr'], re.sub(r'\b%s_' % sp, dp + '_', name)))
+            if c: row = re.sub(r'\d+(\s*\},?\s*(/\*.*)?)$', lambda m: str(c) + m.group(1), row)
             rows.append(row)
         head = ('/* Généré par tools/copies.py depuis %s (overlay %s -> %s) : même code, adresses de l\'overlay\n'
                 ' * remplacées par leurs équivalentes. Ne pas modifier : corriger l\'original et refaire la copie. */\n'
