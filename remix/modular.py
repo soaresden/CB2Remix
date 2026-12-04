@@ -79,6 +79,9 @@ FEATURES = [   # id, French name, English name, description FR, description EN
     ('camview', 'Vues de caméra en plus', 'More camera views',
      'Triangle en course fait défiler deux vues de plus : normale, basse (au ras de la neige, pour sentir la vitesse), lointaine (plus haut et plus loin derrière, pour voir le décor en profondeur), subjective. Dans toutes les épreuves à un joueur ; la vue choisie reste pour les courses suivantes.',
      'Triangle in a race goes through two more views: normal, low (close to the snow, to feel the speed), far (higher and further behind, to see the scenery in depth), first person. In every one-player event; the chosen view stays for the next races.'),
+    ('ridersel', 'Choix du rider rapide', 'Quick rider select',
+     'Écran BOARDER : le rider change tout de suite (plus de glissement), ses barres de stats sont pleines d’un coup, et plus de présentation (le rider qui se tourne et crie) en validant. Avec Jicchi, Nick et Kelly (grille de 2 rangées de 5), Haut / Bas change de rangée.',
+     'BOARDER screen: the rider changes at once (no more sliding), the stat bars are full straight away, and no more presentation (the rider turning and shouting) when you confirm. With Jicchi, Nick and Kelly (grid of 2 rows of 5), Up / Down goes to the other row.'),
     ('sign', 'Signature sur l’écran titre', 'Signature on the title screen',
      'Sur l’écran titre, sous le copyright : « Mod by soaresden - 11-2026 », discret, dans le style du copyright. Décoche pour un écran titre sans signature.',
      'On the title screen, under the copyright line: “Mod by soaresden - 11-2026”, small, in the copyright’s style. Untick for a title screen without it.'),
@@ -280,6 +283,8 @@ def generate(pal_chd, ref_chd, pal_fs, delta_gz):
     pkg['ops']['speedo'] = _sp.ops(O)
     import camview as _cv
     pkg['ops']['camview'] = _cv.ops(O)
+    import ridersel as _rs
+    pkg['ops']['ridersel'] = _rs.ops(O)
     import radar as _rd      # heads made by crew's operations (face, icons), repeated so that the mod works alone
     pkg['ops']['radar'] = _rd.ops(O, _cw.ALIASV, _cw.BASEV, _cw.MODESV, _cw.FBD, _cw.ICON_X, _cw.ICON_Y, _cw.ICON_CLUT_X, _cw.ICON_CLUT_Y,
                                   [_cw.face_op(), _cw.icons_op()])
@@ -323,7 +328,7 @@ def apply(disc, pkg, feats, log=lambda m: None):
     def buf(p):
         if p not in files: files[p] = bytearray(orig(p))
         return files[p]
-    order = [f for f in ('unlock', 'special', 'hardmirror', 'riders', 'crew', 'outfits', 'max', 'air', 'ramming', 'bam', 'progress', 'lift', 'skipq', 'rear', 'news', 'hplive', 'radar', 'speedo', 'camview', 'options', INPUT, 'input_noair', BRAND, 'sign', 'sign_r') if f in feats]
+    order = [f for f in ('unlock', 'special', 'hardmirror', 'riders', 'crew', 'outfits', 'max', 'air', 'ramming', 'bam', 'progress', 'lift', 'skipq', 'rear', 'news', 'hplive', 'radar', 'speedo', 'camview', 'ridersel', 'options', INPUT, 'input_noair', BRAND, 'sign', 'sign_r') if f in feats]
     for feat in order:
         for op in pkg['ops'][feat]:
             t = op[0]
@@ -784,7 +789,7 @@ def load(path): return json.loads(gzip.decompress(open(path, 'rb').read()))
 B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 # bit order of the configuration code: fixed (never reorder; new mods go at the end), the same as the site's seed.js
 IDS = ['unlock', 'special', 'hardmirror', 'riders', 'outfits', 'max', 'air', 'ramming', 'bam', 'progress', 'lift', 'skipq', 'crew', 'rear',
-       'news', 'hplive', 'options', 'radar', 'sign', 'speedo', 'camview']
+       'news', 'hplive', 'options', 'radar', 'sign', 'speedo', 'camview', 'ridersel']
 assert sorted(IDS) == sorted(f[0] for f in FEATURES)
 RETIRED = {'lift', 'sign'}               # kept in IDS so that old codes still decode; no longer offered (v84: the signature
                                          # is always drawn, switched in the game: REMIX screen, GAME)
