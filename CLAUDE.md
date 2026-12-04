@@ -3,7 +3,7 @@
 Ce dépôt (`soaresden/cb2-decomp`) est la décompilation de Cool Boarders 2 (PAL, SCES-00992, PlayStation) et
 l'atelier du **Remix**, un ensemble de mods livré sous forme de patch. Le site (`soaresden/CB2Remix`, GitHub Pages
 https://soaresden.github.io/Cb2Remix/) applique le même patch dans le navigateur. Version actuelle : `remix/VERSION`
-(85). Historique détaillé, version par version, avec adresses et découvertes : **`docs/modular.md`** (à lire avant de
+(86). Historique détaillé, version par version, avec adresses et découvertes : **`docs/modular.md`** (à lire avant de
 toucher un mod ; ajouter une entrée « vNN : » à la fin à chaque version).
 
 ## Règles du propriétaire (toujours en vigueur)
@@ -85,7 +85,11 @@ g_rider 0x80057408, veste 0x8005740C (J2 : 0x80057412 / 0x80057416), mode 0x8005
 chargement CD func_80013BD0. Curseur de l'écran des modes 0x80070B2C. Alias Jicchi/Nick/Kelly : crew.ALIASV
 0x8001FBC4, ALIAS2 0x8001FC98. Voir les modules pour le reste.
 
-## État au 2 décembre 2026 (v85)
+## État au 4 décembre 2026 (v86)
+
+- v86 : compteur de vitesse dans toutes les épreuves, km/h ou mph (`remix/speedo.py`, bits 14 et 13 de 0x80057440,
+  lignes 33 et 34 de l'écran REMIX). Portage : bandes noires en 16:9 hors des courses (menus, chargements, vidéos),
+  montagne du Big Air corrigée (table des sommets précis à 8 places), trous des images intermédiaires.
 
 - Dernières versions : v78 2e tenue recolorée de Jicchi/Nick/Kelly ; v79 plantage des tenues cachées de Cindy/Irin
   corrigé ; v80 lettre M du Board Park + navigation BOARD ; v82 JUMP AT MAX au Big Air Master + message 16:9 ;

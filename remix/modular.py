@@ -73,6 +73,9 @@ FEATURES = [   # id, French name, English name, description FR, description EN
     ('news', 'Annonces de déblocage', 'Unlock announcements',
      'De retour au menu après une course, un bandeau qui brille annonce ce que tu viens de gagner : Boss, Gray, Snowman, planche SPECIAL, Mirror, Hard, nouvelles pistes, trophée, et les 100 % (CONGRATULATIONS, avec Jicchi, Nick et Kelly si leur mod est coché).',
      'Back in the menu after a race, a shining banner tells what you just won: Boss, Gray, Snowman, SPECIAL board, Mirror, Hard, new courses, trophy, and the 100 % (CONGRATULATIONS, with Jicchi, Nick and Kelly if their mod is on).'),
+    ('speedo', 'Compteur de vitesse', 'Speedometer',
+     'Le compteur de vitesse du jeu (chiffres rouges en bas à droite, comme en Boarder Cross et en Free Style) dans toutes les courses : Big Air, Half Pipe, Board Park, Big Air Master et 1re épreuve de la Compétition. En km/h ou en mph, au choix dans l’écran REMIX (onglet GAME : SPEEDOMETER, SPEED IN MPH).',
+     'The game’s own speedometer (red digits at the bottom right, as in the Boarder Cross and the Free Style) in every race: Big Air, Half Pipe, Board Park, Big Air Master and the Competition’s first stage. In km/h or mph, chosen on the REMIX screen (GAME tab: SPEEDOMETER, SPEED IN MPH).'),
     ('sign', 'Signature sur l’écran titre', 'Signature on the title screen',
      'Sur l’écran titre, sous le copyright : « Mod by soaresden - 11-2026 », discret, dans le style du copyright. Décoche pour un écran titre sans signature.',
      'On the title screen, under the copyright line: “Mod by soaresden - 11-2026”, small, in the copyright’s style. Untick for a title screen without it.'),
@@ -270,6 +273,8 @@ def generate(pal_chd, ref_chd, pal_fs, delta_gz):
             struct.pack_into('<I', b, i, 0x36D64000); op[2] = b.hex()
     import options as _op      # last: the switches of the other mods are built from their operations
     pkg['ops']['options'] = _op.ops(O, pkg)
+    import speedo as _sp
+    pkg['ops']['speedo'] = _sp.ops(O)
     import radar as _rd      # heads made by crew's operations (face, icons), repeated so that the mod works alone
     pkg['ops']['radar'] = _rd.ops(O, _cw.ALIASV, _cw.BASEV, _cw.MODESV, _cw.FBD, _cw.ICON_X, _cw.ICON_Y, _cw.ICON_CLUT_X, _cw.ICON_CLUT_Y,
                                   [_cw.face_op(), _cw.icons_op()])
@@ -313,7 +318,7 @@ def apply(disc, pkg, feats, log=lambda m: None):
     def buf(p):
         if p not in files: files[p] = bytearray(orig(p))
         return files[p]
-    order = [f for f in ('unlock', 'special', 'hardmirror', 'riders', 'crew', 'outfits', 'max', 'air', 'ramming', 'bam', 'progress', 'lift', 'skipq', 'rear', 'news', 'hplive', 'radar', 'options', INPUT, 'input_noair', BRAND, 'sign', 'sign_r') if f in feats]
+    order = [f for f in ('unlock', 'special', 'hardmirror', 'riders', 'crew', 'outfits', 'max', 'air', 'ramming', 'bam', 'progress', 'lift', 'skipq', 'rear', 'news', 'hplive', 'radar', 'speedo', 'options', INPUT, 'input_noair', BRAND, 'sign', 'sign_r') if f in feats]
     for feat in order:
         for op in pkg['ops'][feat]:
             t = op[0]
@@ -774,7 +779,7 @@ def load(path): return json.loads(gzip.decompress(open(path, 'rb').read()))
 B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 # bit order of the configuration code: fixed (never reorder; new mods go at the end), the same as the site's seed.js
 IDS = ['unlock', 'special', 'hardmirror', 'riders', 'outfits', 'max', 'air', 'ramming', 'bam', 'progress', 'lift', 'skipq', 'crew', 'rear',
-       'news', 'hplive', 'options', 'radar', 'sign']
+       'news', 'hplive', 'options', 'radar', 'sign', 'speedo']
 assert sorted(IDS) == sorted(f[0] for f in FEATURES)
 RETIRED = {'lift', 'sign'}               # kept in IDS so that old codes still decode; no longer offered (v84: the signature
                                          # is always drawn, switched in the game: REMIX screen, GAME)

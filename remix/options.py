@@ -59,7 +59,9 @@ LINES = ['BIG AIR MASTER JUMP AT MAX', 'LIVE HALF-PIPE MARKS', 'NOTICE WITH UNLO
          'REAR VIEW (O)', 'REAR VIEW (O)', 'REAR VIEW (O)', 'REAR VIEW (O)', 'REAR VIEW (O)',
          'AIR CONTROL', 'AIR CONTROL', 'AIR CONTROL', 'AIR CONTROL',
          '-',                                   # bit 31: the R-E-M-I-X letters taken (remix/bpletters.py), no line
-         'SIGNATURE ON TITLE SCREEN']           # v84: line 32 = bit 15 of 0x80057440 (see SIGN_*)
+         'SIGNATURE ON TITLE SCREEN',           # v84: line 32 = bit 15 of 0x80057440 (see SIGN_*)
+         'SPEEDOMETER',                         # v86: line 33 = bit 14 of 0x80057440 (remix/speedo.py; set = as the game)
+         'SPEED IN MPH']                        # v86: line 34 = bit 13 (set = mph: shown ON); line L >= 32 = bit 47 - L
 UNLOCK_LINE = 18                                # an action, not a switch: R2 shows the warning, R2 again unlocks (its bit = done)
 INV = 32 | 1 << UNLOCK_LINE            # lines whose bit set means ON (off by default)
 VIS = 10                               # lines shown at a time: the list scrolls with the cursor
@@ -95,7 +97,7 @@ TABS = [('COMP', [22, 19, 3, 7, 6, 17, 4, 20, 15, 9, 10]),        # v67: the rac
         ('AIR', [13, 0, 24, 28]),                                  # v81: + JUMP AT MAX (Big Air Master)                                     # in each mode)
         ('PIPE', [1, 25, 29]),
         ('PARK', [16, 26, 30]),
-        ('GAME', [11, 12, 8, 14, 2, 5, 32, 18])]
+        ('GAME', [11, 12, 8, 14, 2, 5, 33, 34, 32, 18])]
 # mode select cursor (0 COMP, 1 BIG AIR, 2 HALFPIPE, 3 FREE STYLE, 4 BOARD PARK, else as FREE) -> (REAR VIEW, AIR CONTROL) bits
 # v84: the title screen's signature (remix/title.py `sign`, always in the picture) switched in the game. No bit is free
 # in the switches' word: line 32 is bit 15 of the riders mask 0x80057440 (saved, cleared by a new game; the game and
@@ -104,6 +106,7 @@ TABS = [('COMP', [22, 19, 3, 7, 6, 17, 4, 20, 15, 9, 10]),        # v67: the rac
 # `sgn` takes the signature's rows out of them while the switch is off (saved first at SIGN_BK), puts them back when
 # it is on again. At boot the title comes before the save is loaded: it is always signed then.
 SIGN_LINE, SIGN_WORD, SIGN_BIT = 32, 0x80057440, 0x8000
+MPH_SHOWN = 0x2000                       # v86: SPEED IN MPH (line 34, bit 13): bit set = mph = shown ON
 SIGN_SLOTS = 0x801FFFA4
 SIGN_BK, SIGN_MAGIC, SIGN_MAGIC_V = 0x801E4000, 0x801E7FE0, 0x53494742   # free menu RAM (after wearprev's copies)
 REAR_RT = 0x8005744E                     # v81: the REAR VIEW of the mode under the cursor (unsaved byte; read by remix/rear.py)
@@ -235,8 +238,8 @@ def routines(D):
          'po5:', *sw('t6', 'tab'), *sw('t7', 'item'), f'andi t5, t2, {CROSS}', 'beqz t5, pwz', 'nop',
          'sll t5, t6, 4', 'addu t5, t5, t7', *la('t8', D['tabl']), 'addu t8, t8, t5', 'lbu t5, 0(t8)',
          f'lui t0, {H(FLAGS)}', f'lw t9, {L(FLAGS)}(t0)', f'addiu t8, zero, {UNLOCK_LINE}', 'bne t5, t8, po6', 'nop', 'j ounl', 'nop',
-         'po6:', 'slti t8, t5, 32', 'bnez t8, po7', 'nop', f'lhu t8, {SIGN_WORD & 0xffff:#x}(t0)', 'nop', f'xori t8, t8, {SIGN_BIT}',
-         f'sh t8, {SIGN_WORD & 0xffff:#x}(t0)', 'j pwz', 'nop',
+         'po6:', 'slti t8, t5, 32', 'bnez t8, po7', 'addiu t7, zero, 47', 'subu t7, t7, t5', 'addiu t8, zero, 1', 'sllv t7, t8, t7',
+         f'lhu t8, {SIGN_WORD & 0xffff:#x}(t0)', 'nop', 'xor t8, t8, t7', f'sh t8, {SIGN_WORD & 0xffff:#x}(t0)', 'j pwz', 'nop',
          'po7:', 'addiu t8, zero, 1', 'sllv t8, t8, t5', 'xor t9, t9, t8', f'sw t9, {L(FLAGS)}(t0)',
          # v81: 16:9 switched on -> its note under the list (conf 2), off -> none
          f'addiu t8, zero, {WIDE_LINE}', 'bne t5, t8, pwz', f'andi t8, t9, {1 << WIDE_LINE}', f'srl t8, t8, {WIDE_LINE - 1}', *sw('t8', 'conf'),
@@ -315,7 +318,8 @@ def routines(D):
           'di2:', 'jal drw', 'nop',
           'j di4', 'nop', 'di4:',            # v61: two blocks (room in the caves)
           'lw t3, 0x24(sp)', f'lui t1, {H(FLAGS)}', f'lw t0, {L(FLAGS)}(t1)', f'lui t1, {INV >> 16:#x}', f'ori t1, t1, {INV & 0xffff:#x}',
-          'xor t0, t0, t1', 'slti t1, t3, 32', 'bnez t1, di5', 'lui t1, 0x8005', f'lhu t0, {SIGN_WORD & 0xffff:#x}(t1)', 'addiu t3, t3, -17',
+          'xor t0, t0, t1', 'slti t1, t3, 32', 'bnez t1, di5', 'lui t1, 0x8005', f'lhu t0, {SIGN_WORD & 0xffff:#x}(t1)', 'addiu t1, zero, 47',
+          'subu t3, t1, t3', f'xori t0, t0, {MPH_SHOWN:#x}',
           'di5:', 'srlv t0, t0, t3', 'andi t0, t0, 1', *la('t6', D['on']), *la('t7', D['rgbon']), 'beqz t0, di3', 'nop',
           *la('t6', D['off']), *la('t7', D['rgboff']),
           'di3:', 'addiu t4, zero, 112', 'lw t5, 0x28(sp)', 'jal drw', 'nop',
