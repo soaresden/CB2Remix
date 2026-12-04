@@ -6,6 +6,8 @@
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
+#include <stdio.h>
+#include "hd2d.h"
 
 static u16 vram_buf[1024 * 512];
 u16 *gpu_vram = vram_buf;
@@ -128,10 +130,9 @@ static inline u16 texel(const RState *s, int u, int v) {
     }
 }
 
-/* couleur d'un point ; (dx, dy) = coordonnées d'origine pour le tramage. Renvoie 0 si le texel est transparent. */
-static inline int shade(const RState *s, int dx, int dy, int r, int g, int b, int u, int v, int textured, int raw, int semi, int dth, u16 *out, int *osemi) {
+/* couleur d'un point ; (dx, dy) = coordonnées d'origine pour le tramage ; t = texel. Renvoie 0 si le texel est transparent. */
+static inline int shade_t(const RState *s, int dx, int dy, int r, int g, int b, u16 t, int textured, int raw, int semi, int dth, u16 *out, int *osemi) {
     if (textured) {
-        u16 t = texel(s, u, v);
         if (!t) return 0;
         u16 c;
         if (raw) c = t;
@@ -152,6 +153,9 @@ static inline int shade(const RState *s, int dx, int dy, int r, int g, int b, in
     *out = (u16)((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10)); *osemi = semi;
     return 1;
 }
+static inline int shade(const RState *s, int dx, int dy, int r, int g, int b, int u, int v, int textured, int raw, int semi, int dth, u16 *out, int *osemi) {
+    return shade_t(s, dx, dy, r, g, b, textured ? texel(s, u, v) : 0, textured, raw, semi, dth, out, osemi);
+}
 
 /* ------------------------------------------------------------------ primitives (triangles et rectangles) */
 #define FP 256                        /* sommets des polygones en 1/256 de pixel */
@@ -165,7 +169,242 @@ typedef struct {
     int gouraud, textured, raw, semi, dth, persp;   /* persp : textures corrigées en perspective */
     int minx, miny, maxx, maxy;
     int w, h, flipx, flipy, col;      /* rectangle : v[0] = coin, couleur, UV ; remplissage : col */
+    int hd, htu0, htv0, hntu, hntv;   /* textures HD : hd_ptr[hd - 1 ...] = tuiles agrandies (0 : aucune) */
+    const u16 *rep; int ru0, rv0, rw, rh;   /* élément redessiné (textes) : image HF fois plus fine de l'élément */
 } Prim;
+
+/* ------------------------------------------------------------------ textures HD (contours « vectorisés »)
+ * Dans la mémoire agrandie (x2 à x4), les textures sont lues dans une version HF fois plus fine, calculée ici depuis
+ * la mémoire vidéo d'origine (rien n'est stocké : tout vient du disque du joueur ; le jeu, lui, voit toujours la
+ * mémoire d'origine). Calcul par tuiles de HT x HT texels (une page de texture, une palette). Pour chaque point fin,
+ * les 3 x 3 texels voisins sont groupés par couleurs proches (le transparent à part) ; le groupe qui pèse le plus
+ * (poids gaussiens selon la distance au point) l'emporte, et la couleur est mélangée (bilinéaire) entre les texels de
+ * ce groupe seulement. Les contours entre couleurs différentes deviennent des courbes nettes, comme une image
+ * vectorisée (lettres, chiffres, logos, silhouettes), et les dégradés deviennent lisses. Une tuile est refaite quand
+ * ses texels ou sa palette changent (empreinte vérifiée à chaque lot). */
+int gpu_hdtex = 0;
+#define HT 32
+#define HF 4
+#define HW (HT * HF)
+#define HD_MAX 3072
+#define HD_SLOTS 8192
+#ifndef HD_NEAR
+#define HD_NEAR 5                         /* couleurs proches : écart de 5 au plus (sur 31) sur chaque composante */
+#endif
+#ifndef HD_S2
+#define HD_S2 0.72f                       /* 2 sigma² des poids gaussiens (écart type 0,6 texel) */
+#endif
+typedef struct { u32 key, used; u64 sum; u16 *px; } HTile;
+typedef struct { u32 key; u16 *px; } HJob;
+static HTile hd_t[HD_MAX]; static int hd_n;
+static int hd_slot[HD_SLOTS];             /* indice + 1 dans hd_t, 0 : vide */
+static u32 hd_pass;
+static u16 **hd_ptr; static int hd_np, hd_cap;
+static HJob hd_bq[HD_MAX]; static int hd_nb;
+static float hd_g[HF][3], hd_o[HF];       /* poids gaussiens des voisins -1, 0, 1 ; décalage du point dans le texel */
+
+static inline int hd_tex(const Prim *p, double fu, double fv, u16 *t) {
+    int U = (int)(fu + 1024.0) - 1024, V = (int)(fv + 1024.0) - 1024;
+    int su = (int)((fu - U) * HF), sv = (int)((fv - V) * HF);
+    if (su > HF - 1) su = HF - 1; if (sv > HF - 1) sv = HF - 1;
+    if (p->rep) {
+        unsigned x = (unsigned)(U - p->ru0), y = (unsigned)(V - p->rv0);
+        if (x >= (unsigned)p->rw || y >= (unsigned)p->rh) return 0;
+        *t = p->rep[((size_t)y * HF + sv) * p->rw * HF + x * HF + su];
+        return 1;
+    }
+    if (!p->hd) return 0;
+    U &= 255; V &= 255;
+    unsigned tx = (unsigned)((U >> 5) - p->htu0), ty = (unsigned)((V >> 5) - p->htv0);
+    if (tx >= (unsigned)p->hntu || ty >= (unsigned)p->hntv) return 0;
+    const u16 *px = hd_ptr[p->hd - 1 + ty * p->hntu + tx];
+    if (!px) return 0;
+    *t = px[((V & (HT - 1)) * HF + sv) * HW + (U & (HT - 1)) * HF + su];
+    return 1;
+}
+
+static void hd_key(u32 k, int *tu, int *tv, int *px, int *py, int *dp, int *cx, int *cy) {
+    *tu = k & 7; *tv = (k >> 3) & 7; *px = ((k >> 6) & 15) * 64; *py = ((k >> 10) & 1) * 256; *dp = (k >> 11) & 3;
+    *cx = ((k >> 13) & 63) * 16; *cy = (k >> 19) & 511;
+}
+static inline u16 hd_texel(int px, int py, int dp, int cx, int cy, int u, int v) {
+    u = u < 0 ? 0 : u > 255 ? 255 : u; v = v < 0 ? 0 : v > 255 ? 255 : v;
+    switch (dp) {
+    case 0: { u16 w = TX(px + (u >> 2), py + v); return TX(cx + ((w >> ((u & 3) * 4)) & 15), cy); }
+    case 1: { u16 w = TX(px + (u >> 1), py + v); return TX(cx + ((w >> ((u & 1) * 8)) & 255), cy); }
+    default: return TX(px + u, py + v);
+    }
+}
+static inline int hd_near(u16 a, u16 b) {
+    if (a == b) return 1;
+    if (!a || !b || ((a ^ b) & 0x8000)) return 0;
+    int dr = (a & 31) - (b & 31), dg = ((a >> 5) & 31) - ((b >> 5) & 31), db = ((a >> 10) & 31) - ((b >> 10) & 31);
+    return abs(dr) <= HD_NEAR && abs(dg) <= HD_NEAR && abs(db) <= HD_NEAR;
+}
+
+static void hd_build(const HJob *j) {
+    int tu, tv, px, py, dp, cx, cy; hd_key(j->key, &tu, &tv, &px, &py, &dp, &cx, &cy);
+    static __thread u16 src[HT + 2][HT + 2];
+    for (int y = 0; y < HT + 2; y++) for (int x = 0; x < HT + 2; x++) src[y][x] = hd_texel(px, py, dp, cx, cy, tu * HT + x - 1, tv * HT + y - 1);
+    for (int ty = 0; ty < HT; ty++) for (int tx = 0; tx < HT; tx++) {
+        u16 c[9]; int cl[9], rep[9], nc = 0;
+        for (int k = 0; k < 9; k++) {
+            c[k] = src[ty + k / 3][tx + k % 3];
+            int g = 0; while (g < nc && !hd_near(c[k], c[rep[g]])) g++;
+            if (g == nc) rep[nc++] = k;
+            cl[k] = g;
+        }
+        u16 *o = j->px + (size_t)ty * HF * HW + tx * HF;
+        if (nc == 1 && !c[4]) { for (int b = 0; b < HF; b++) memset(o + b * HW, 0, HF * 2); continue; }
+        for (int b = 0; b < HF; b++) for (int a = 0; a < HF; a++) {
+            float tot[9] = { 0 };
+            for (int k = 0; k < 9; k++) tot[cl[k]] += hd_g[b][k / 3] * hd_g[a][k % 3];
+            int win = cl[4]; for (int g = 0; g < nc; g++) if (tot[g] > tot[win] + 1e-6f) win = g;
+            u16 out;
+            if (!c[rep[win]]) out = 0;
+            else {
+                /* bilinéaire entre les 4 texels les plus proches, ceux du groupe gagnant seulement */
+                float ax = fabsf(hd_o[a]), ay = fabsf(hd_o[b]); int nx = hd_o[a] < 0 ? 0 : 2, ny = hd_o[b] < 0 ? 0 : 6;
+                int kk[4] = { 4, 3 + nx, ny + 1, ny + nx }; float ww[4] = { (1 - ax) * (1 - ay), ax * (1 - ay), (1 - ax) * ay, ax * ay };
+                float sr = 0, sg = 0, sb = 0, sw = 0; int best = -1; float bw = -1;
+                for (int i = 0; i < 4; i++) if (cl[kk[i]] == win) {
+                    u16 t = c[kk[i]]; sr += ww[i] * (t & 31); sg += ww[i] * ((t >> 5) & 31); sb += ww[i] * ((t >> 10) & 31); sw += ww[i];
+                    if (ww[i] > bw) { bw = ww[i]; best = kk[i]; }
+                }
+                if (sw < 1e-4f) {
+                    for (int k = 0; k < 9; k++) if (cl[k] == win) { float w = hd_g[b][k / 3] * hd_g[a][k % 3]; if (w > bw) { bw = w; best = k; } }
+                    out = c[best];
+                } else {
+                    int r = (int)(sr / sw + 0.5f), g = (int)(sg / sw + 0.5f), bl = (int)(sb / sw + 0.5f);
+                    out = (u16)(r | g << 5 | bl << 10 | (c[best] & 0x8000));
+                    if (!out) out = c[best];
+                }
+            }
+            o[b * HW + a] = out;
+        }
+    }
+}
+
+/* empreinte des texels (bord compris) et de la palette d'une tuile */
+static u64 hd_sum(u32 k) {
+    int tu, tv, px, py, dp, cx, cy; hd_key(k, &tu, &tv, &px, &py, &dp, &cx, &cy);
+    int u0 = tu * HT - 1, u1 = tu * HT + HT, v0 = tv * HT - 1, v1 = tv * HT + HT;
+    if (u0 < 0) u0 = 0; if (v0 < 0) v0 = 0; if (u1 > 255) u1 = 255; if (v1 > 255) v1 = 255;
+    int sh = dp == 0 ? 2 : dp == 1 ? 1 : 0;
+    u64 h = 1469598103934665603ull;
+    for (int v = v0; v <= v1; v++) for (int x = u0 >> sh; x <= u1 >> sh; x++) h = (h ^ TX(px + x, py + v)) * 1099511628211ull;
+    if (dp < 2) for (int i = 0; i < (dp ? 256 : 16); i++) h = (h ^ TX(cx + i, cy)) * 1099511628211ull;
+    return h;
+}
+
+static inline u32 hd_hash(u32 k) { return (k * 2654435761u) >> 19; }
+static void hd_reslot(void) {
+    memset(hd_slot, 0, sizeof hd_slot);
+    for (int i = 0; i < hd_n; i++) { u32 h = hd_hash(hd_t[i].key); while (hd_slot[h]) h = (h + 1) & (HD_SLOTS - 1); hd_slot[h] = i + 1; }
+}
+static HTile *hd_get(u32 k) {
+    for (u32 h = hd_hash(k);; h = (h + 1) & (HD_SLOTS - 1)) { int i = hd_slot[h]; if (!i) return 0; if (hd_t[i - 1].key == k) return &hd_t[i - 1]; }
+}
+static HTile *hd_add(u32 k) {
+    if (hd_n == HD_MAX) {                 /* plein : on oublie les tuiles pas utilisées dans ce lot */
+        int m = 0;
+        for (int i = 0; i < hd_n; i++) if (hd_t[i].used == hd_pass) hd_t[m++] = hd_t[i]; else free(hd_t[i].px);
+        hd_n = m; hd_reslot();
+        if (hd_n == HD_MAX) return 0;
+    }
+    HTile *e = &hd_t[hd_n++]; e->key = k; e->px = 0; e->used = 0;
+    u32 h = hd_hash(k); while (hd_slot[h]) h = (h + 1) & (HD_SLOTS - 1); hd_slot[h] = hd_n;
+    return e;
+}
+static u16 *hd_tile(const RState *s, int tu, int tv) {
+    int cx = s->pg_depth >= 2 ? 0 : s->clut_x, cy = s->pg_depth >= 2 ? 0 : s->clut_y;
+    u32 k = 0x80000000u | (u32)tu | (u32)tv << 3 | (u32)(s->pg_x >> 6) << 6 | (u32)(s->pg_y >> 8) << 10 | (u32)(s->pg_depth & 3) << 11
+          | (u32)((cx >> 4) & 63) << 13 | (u32)(cy & 511) << 19;
+    HTile *e = hd_get(k);
+    if (e && e->used == hd_pass) return e->px;
+    u64 sum = hd_sum(k);
+    if (!e) { if (!(e = hd_add(k))) return 0; e->sum = ~sum; }
+    e->used = hd_pass;
+    if (e->sum != sum || !e->px) {
+        if (!e->px && !(e->px = malloc((size_t)HW * HW * 2))) return 0;
+        e->sum = sum; hd_bq[hd_nb].key = k; hd_bq[hd_nb].px = e->px; hd_nb++;
+    }
+    return e->px;
+}
+
+/* ---- éléments redessinés : reconnus à l'empreinte de leurs couleurs (cache par endroit de la mémoire vidéo) */
+int gpu_hd2d = 1;
+typedef struct { u32 key[3]; u32 used; u64 raw; int rec; } RepE;
+#define REP_N 2048
+static RepE rep_c[REP_N];
+static u64 rep_raw(int px, int py, int dp, int cx, int cy, int u0, int v0, int w, int h) {
+    int sh = dp == 0 ? 2 : dp == 1 ? 1 : 0;
+    u64 hs = 1469598103934665603ull;
+    for (int v = v0; v < v0 + h; v++) for (int x = u0 >> sh; x <= (u0 + w - 1) >> sh; x++) hs = (hs ^ TX(px + x, py + v)) * 1099511628211ull;
+    if (dp < 2) for (int i = 0; i < (dp ? 256 : 16); i++) hs = (hs ^ TX(cx + i, cy)) * 1099511628211ull;
+    return hs;
+}
+static int rep_find(const RState *s, int u0, int v0, int w, int h) {
+    int cx = s->pg_depth >= 2 ? 0 : s->clut_x, cy = s->pg_depth >= 2 ? 0 : s->clut_y;
+    u32 k0 = (u32)s->pg_x | (u32)s->pg_y << 10 | (u32)(s->pg_depth & 3) << 20 | 1u << 31, k1 = (u32)cx | (u32)cy << 10, k2 = (u32)u0 | (u32)v0 << 8 | (u32)w << 16 | (u32)h << 24;
+    u32 hh = ((k0 * 2654435761u) ^ (k1 * 2246822519u) ^ (k2 * 3266489917u)) % REP_N;
+    RepE *e = 0;
+    for (int j = 0; j < 16; j++) {
+        RepE *q = &rep_c[(hh + j) % REP_N];
+        if (q->key[0] == k0 && q->key[1] == k1 && q->key[2] == k2) { e = q; break; }
+        if (!q->key[0] || q->used + 64 < hd_pass) { if (!e) e = q; if (!q->key[0]) break; }
+    }
+    if (!e) return -1;
+    if (e->key[0] == k0 && e->key[1] == k1 && e->key[2] == k2 && e->used == hd_pass) return e->rec;
+    u64 raw = rep_raw(s->pg_x, s->pg_y, s->pg_depth, cx, cy, u0, v0, w, h);
+    if (!(e->key[0] == k0 && e->key[1] == k1 && e->key[2] == k2 && e->raw == raw)) {
+        u32 f = 2166136261u;
+        for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) f = (f ^ hd_texel(s->pg_x, s->pg_y, s->pg_depth, cx, cy, (u0 + i) & 255, (v0 + j) & 255)) * 16777619u;
+        e->key[0] = k0; e->key[1] = k1; e->key[2] = k2; e->raw = raw; e->rec = hd2d_find(f, w, h);
+    }
+    e->used = hd_pass;
+    return e->rec;
+}
+
+/* avant chaque lot : tuiles de chaque primitive texturée (calculées ou refaites si besoin) */
+static void hd_prepass(Prim *list, int n) {
+    if (!hd_g[0][1]) for (int a = 0; a < HF; a++) {
+        hd_o[a] = (a + 0.5f) / HF - 0.5f;
+        for (int d = -1; d <= 1; d++) hd_g[a][d + 1] = expf(-(d - hd_o[a]) * (d - hd_o[a]) / HD_S2);
+    }
+    hd_pass++; hd_np = 0; hd_nb = 0;
+    for (int i = 0; i < n; i++) {
+        Prim *p = &list[i]; p->hd = 0; p->rep = 0;
+        if (!p->textured || p->kind > 1) continue;
+        const RState *s = &p->st;
+        if (s->twmx || s->twmy) continue;
+        int u0, u1, v0, v1;
+        if (p->kind == 0) {
+            u0 = u1 = p->v[0].u; v0 = v1 = p->v[0].v;
+            for (int k = 1; k < 3; k++) { if (p->v[k].u < u0) u0 = p->v[k].u; if (p->v[k].u > u1) u1 = p->v[k].u; if (p->v[k].v < v0) v0 = p->v[k].v; if (p->v[k].v > v1) v1 = p->v[k].v; }
+            if (p->v[0].z > 0) goto tiles;           /* décor 3D : pas un élément 2D */
+        } else {
+            u0 = p->flipx ? p->v[0].u - (p->w - 1) : p->v[0].u; u1 = u0 + p->w - 1;
+            v0 = p->flipy ? p->v[0].v - (p->h - 1) : p->v[0].v; v1 = v0 + p->h - 1;
+            if (u0 < 0 || v0 < 0 || u1 > 255 || v1 > 255) continue;
+        }
+        if (gpu_hd2d && hd2d_nrecettes) {
+            int r = rep_find(s, u0, v0, u1 - u0 + 1, v1 - v0 + 1);
+            if (r >= 0 && (p->rep = hd2d_image(r, HF))) { p->ru0 = u0; p->rv0 = v0; p->rw = u1 - u0 + 1; p->rh = v1 - v0 + 1; continue; }
+        }
+    tiles:
+        if (!gpu_hdtex) continue;
+        int tu0 = u0 >> 5, tu1 = u1 >> 5, tv0 = v0 >> 5, tv1 = v1 >> 5, nt = (tu1 - tu0 + 1) * (tv1 - tv0 + 1);
+        if (hd_np + nt > hd_cap) {
+            int nc = hd_cap ? hd_cap * 2 : 16384; while (nc < hd_np + nt) nc *= 2;
+            u16 **np = realloc(hd_ptr, sizeof *np * nc); if (!np) continue;
+            hd_ptr = np; hd_cap = nc;
+        }
+        p->hd = hd_np + 1; p->htu0 = tu0; p->htv0 = tv0; p->hntu = tu1 - tu0 + 1; p->hntv = tv1 - tv0 + 1;
+        for (int tv = tv0; tv <= tv1; tv++) for (int tu = tu0; tu <= tu1; tu++) hd_ptr[hd_np++] = hd_tile(s, tu, tv);
+    }
+}
+static void hd_build_part(int t, int N) { for (int i = t; i < hd_nb; i += N) hd_build(&hd_bq[i]); }
 
 /* la ligne Y de la cible appartient-elle à ce cœur ? (bandes de 8 lignes entrelacées) */
 #define OWN(Y) (N == 1 || (((Y) >> 3) % N) == t)
@@ -179,7 +418,7 @@ static inline s64 cdiv(s64 a, s64 b) { return -fdiv(-a, b); }
 static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N) {
     const RState *s = &p->st;
     const Vtx *p0 = &p->v[0], *p1 = &p->v[1], *p2 = &p->v[2];
-    int K = 2 * S, gouraud = p->gouraud, textured = p->textured, raw = p->raw, semi = p->semi, dth = p->dth;
+    int K = 2 * S, gouraud = p->gouraud, textured = p->textured, raw = p->raw, semi = p->semi, dth = p->dth && !(S > 1 && gpu_hdtex);   /* tramage : grille visible une fois agrandi */
     s64 x0 = (s64)p0->fx * K, y0 = (s64)p0->fy * K, x1 = (s64)p1->fx * K, y1 = (s64)p1->fy * K, x2 = (s64)p2->fx * K, y2 = (s64)p2->fy * K;
     int X1 = p->minx * S - S, X2 = p->maxx * S + S, Y1 = p->miny * S - S, Y2 = p->maxy * S + S;
     int cx1 = s->cx1 * S, cy1 = s->cy1 * S, cx2 = s->cx2 * S + S - 1, cy2 = s->cy2 * S + S - 1;
@@ -215,7 +454,8 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
         double a0 = k ? p0->v : p0->u, a1 = k ? p1->v : p1->u, a2 = k ? p2->v : p2->u;
         at[na][0] = (w[0] * a0 + w[1] * a1 + w[2] * a2) * inv + 0.0001; at[na][1] = (A[0] * a0 + A[1] * a1 + A[2] * a2) * inv; at[na][2] = (B[0] * a0 + B[1] * a1 + B[2] * a2) * inv; na++;
     }
-    int fr = p0->r, fg = p0->g, fb = p0->b;
+    int fr = p0->r, fg = p0->g, fb = p0->b, hd = S > 1 && (p->hd || p->rep);
+    if (hd) { umax += 0.999; vmax += 0.999; }
     for (int Y = Y1; Y <= Y2; Y++) {
         if (OWN(Y)) {
             int xl = X1, xr = X2, empty = 0;
@@ -231,15 +471,17 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
                 u16 *d = buf + (size_t)Y * stride + xl;
                 int ny = Y / S, nx = xl / S, sub = xl % S;
                 for (int X = xl; X <= xr; X++, d++) {
-                    int r = fr, g = fg, b = fb, u = 0, v = 0;
+                    int r = fr, g = fg, b = fb, u = 0, v = 0, got = 0; u16 tx = 0;
                     if (gouraud) { r = (int)val[0]; g = (int)val[1]; b = (int)val[2]; }
                     if (persp) {
                         double iq = 1.0 / val[ia_u], fu = val[ia_u + 1] * iq + 0.0001, fv = val[ia_u + 2] * iq + 0.0001;
                         fu = fu < umin ? umin : fu > umax ? umax : fu; fv = fv < vmin ? vmin : fv > vmax ? vmax : fv;
                         u = (int)fu; v = (int)fv;
-                    } else if (textured) { u = (int)val[ia_u]; v = (int)val[ia_u + 1]; }
+                        if (hd) got = hd_tex(p, fu, fv, &tx);
+                    } else if (textured) { u = (int)val[ia_u]; v = (int)val[ia_u + 1]; if (hd) got = hd_tex(p, val[ia_u], val[ia_u + 1], &tx); }
+                    if (textured && !got) tx = texel(s, u, v);
                     u16 c; int sm;
-                    if (shade(s, nx, ny, r, g, b, u, v, textured, raw, semi, dth, &c, &sm)) plot(s, d, c, sm);
+                    if (shade_t(s, nx, ny, r, g, b, tx, textured, raw, semi, dth, &c, &sm)) plot(s, d, c, sm);
                     for (int k = 0; k < na; k++) val[k] += at[k][1];
                     if (++sub == S) { sub = 0; nx++; }
                 }
@@ -256,6 +498,24 @@ static void rect_target(u16 *buf, int stride, int S, const Prim *p, int t, int N
     int nx1 = o->x, nx2 = o->x + p->w - 1, ny1 = o->y, ny2 = o->y + p->h - 1;
     if (nx1 < s->cx1) nx1 = s->cx1; if (nx2 > s->cx2) nx2 = s->cx2; if (ny1 < s->cy1) ny1 = s->cy1; if (ny2 > s->cy2) ny2 = s->cy2;
     if (nx1 > nx2 || ny1 > ny2) return;
+    if (S > 1 && (p->hd || p->rep)) {     /* textures HD : chaque point de la cible lit la texture fine */
+        for (int Y = ny1 * S; Y < (ny2 + 1) * S; Y++) {
+            if (!OWN(Y)) continue;
+            int ny = Y / S, b = Y - ny * S, dy = ny - o->y, vv = p->flipy ? o->v - dy : o->v + dy;
+            double fv = p->flipy ? vv + 1 - (b + 0.5) / S : vv + (b + 0.5) / S;
+            u16 *d = buf + (size_t)Y * stride + nx1 * S;
+            for (int nx = nx1; nx <= nx2; nx++) {
+                int dx = nx - o->x, uu = p->flipx ? o->u - dx : o->u + dx;
+                for (int a = 0; a < S; a++, d++) {
+                    double fu = p->flipx ? uu + 1 - (a + 0.5) / S : uu + (a + 0.5) / S;
+                    u16 tx, c; int sm;
+                    if (!hd_tex(p, fu, fv, &tx)) tx = texel(s, uu, vv);
+                    if (shade_t(s, nx, ny, o->r, o->g, o->b, tx, 1, p->raw, p->semi, 0, &c, &sm)) plot(s, d, c, sm);
+                }
+            }
+        }
+        return;
+    }
     for (int Y = ny1 * S; Y < (ny2 + 1) * S; Y++) {
         if (!OWN(Y)) continue;
         int ny = Y / S, dy = ny - o->y, vv = p->flipy ? o->v - dy : o->v + dy;
@@ -296,13 +556,14 @@ static int nthreads = 1;
 static const Prim *run_list; static int run_n; static u16 *run_buf;
 
 static void run_part(int t, int N) { for (int i = 0; i < run_n; i++) draw_prim(run_buf, HSTRIDE, gpu_scale, &run_list[i], t, N); }
+static void (*volatile job)(int t, int N) = run_part;
 
 #ifdef _WIN32
 #include <windows.h>
 static HANDLE wk_go[16], wk_done[16];   /* au plus 15 cœurs : le principal + 14 aides */
 static DWORD WINAPI worker(LPVOID arg) {
     int t = (int)(intptr_t)arg;
-    for (;;) { WaitForSingleObject(wk_go[t], INFINITE); run_part(t, nthreads); SetEvent(wk_done[t]); }
+    for (;;) { WaitForSingleObject(wk_go[t], INFINITE); job(t, nthreads); SetEvent(wk_done[t]); }
     return 0;
 }
 static void threads_start(void) {
@@ -320,19 +581,27 @@ static void threads_start(void) {
 static void threads_start(void) {}
 #endif
 
-/* dessine la liste dans une mémoire à l'échelle gpu_scale (le processeur émulé attend : aucune course) */
-static void render_list(const Prim *list, int n, u16 *buf) {
-    if (!n || !buf) return;
-    run_list = list; run_n = n; run_buf = buf;
+/* fait job sur tous les cœurs */
+static void run_job(void (*f)(int, int)) {
+    job = f;
 #ifdef _WIN32
     if (nthreads > 1) {
         for (int i = 1; i < nthreads; i++) SetEvent(wk_go[i]);
-        run_part(0, nthreads);
+        f(0, nthreads);
         WaitForMultipleObjects(nthreads - 1, wk_done + 1, TRUE, INFINITE);
         return;
     }
 #endif
-    run_part(0, 1);
+    f(0, 1);
+}
+
+/* dessine la liste dans une mémoire à l'échelle gpu_scale (le processeur émulé attend : aucune course) */
+static void render_list(Prim *list, int n, u16 *buf) {
+    if (!n || !buf) return;
+    if ((gpu_hdtex || gpu_hd2d) && gpu_scale > 1) { hd_prepass(list, n); if (hd_nb) run_job(hd_build_part); }
+    else for (int i = 0; i < n; i++) { list[i].hd = 0; list[i].rep = 0; }
+    run_list = list; run_n = n; run_buf = buf;
+    run_job(run_part);
 }
 
 /* dessine le lot en attente dans la mémoire agrandie */
@@ -590,8 +859,28 @@ int gpu_interp_render(double alpha, int *dx, int *dy) {
     return 1;
 }
 
+/* outil : liste des éléments 2D texturés de la dernière image (--dump-2d F:fichier) */
+typedef struct { int x, y, w, h, px, py, dp, cx, cy, u0, v0, u1, v1, kind, semi, raw, r, g, b; } D2;
+static D2 d2[2][4096]; static int d2n[2], d2c; int gpu_d2on;
+static void d2_add(const Prim *p) {
+    if (!p->textured || p->kind > 1 || d2n[d2c] >= 4096) return;
+    if (p->kind == 0 && (p->v[0].z > 0 || p->v[1].z > 0 || p->v[2].z > 0)) return;
+    D2 *e = &d2[d2c][d2n[d2c]++]; const RState *s = &p->st;
+    e->px = s->pg_x; e->py = s->pg_y; e->dp = s->pg_depth; e->cx = s->clut_x; e->cy = s->clut_y; e->kind = p->kind; e->semi = p->semi; e->raw = p->raw;
+    e->r = p->v[0].r; e->g = p->v[0].g; e->b = p->v[0].b;
+    if (p->kind == 1) { e->x = p->v[0].x; e->y = p->v[0].y; e->w = p->w; e->h = p->h; e->u0 = p->v[0].u; e->v0 = p->v[0].v; e->u1 = p->v[0].u + (p->flipx ? -1 : 1) * (p->w - 1); e->v1 = p->v[0].v + (p->flipy ? -1 : 1) * (p->h - 1); }
+    else { e->x = p->minx; e->y = p->miny; e->w = p->maxx - p->minx; e->h = p->maxy - p->miny;
+        e->u0 = e->u1 = p->v[0].u; e->v0 = e->v1 = p->v[0].v;
+        for (int k = 1; k < 3; k++) { if (p->v[k].u < e->u0) e->u0 = p->v[k].u; if (p->v[k].u > e->u1) e->u1 = p->v[k].u; if (p->v[k].v < e->v0) e->v0 = p->v[k].v; if (p->v[k].v > e->v1) e->v1 = p->v[k].v; } }
+}
+void gpu_dump2d(const char *path) {
+    FILE *f = fopen(path, "wb"); if (!f) return;
+    int L = d2c ^ 1; fwrite(&d2n[L], 4, 1, f); fwrite(d2[L], sizeof(D2), d2n[L], f); fwrite(vram_buf, 2, 1024 * 512, f); fclose(f);
+}
+
 /* dessine tout de suite à l'origine, met en attente pour la mémoire agrandie, et enregistre pour l'interpolation */
 static void submit(Prim *p) {
+    if (gpu_d2on) d2_add(p);
     draw_prim(vram_buf, 1024, 1, p, 0, 1);
     if (gpu_interp) {
         rec_add(p);
@@ -889,7 +1178,7 @@ void gpu_gp1(u32 v) {
     case 0x02: irq = 0; break;
     case 0x03: disp_off = v & 1; break;
     case 0x04: dma_dir = v & 3; break;
-    case 0x05: if ((v & 0x7fffe) != (u32)(disp_x | disp_y << 10)) { gpu_flips++; rec_flip(v & 0x3fe, (v >> 10) & 0x1ff); } disp_x = v & 0x3fe; disp_y = (v >> 10) & 0x1ff; break;
+    case 0x05: if ((v & 0x7fffe) != (u32)(disp_x | disp_y << 10)) { gpu_flips++; if (gpu_d2on) { d2c ^= 1; d2n[d2c] = 0; } rec_flip(v & 0x3fe, (v >> 10) & 0x1ff); } disp_x = v & 0x3fe; disp_y = (v >> 10) & 0x1ff; break;
     case 0x06: h1 = v & 0xfff; h2 = (v >> 12) & 0xfff; break;
     case 0x07: v1 = v & 0x3ff; v2 = (v >> 10) & 0x3ff; break;
     case 0x08: disp_mode = v & 0x7f; break;

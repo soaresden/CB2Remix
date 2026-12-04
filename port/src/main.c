@@ -19,6 +19,9 @@
  *                        interpolée (alpha 0 : image précédente du jeu, 1 : dernière) à l'image F ; --tshot F:r:img.png
  *                        capture ce que montrerait la fenêtre r VBlank avant la fin de l'image F
  *   --no-perspective     textures plaquées sans perspective, comme la console
+ *   --hdtex / --no-hdtex textures lissées en x2..x4 (essai) / d'origine
+ *   --no-textes          textes du jeu d'origine (sinon redessinés en vectoriel en x2..x4)
+ *   --dump-2d F:fichier  outil : éléments 2D texturés de l'image F et mémoire vidéo (pour tools/hd2d.py)
  *   --no-subpixel        sommets entiers comme la console (sinon positions exactes du GTE)
  *   --scale N            résolution interne x1..x4 (sinon cb2native.ini ; x1 en test)
  *   --shot F:fichier     capture PNG à l'image F (répétable, mode headless)
@@ -456,7 +459,7 @@ static void win_poll(void) {                  /* messages, manette, réglages du
     u16 xb = pad_xinput();
     pad_buttons = menu_open ? 0 : (key_buttons | xb | wt_pad);
     if (gpu_scale != cfg.res + 1) { gpu_set_scale(cfg.res + 1); grab(); }   /* changé dans le menu */
-    gpu_subpixel = cfg.subpix; gpu_perspective = cfg.persp; gpu_interp = cfg.interp;
+    gpu_subpixel = cfg.subpix; gpu_perspective = cfg.persp; gpu_interp = cfg.interp; gpu_hdtex = cfg.hdtex; gpu_hd2d = cfg.hd2d;
     if (want_wide() != win_wide) apply_window();   /* option 16:9 changée (menu ou écran REMIX du jeu) : la fenêtre suit */
     /* images fluides : l'émulation garde sa cadence (50 VBlank par seconde), l'affichage suit l'écran
      * (60 Hz ou plus) et redessine la dernière image du jeu à l'instant voulu, sommets interpolés */
@@ -606,7 +609,7 @@ typedef struct { int frame; char path[260]; } Shot;
 /* options du mode test (--headless) */
 static const char *hashf, *wav; static int headless = -1, ibench;
 static struct { int f, t; double a; char path[260]; } ishots[256]; static int nishots;   /* test : --ishot F:alpha:img.png, --tshot F:retard:img.png */
-static Press press[256]; static int npress, hz_from, hz_to = -1; static u32 hz_seed = 1; static Shot shots[256]; static int nshots;
+static Press press[256]; static int npress, hz_from, hz_to = -1; static u32 hz_seed = 1; static Shot shots[256]; static int nshots; static Shot d2f[64]; static int nd2;
 static int mk_f[16], mk_t[16], mk_c[16], nmk;           /* test : --menu-key F:onglet:ligne (comme Entrée dans le menu) */
 
 /* Mode test, une image (un VBlank) : hl_vblank() est appelé après chaque VBlank du jeu, par la boucle de main() ou,
@@ -640,6 +643,7 @@ static void hl_vblank(void) {
     if (f > headless) return;
     { s16 tmp[4096 * 2]; int n = spu_out_pull(tmp, 4096); if (hl_wf && n) { fwrite(tmp, 4, (size_t)n, hl_wf); hl_wav_n += (u32)n; } }
     for (int i = 0; i < nshots; i++) if (shots[i].frame == f) { grab(); save_png(shots[i].path); }
+    for (int i = 0; i < nd2; i++) if (d2f[i].frame == f) { void gpu_dump2d(const char *); gpu_dump2d(d2f[i].path); }
     if (ibench) { grab_at(P->frames - 0.5, -1); grab_at(P->frames, -1); }
     for (int i = 0; i < nishots; i++) if (ishots[i].f == f) {
         if (ishots[i].t) grab_at(P->frames - ishots[i].a, -1); else grab_at(0, ishots[i].a);   /* --tshot : instant d'affichage, comme la fenêtre */
@@ -664,7 +668,7 @@ static void hl_vblank(void) {
 int main(int argc, char **argv) {
     P = &machine;
     const char *collectf = 0, *gendir = 0, *proff = 0, *coverf = 0;
-    const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, nosub = 0, nopersp = 0, interp_opt = 0;
+    const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bios") && i + 1 < argc) bios = argv[++i];
         else if (!strcmp(argv[i], "--logo")) fastboot = 0;
@@ -682,6 +686,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale_opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--no-subpixel")) nosub = 1;
         else if (!strcmp(argv[i], "--no-perspective")) nopersp = 1;
+        else if (!strcmp(argv[i], "--no-hdtex")) nohd = 1;
+        else if (!strcmp(argv[i], "--hdtex")) cfg.hdtex = 1;
+        else if (!strcmp(argv[i], "--no-textes")) nohd2d = 1;
         else if (!strcmp(argv[i], "--interp")) interp_opt = 1;
         else if (!strcmp(argv[i], "--ibench")) interp_opt = ibench = gpu_interp_display = 1;     /* test : 2 images interpolées par VBlank */
         else if ((!strcmp(argv[i], "--ishot") || !strcmp(argv[i], "--tshot")) && i + 1 < argc && nishots < 256) {
@@ -702,6 +709,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc && nshots < 256) {
             char *s = argv[++i], *c = strchr(s, ':'); if (!c) continue;
             shots[nshots].frame = atoi(s); snprintf(shots[nshots].path, 260, "%s", c + 1); nshots++;
+        } else if (!strcmp(argv[i], "--dump-2d") && i + 1 < argc && nd2 < 64) {      /* outil : éléments 2D texturés + mémoire vidéo */
+            char *s = argv[++i], *c = strchr(s, ':'); if (!c) continue;
+            extern int gpu_d2on; gpu_d2on = 1; d2f[nd2].frame = atoi(s); snprintf(d2f[nd2].path, 260, "%s", c + 1); nd2++;
         } else if (!strcmp(argv[i], "--hasard") && i + 1 < argc) {
             char *s = argv[++i], *c = strchr(s, ':'), *d = strchr(s, '-');
             hz_from = atoi(s); hz_to = d ? atoi(d + 1) : hz_from; if (c) hz_seed = (u32)strtoul(c + 1, 0, 10);
@@ -780,6 +790,10 @@ int main(int argc, char **argv) {
     gpu_subpixel = cfg.subpix;
     if (nopersp) cfg.persp = 0;
     gpu_perspective = cfg.persp;
+    if (nohd) cfg.hdtex = 0;
+    gpu_hdtex = cfg.hdtex;
+    if (nohd2d) cfg.hd2d = 0;
+    gpu_hd2d = cfg.hd2d;
     if (headless >= 0) cfg.interp = interp_opt;
     gpu_interp = cfg.interp;
 

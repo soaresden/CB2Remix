@@ -1,0 +1,116 @@
+/* Textes redessinés : rendu des recettes (contours quadratiques, règle non nulle, 4 x 4 échantillons par point),
+ * remplissage ligne par ligne et ombre, à F points par texel. Une image par recette, faite au premier besoin. */
+#include "hd2d.h"
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+
+typedef struct { float x0, y0, x1, y1; } Edge;
+
+static void add_seg(Edge **e, int *n, int *cap, float x0, float y0, float x1, float y1) {
+    if (y0 == y1) return;
+    if (*n == *cap) { *cap = *cap ? *cap * 2 : 1024; *e = realloc(*e, sizeof **e * *cap); }
+    (*e)[(*n)++] = (Edge){ x0, y0, x1, y1 };
+}
+
+/* contours -> segments (en points de l'image, échelle F) */
+static int edges(const Hd2dRecette *r, float F, Edge **out) {
+    Edge *e = 0; int n = 0, cap = 0; const short *p = r->pts;
+    for (int c = 0; c < r->ncont; c++) {
+        int m = r->cnt[c];
+        float X[1024], Y[1024]; int on[1024];
+        if (m > 1024) { p += 2 * m; continue; }
+        for (int i = 0; i < m; i++) { X[i] = (p[2 * i] >> 1) * F / 32.0f; Y[i] = p[2 * i + 1] * F / 32.0f; on[i] = p[2 * i] & 1; }
+        p += 2 * m;
+        int k0 = -1; for (int i = 0; i < m; i++) if (on[i]) { k0 = i; break; }
+        float sx, sy;
+        if (k0 < 0) { sx = (X[0] + X[1]) / 2; sy = (Y[0] + Y[1]) / 2; k0 = 0; }   /* rare : aucun point sur la courbe */
+        else { sx = X[k0]; sy = Y[k0]; }
+        float cx = sx, cy = sy, qx = 0, qy = 0; int hasq = 0;
+        for (int s = 1; s <= m; s++) {
+            int i = (k0 + s) % m;
+            float px = X[i], py = Y[i];
+            if (s == m) { px = sx; py = sy; }
+            if (on[i] || s == m) {
+                if (!hasq) add_seg(&e, &n, &cap, cx, cy, px, py);
+                else { float lx = cx, ly = cy; for (int t = 1; t <= 8; t++) { float u = t / 8.0f, a = (1 - u) * (1 - u), b = 2 * (1 - u) * u, d = u * u, nx = a * cx + b * qx + d * px, ny = a * cy + b * qy + d * py; add_seg(&e, &n, &cap, lx, ly, nx, ny); lx = nx; ly = ny; } }
+                cx = px; cy = py; hasq = 0;
+            } else {
+                if (hasq) {   /* deux points hors courbe : point sur la courbe implicite au milieu */
+                    float mx = (qx + px) / 2, my = (qy + py) / 2, lx = cx, ly = cy;
+                    for (int t = 1; t <= 8; t++) { float u = t / 8.0f, a = (1 - u) * (1 - u), b = 2 * (1 - u) * u, d = u * u, nx = a * cx + b * qx + d * mx, ny = a * cy + b * qy + d * my; add_seg(&e, &n, &cap, lx, ly, nx, ny); lx = nx; ly = ny; }
+                    cx = mx; cy = my;
+                }
+                qx = px; qy = py; hasq = 1;
+            }
+        }
+    }
+    *out = e; return n;
+}
+
+static int fcmp(const void *a, const void *b) { float x = ((const float *)a)[0], y = ((const float *)b)[0]; return x < y ? -1 : x > y; }
+
+/* couverture (0..16) de chaque point, image W x H */
+static void cover(const Edge *e, int n, int W, int H, unsigned char *cov) {
+    enum { SS = 4 };
+    memset(cov, 0, (size_t)W * H);
+    float *xs = malloc(sizeof(float) * 2 * (n + 1));
+    for (int sy = 0; sy < H * SS; sy++) {
+        float y = (sy + 0.5f) / SS; int k = 0;
+        for (int i = 0; i < n; i++) {
+            const Edge *g = &e[i];
+            int up = g->y0 <= y && g->y1 > y, dn = g->y1 <= y && g->y0 > y;
+            if (!up && !dn) continue;
+            xs[2 * k] = g->x0 + (y - g->y0) / (g->y1 - g->y0) * (g->x1 - g->x0); xs[2 * k + 1] = up ? 1.0f : -1.0f; k++;
+        }
+        qsort(xs, k, 2 * sizeof(float), fcmp);
+        int wn = 0;
+        for (int j = 0; j + 1 < k; j++) {
+            wn += (int)xs[2 * j + 1];
+            if (!wn) continue;
+            int l = (int)ceilf(xs[2 * j] * SS - 0.5f), r = (int)ceilf(xs[2 * j + 2] * SS - 0.5f);
+            if (l < 0) l = 0; if (r > W * SS) r = W * SS;
+            for (int x = l; x < r; x++) cov[(size_t)(sy / SS) * W + x / SS]++;
+        }
+    }
+    free(xs);
+}
+
+static unsigned short mix(unsigned short a, unsigned short b, int t /* 0..16 : part de b */) {
+    int r = ((a & 31) * (16 - t) + (b & 31) * t + 8) >> 4, g = (((a >> 5) & 31) * (16 - t) + ((b >> 5) & 31) * t + 8) >> 4,
+        bl = (((a >> 10) & 31) * (16 - t) + ((b >> 10) & 31) * t + 8) >> 4;
+    unsigned short c = (unsigned short)(r | g << 5 | bl << 10 | ((t >= 8 ? b : a) & 0x8000));
+    return c ? c : 0x8000;
+}
+
+static unsigned short **imgs; static int *img_f;
+
+int hd2d_find(unsigned sum, int w, int h) {
+    for (int i = 0; i < hd2d_nrecettes; i++) if (hd2d_recettes[i].sum == sum && hd2d_recettes[i].w == w && hd2d_recettes[i].h == h) return i;
+    return -1;
+}
+
+const unsigned short *hd2d_image(int i, int F) {
+    if (i < 0 || i >= hd2d_nrecettes) return 0;
+    if (!imgs) { imgs = calloc(hd2d_nrecettes, sizeof *imgs); img_f = calloc(hd2d_nrecettes, sizeof *img_f); if (!imgs || !img_f) return 0; }
+    if (imgs[i] && img_f[i] == F) return imgs[i];
+    const Hd2dRecette *r = &hd2d_recettes[i];
+    int W = r->w * F, H = r->h * F;
+    Edge *e; int n = edges(r, (float)F, &e);
+    unsigned char *cov = malloc((size_t)W * H);
+    unsigned short *o = malloc((size_t)W * H * 2);
+    if (!cov || !o) { free(cov); free(o); free(e); return 0; }
+    cover(e, n, W, H, cov); free(e);
+    int dx = r->sdx * F, dy = r->sdy * F;
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        int fc = cov[(size_t)y * W + x], sx = x - dx, sy = y - dy;
+        int sc = (sx >= 0 && sy >= 0 && sx < W && sy < H) ? cov[(size_t)sy * W + sx] : 0;
+        unsigned short fill = r->rows[y / F], c = 0;
+        if (sc >= 8) c = mix(r->shadow, fill, fc);
+        else if (fc >= 8) c = fill;
+        o[(size_t)y * W + x] = c;
+    }
+    free(cov);
+    free(imgs[i]); imgs[i] = o; img_f[i] = F;
+    return o;
+}

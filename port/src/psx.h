@@ -99,7 +99,7 @@ int  gte_precise(u32 sxy, float *x, float *y, float *z, u32 *id);   /* position 
 typedef struct { float x, y, z; u32 id; } GteCand;
 int  gte_precise_all(u32 sxy, GteCand *out);   /* les (au plus 8) sommets projetés récemment sur ce pixel, le plus récent d'abord */
 extern u32 gte_prec_lookups, gte_prec_hits;
-extern int gpu_subpixel, gpu_perspective;
+extern int gpu_subpixel, gpu_perspective, gpu_hdtex, gpu_hd2d;
 extern u32 gpu_flips;
 extern int gpu_interp, gpu_interp_display;               /* interpolation des images : enregistrer chaque image du jeu */
 extern u16 *gpu_ivram;               /* image interpolée (même format que gpu_hvram) */
