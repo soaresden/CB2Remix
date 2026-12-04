@@ -3,7 +3,7 @@
 Ce dépôt (`soaresden/cb2-decomp`) est la décompilation de Cool Boarders 2 (PAL, SCES-00992, PlayStation) et
 l'atelier du **Remix**, un ensemble de mods livré sous forme de patch. Le site (`soaresden/CB2Remix`, GitHub Pages
 https://soaresden.github.io/Cb2Remix/) applique le même patch dans le navigateur. Version actuelle : `remix/VERSION`
-(86). Historique détaillé, version par version, avec adresses et découvertes : **`docs/modular.md`** (à lire avant de
+(87). Historique détaillé, version par version, avec adresses et découvertes : **`docs/modular.md`** (à lire avant de
 toucher un mod ; ajouter une entrée « vNN : » à la fin à chaque version).
 
 ## Règles du propriétaire (toujours en vigueur)
@@ -85,8 +85,9 @@ g_rider 0x80057408, veste 0x8005740C (J2 : 0x80057412 / 0x80057416), mode 0x8005
 chargement CD func_80013BD0. Curseur de l'écran des modes 0x80070B2C. Alias Jicchi/Nick/Kelly : crew.ALIASV
 0x8001FBC4, ALIAS2 0x8001FC98. Voir les modules pour le reste.
 
-## État au 4 décembre 2026 (v86)
+## État au 4 décembre 2026 (v87)
 
+- v87 : vues de caméra BASSE et LOINTAINE dans le cycle de Triangle (`remix/camview.py`, vue gardée à 0x8002E860).
 - v86 : compteur de vitesse dans toutes les épreuves, km/h ou mph (`remix/speedo.py`, bits 14 et 13 de 0x80057440,
   lignes 33 et 34 de l'écran REMIX). Portage : bandes noires en 16:9 hors des courses (menus, chargements, vidéos),
   montagne du Big Air corrigée (table des sommets précis à 8 places), trous des images intermédiaires.

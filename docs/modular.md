@@ -832,3 +832,24 @@ MPH_SHOWN) ; l'écran REMIX bascule le bit 47 - ligne pour les lignes ≥ 32. L'
 vaut environ 1,4 fois la vitesse réelle ; le mod garde la formule du jeu (celle que les joueurs voient déjà en Boarder
 Cross). Vérifié dans l'émulateur : km/h, mph et coupé dans SBC1, FREE, BP, HP, OMT ; course de half-pipe réelle depuis
 le disque patché (« 63 MPH », « 101 km/h ») ; lignes et bits de l'écran REMIX. JS = Python avec `speedo`.
+
+v87 : **deux vues de caméra de plus** (nouveau mod `camview`, `remix/camview.py`, bit 20 du code de configuration).
+Triangle (le bouton de caméra du jeu) fait défiler NORMALE → BASSE → LOINTAINE → subjective → NORMALE, dans toutes les
+épreuves à un joueur (SBC1, SBC2, FREE, BP, HP, OMT, TM ; pas la course à deux VS). La caméra du rider (+0x6D8) : mode
+(+0), distance de projection (+10), hauteur au sol (+0x84), hauteur en l'air (+0x86), recul (+0x14) ; la caméra qui
+suit fait aller sa hauteur courante (+0x11C) de 5 par image vers -[+0x84] au sol, de 10 vers -[+0x86] en l'air. Mode 0
+du jeu : 150, 350, 200, 512 ; BASSE : 120, 60, 512 ; LOINTAINE : 450, 300, 700 (essayés en RAM dans BP, FREE, HP, OMT).
+next_camera (0 → 1 → 0, appelé par le bouton ou par les changements du jeu : chute ou freinage en subjective) et
+set_camera_mode sont à la même place relative dans les 7 overlays (set = next + 0x6C, épilogue = set + 0x284 ; têtes et
+épilogues vérifiés). Crochets, code dans la fonction morte de `speedo.py` après le code du compteur (cave + 0xF0, la
+place juste suffisante dans SBC1) : C = next_camera+0 → `j ncm` (le `lw a1, 0x6D8(a0)` passe en délai) : en mode 0, si
+Triangle vient d'être appuyé (pad +0x80, précédent +0xD8, mot des boutons de caméra de l'overlay, comme le jeu) et la
+vue est NORMALE ou BASSE, la vue avance et la caméra reste en mode 0 (pas de transition) ; sinon la vue revient à
+NORMALE et next_camera continue comme dans le jeu. M = épilogue de set_camera_mode (`lw ra` / `lw s0` → `j scm` / nop,
+s0 = caméra) : en mode 0 avec BASSE ou LOINTAINE, ses hauteurs (et son recul) remplacent ceux du mode, et la hauteur
+courante passe tout de suite à la nouvelle (sinon 2,6 s pour monter). La vue est gardée dans le dernier mot de la
+fonction morte 0x8002E7D0 de l'exe (0x8002E860, son `nop` : 0 au démarrage ; rear.py s'arrête à 0x8002E834) : elle
+reste d'une course à l'autre. Mots des boutons : SBC1 0x8008E9E4, SBC2 0x800913CC, FREE 0x8009E1FC, BP 0x8009DA08,
+HP 0x80099838, OMT 0x80099D34, TM 0x8009B91C (0x10 = Triangle partout). Vérifié : cycle complet en RAM dans BP, FREE,
+HP, OMT, et au Half-pipe depuis le disque patché avec tous les mods ; le jeu d'origine refuse lui aussi Triangle au
+compte à rebours, en l'air et au Big Air de la Compétition. JS = Python avec `camview`.
