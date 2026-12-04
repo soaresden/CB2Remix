@@ -24,6 +24,8 @@
  *   --shot F:fichier     capture PNG à l'image F (répétable, mode headless)
  *   --press F-G:BOUTONS  boutons tenus des images F à G (ex. 300-310:START ; noms : CROSS CIRCLE SQUARE TRIANGLE
  *                        START SELECT UP DOWN LEFT RIGHT L1 R1 L2 R2, séparés par +)
+ *   --fenetre-test N:dossier:pas   en fenêtre : boutons de --press/--hasard, image affichée enregistrée toutes les
+ *                        « pas » images (dossier/f_IMAGE.png), sortie à l'image N
  *   --hasard F-G:GRAINE  de F à G, un bouton tiré au hasard (graine donnée) toutes les 8 images, tenu 3 images : pour
  *                        parcourir menus et modes au hasard (tests de --verifier)
  */
@@ -184,7 +186,28 @@ static const struct { int vk; u16 b; } keymap[] = {
 
 /* ------------------------------------------------------------------ fenêtre : taille, plein écran */
 static WINDOWPLACEMENT wp_saved = { sizeof(WINDOWPLACEMENT) };
-static int is_full;
+static int is_full, win_wide;
+/* image 16:9 : format choisi dans le menu, ou option WIDESCREEN du Remix (mode auto) */
+static int want_wide(void) { return cfg.aspect == 2 || (cfg.aspect == 0 && remix_widescreen()); }
+/* Seules les images 3D sont rendues en 16:9 par le jeu (matrice de vue) : les écrans 2D (chargements, vidéos, écran
+ * titre, menus) restent en 4:3, montrés avec des bandes noires sur les côtés. Image 3D : le GTE a projeté des sommets
+ * depuis moins de 12 VBlank (le jeu dessine une image toutes les 2 ou 3 VBlank). */
+/* Seulement dans les overlays de course : le menu BOARDER (rider en 3D) n'utilise pas la matrice élargie. Overlay
+ * reconnu à ses 32 premiers octets en mémoire (0x8005AEA8), lus sur le disque au premier besoin. */
+static u32 w3_seen; static u64 w3_n, w3_last;
+static u8 race_sig[9][32]; static int race_n = -1;
+static int race_now(void) {
+    if (race_n < 0) {
+        static const char *nm[] = { "SBC1.BIN", "SBC2.BIN", "FREE.BIN", "BP.BIN", "HP.BIN", "OMT.BIN", "TM.BIN", "VS.BIN", "COMB.BIN" };
+        race_n = 0;
+        for (int i = 0; i < 9; i++) { u32 l, sz; u8 b[2048]; if (iso_find(nm[i], &l, &sz) && sz >= 32 && cd_read_sector_user(l, b)) memcpy(race_sig[race_n++], b, 32); }
+    }
+    for (int i = 0; i < race_n; i++) if (!memcmp(P->ram + 0x5AEA8, race_sig[i], 32)) return 1;
+    return 0;
+}
+static int w3_race;
+static void scene_tick(void) { w3_n++; if (gte_rtp_total != w3_seen) { w3_seen = gte_rtp_total; w3_last = w3_n; } if (want_wide()) w3_race = race_now(); }
+static int scene_wide(void) { return want_wide() && w3_race && w3_n - w3_last < 12; }
 static void apply_window(void) {
     if (cfg.fullscreen && !is_full) {
         GetWindowPlacement(wnd, &wp_saved);
@@ -199,8 +222,9 @@ static void apply_window(void) {
         SetWindowPos(wnd, 0, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
         is_full = 0;
     }
-    if (!is_full) {
-        int w = 640 + cfg.scale * 320, h = 480 + cfg.scale * 240;
+    win_wide = want_wide();
+    if (!is_full) {   /* fenêtre au format de l'image : 4:3, ou 16:9 (même hauteur, plus large) */
+        int h = 480 + cfg.scale * 240, w = win_wide ? h * 16 / 9 : h * 4 / 3;
         RECT r = { 0, 0, w, h }; AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
         RECT cur; GetClientRect(wnd, &cur);
         if (cur.right != w || cur.bottom != h) SetWindowPos(wnd, 0, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
@@ -376,7 +400,7 @@ static void render(HDC dc, int cw, int ch) {
     }
     PatBlt(bdc, 0, 0, cw, ch, BLACKNESS);
     /* format : 4:3, ou 16:9 (le Remix rend alors une image 16:9 compressée en largeur) */
-    int wide = cfg.aspect == 2 || (cfg.aspect == 0 && remix_widescreen());
+    int wide = scene_wide();
     int an = wide ? 16 : 4, ad = wide ? 9 : 3;
     int dw = cw, dh = cw * ad / an; if (dh > ch) { dh = ch; dw = ch * an / ad; }
     int dx = (cw - dw) / 2, dy = (ch - dh) / 2;
@@ -422,22 +446,96 @@ static DwmFlushFn w_dwm_flush;                /* attente du prochain rafraîchis
 static LARGE_INTEGER w_freq, w_t0;
 static u64 w_frame;                           /* VBlank émulés depuis w_t0 */
 static int w_smooth;
+/* test en fenêtre (--fenetre-test N:dossier:pas) : boutons programmés (--press, --hasard), image affichée enregistrée
+ * toutes les « pas » images dans dossier/f_IMAGE.png, sortie à l'image N (réglages : cb2native.ini à côté de l'exe) */
+static int wt_n, wt_step = 25, wt_f, wt_saved; static char wt_dir[260]; static u16 wt_pad;
+static u16 script_pad(int f);
+static void save_png(const char *path);
 static void win_poll(void) {                  /* messages, manette, réglages du menu */
     MSG m; while (PeekMessage(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessage(&m); }
     u16 xb = pad_xinput();
-    pad_buttons = menu_open ? 0 : (key_buttons | xb);
+    pad_buttons = menu_open ? 0 : (key_buttons | xb | wt_pad);
     if (gpu_scale != cfg.res + 1) { gpu_set_scale(cfg.res + 1); grab(); }   /* changé dans le menu */
     gpu_subpixel = cfg.subpix; gpu_perspective = cfg.persp; gpu_interp = cfg.interp;
+    if (want_wide() != win_wide) apply_window();   /* option 16:9 changée (menu ou écran REMIX du jeu) : la fenêtre suit */
     /* images fluides : l'émulation garde sa cadence (50 VBlank par seconde), l'affichage suit l'écran
      * (60 Hz ou plus) et redessine la dernière image du jeu à l'instant voulu, sommets interpolés */
     int smooth = cfg.interp && !turbo && !menu_open && w_dwm_flush;
     if (smooth != w_smooth) { QueryPerformanceCounter(&w_t0); w_frame = 0; w_smooth = smooth; }
     if (!smooth) gpu_interp_display = 0;
 }
+static void wt_dump(void) {
+    if (!wt_dir[0] || wt_f % wt_step || wt_saved == wt_f) return;
+    char path[400]; snprintf(path, sizeof path, "%s/f_%d.png", wt_dir, wt_f); save_png(path); wt_saved = wt_f;
+    snprintf(path, sizeof path, "%s/info.txt", wt_dir); FILE *f = fopen(path, "a");
+    if (f) { int x, y, w, h, is24; u32 sh = 0, dt = 0; gpu_display_rect(&x, &y, &w, &h, &is24); int st = gpu_interp_info(&sh, &dt);
+             fprintf(f, "%d emu=%u aff=%d,%d %dx%d 24=%d interp=%d vue=%u dt=%u fluide=%d large=%d\n", wt_f, P->frames, x, y, w, h, is24, st, sh, dt, w_smooth, scene_wide()); fclose(f); }
+}
+/* Journal de la fenêtre (cb2native.log à côté de l'exe, refait à chaque lancement) : cadence toutes les 5 s, saccades
+ * (plus de 100 ms entre deux images du jeu), et blocages vus par une surveillance à part (plus de 2 s sans image :
+ * adresse du processeur émulé, fonction lisible en cours). */
+static FILE *wlog; static volatile LONG64 wl_last;     /* instant de la dernière image (compteur de performance) */
+static double wl_show; static int wl_n, wl_shown; static double wl_worst; static u32 wl_worst_f; static LONG64 wl_t5;
+extern const char *volatile game_cur;
+static double wl_ms(LONG64 a, LONG64 b) { return (double)(b - a) * 1000.0 / w_freq.QuadPart; }
+static void wl_note(void) {                           /* une image du jeu vient de finir */
+    LARGE_INTEGER now; QueryPerformanceCounter(&now);
+    LONG64 last = wl_last; wl_last = now.QuadPart;
+    if (!wlog || !last) { wl_t5 = now.QuadPart; return; }
+    double d = wl_ms(last, now.QuadPart);
+    wl_n++; if (d > wl_worst) { wl_worst = d; wl_worst_f = P->frames; }
+    extern unsigned chd_hunks; static unsigned hk0; static u64 mi0; static double sh0;
+    if (d > 100 && !menu_open)
+        fprintf(wlog, "saccade : image %u, %.0f ms depuis la précédente (fonction lisible : %s, pc %08x ; pendant ce temps : "
+                "%llu blocs interprétés, %u blocs du disque décodés, %.0f ms d'affichage)\n", P->frames, d, game_cur ? game_cur : "aucune",
+                P->cpu.pc, (unsigned long long)(rc_misses - mi0), chd_hunks - hk0, wl_show - sh0);
+    hk0 = chd_hunks; mi0 = rc_misses; sh0 = wl_show;
+    double el = wl_ms(wl_t5, now.QuadPart);
+    if (el >= 5000) {
+        int x, y, w, h, is24; gpu_display_rect(&x, &y, &w, &h, &is24);
+        RECT cr; GetClientRect(wnd, &cr);
+        fprintf(wlog, "image %u : %.1f images du jeu/s (50 voulues), %.1f affichées/s, pire écart %.0f ms (image %u), "
+                "affichage %.1f ms/image, écran %dx%d%s, %s, fenêtre %ldx%ld%s\n", P->frames, wl_n * 1000.0 / el, wl_shown * 1000.0 / el,
+                wl_worst, wl_worst_f, wl_shown ? wl_show / wl_shown : 0.0, w, h, is24 ? " 24 bits" : "", w_smooth ? "fluide" : "normal",
+                cr.right, cr.bottom, win_wide ? " (16:9)" : "");
+        fflush(wlog);
+        wl_t5 = now.QuadPart; wl_n = wl_shown = 0; wl_worst = 0; wl_show = 0; sh0 = 0;
+    }
+}
+static DWORD WINAPI wl_watch(LPVOID arg) {            /* surveillance : le jeu ne rend plus la main */
+    (void)arg; double said = 0;
+    for (;;) {
+        Sleep(500);
+        LARGE_INTEGER now; QueryPerformanceCounter(&now);
+        LONG64 last = wl_last; if (!last || menu_open) { said = 0; continue; }
+        double d = wl_ms(last, now.QuadPart);
+        if (d < 2000) { if (said) { fprintf(wlog, "reprise après %.1f s\n", said / 1000); fflush(wlog); } said = 0; continue; }
+        if (d - said >= 5000 || !said) {
+            fprintf(wlog, "BLOQUÉ depuis %.1f s : image %u, pc %08x, ra %08x, fonction lisible : %s\n", d / 1000, P->frames,
+                    P->cpu.pc, P->cpu.r[31], game_cur ? game_cur : "aucune");
+            fflush(wlog); said = d;
+        }
+    }
+    return 0;
+}
+static void wl_open(const char *dir, const char *disc) {
+    char p[700]; snprintf(p, sizeof p, "%scb2native.log", dir);
+    wlog = fopen(p, "w"); if (!wlog) return;
+    time_t t = time(0); char ts[64]; strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", localtime(&t));
+    SYSTEM_INFO si; GetSystemInfo(&si);
+    fprintf(wlog, "cb2native (compilé le %s %s), lancé le %s, %u cœurs\ndisque : %s\nréglages : résolution x%d, fluide %d, "
+            "sous-pixel %d, perspective %d, format %d, plein écran %d\n", __DATE__, __TIME__, ts, (unsigned)si.dwNumberOfProcessors,
+            disc, cfg.res + 1, cfg.interp, cfg.subpix, cfg.persp, cfg.aspect, cfg.fullscreen);
+    fflush(wlog);
+    CreateThread(0, 0, wl_watch, 0, 0, 0);
+}
+
 static void win_vblank(void) {
     LARGE_INTEGER now;
+    wl_note(); scene_tick();
     audio_feed();
     w_frame++;
+    if (wt_n) { wt_f++; wt_pad = script_pad(wt_f); if (wt_f > wt_n) ExitProcess(0); }
     for (;;) {
         win_poll();
         if (!running) return;
@@ -453,13 +551,15 @@ static void win_vblank(void) {
             if (want - w_frame > 12) { w_t0 = now; w_frame = 0; want = 0; }                 /* trop de retard : on repart */
             if ((double)w_frame < want) return;                                             /* en retard : émuler encore */
             grab_at(P->frames - ((double)w_frame - want), -1);
-            present();
+            present(); wt_dump();
+            { LARGE_INTEGER t2; QueryPerformanceCounter(&t2); wl_show += wl_ms(now.QuadPart, t2.QuadPart); wl_shown++; }
             if (FAILED(w_dwm_flush())) Sleep(4);
             gpu_interp_display = 1;
             continue;
         }
-        grab();
-        present();
+        { LARGE_INTEGER t1, t2; QueryPerformanceCounter(&t1); grab(); present(); QueryPerformanceCounter(&t2);
+          wl_show += wl_ms(t1.QuadPart, t2.QuadPart); wl_shown++; }
+        wt_dump();
         if (turbo) { QueryPerformanceCounter(&w_t0); w_frame = 0; return; }
         /* cadence PAL : 50 images par seconde */
         for (;;) {
@@ -513,7 +613,7 @@ static int mk_f[16], mk_t[16], mk_c[16], nmk;           /* test : --menu-key F:o
  * quand une fonction lisible appelle du code d'origine qui attend un VBlank, depuis cet appel (game_vblank_hook) :
  * le compteur d'images, les boutons programmés et les captures suivent donc les VBlank, comme avec le code d'origine. */
 static int hl_f; static FILE *hl_hf, *hl_wf; static u32 hl_wav_n;
-static void hl_pad(int f) {                                   /* boutons de l'image f */
+static u16 script_pad(int f) {                                /* boutons programmés de l'image f */
     u16 b = 0; for (int i = 0; i < npress; i++) if (f >= press[i].from && f <= press[i].to) b |= press[i].b;
     if (f >= hz_from && f <= hz_to) {                         /* --hasard : bouton tiré toutes les 8 images */
         static const char *hz_b[] = { "UP", "DOWN", "LEFT", "RIGHT", "CROSS", "CROSS", "CROSS", "START", "CIRCLE",
@@ -526,7 +626,10 @@ static void hl_pad(int f) {                                   /* boutons de l'im
         }
         if ((f - hz_from) % 8 < 3) b |= hz_cur;
     }
-    pad_buttons = b;
+    return b;
+}
+static void hl_pad(int f) {                                   /* boutons de l'image f */
+    pad_buttons = script_pad(f);
     for (int i = 0; i < nmk; i++) if (mk_f[i] == f) { menu_tab = mk_t[i]; menu_cursor = mk_c[i]; menu_input(MK_OK); }
 }
 /* Fin du test : une fonction lisible qui dure plusieurs images (écran qui attend une touche) fait passer les images
@@ -571,6 +674,10 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--menu-key") && i + 1 < argc && nmk < 16) { if (sscanf(argv[++i], "%d:%d:%d", &mk_f[nmk], &mk_t[nmk], &mk_c[nmk]) == 3) nmk++; }
         else if (!strcmp(argv[i], "--no-cd-audio")) { extern int spu_no_cd; spu_no_cd = 1; }
         else if (!strcmp(argv[i], "--headless") && i + 1 < argc) headless = atoi(argv[++i]);
+#ifdef _WIN32
+        else if (!strcmp(argv[i], "--fenetre-test") && i + 1 < argc) { char *t = argv[++i], *c = strchr(t, ':'); wt_n = atoi(t);
+            if (c) { snprintf(wt_dir, sizeof wt_dir, "%s", c + 1); char *e = strrchr(wt_dir, ':'); if (e && e > wt_dir + 2) { *e = 0; wt_step = atoi(e + 1); } } }
+#endif
         else if (!strcmp(argv[i], "--trace")) P->trace++;
         else if (!strcmp(argv[i], "--scale") && i + 1 < argc) scale_opt = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--no-subpixel")) nosub = 1;
@@ -708,6 +815,7 @@ int main(int argc, char **argv) {
     {
         char cbf[700]; snprintf(cbf, sizeof cbf, "%scb2native_blocs.bin", dir);
         if (!collectf) { collectf = cbf; rc_collect_load(cbf); }
+        wl_open(dir, cue);
         int r = run_window();
         rc_collect_save(collectf);
         return r;

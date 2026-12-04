@@ -97,10 +97,12 @@ static void matrix(int base, s16 m[3][3]) {
  * Chaque sommet reçoit aussi une identité stable d'une image du jeu à l'autre (adresse d'où il a été chargé par lwc2,
  * ses coordonnées dans le modèle, et son rang parmi les sommets identiques de l'image) : elle sert à l'interpolation
  * des images (60 images/s). */
-typedef struct { u32 key, frame, id; float x, y, z; } PrecV;   /* z : profondeur (SZ exact), pour la perspective */
-#define PC_BITS 16                 /* 65536 cases de 4 places */
-static PrecV pc[(1 << PC_BITS) * 4];
-static PrecV *pc_set(u32 k) { return &pc[((k * 2654435761u) >> (32 - PC_BITS)) * 4]; }
+typedef struct { u32 key, frame, id, seq; float x, y, z; } PrecV;   /* z : profondeur (SZ exact), pour la perspective ; seq : ordre */
+static u32 prec_seq;
+#define PC_BITS 15                 /* 32768 cases de PC_WAYS places */
+#define PC_WAYS 8
+static PrecV pc[(1 << PC_BITS) * PC_WAYS];
+static PrecV *pc_set(u32 k) { return &pc[((k * 2654435761u) >> (32 - PC_BITS)) * PC_WAYS]; }
 u32 gte_prec_lookups, gte_prec_hits;
 /* d'où vient chaque sommet V0..V2 (adresse du lwc2 de VXY ; 0 : écrit par mtc2) */
 static u32 vsrc[3];
@@ -110,10 +112,24 @@ void gte_vsrc(int reg, u32 addr) { if (reg < 6 && !(reg & 1)) vsrc[reg >> 1] = a
 int gte_precise(u32 word, float *x, float *y, float *z, u32 *id) {
     gte_prec_lookups++;
     const PrecV *b = pc_set(word), *e = 0;
-    for (int i = 0; i < 4; i++) if (b[i].key == word) { e = &b[i]; break; }
+    for (int i = 0; i < PC_WAYS; i++) if (b[i].key == word && (!e || b[i].seq > e->seq)) e = &b[i];
     if (!e || P->frames - e->frame > 4) return 0;
     *x = e->x; *y = e->y; *z = e->z; *id = e->id; gte_prec_hits++;
     return 1;
+}
+/* Plusieurs sommets peuvent tomber sur le même pixel (montagne du fond derrière le rider) : le GPU ne voit que le mot
+ * SXY, il choisit parmi ces candidats celui qui s'accorde avec les autres sommets du polygone. */
+int gte_precise_all(u32 word, GteCand *out) {
+    gte_prec_lookups++;
+    const PrecV *b = pc_set(word); int n = 0;
+    for (int i = 0; i < PC_WAYS; i++) if (b[i].key == word && P->frames - b[i].frame <= 4) {
+        int j = n++;
+        while (j > 0 && b[i].seq > out[j - 1].id) { out[j] = out[j - 1]; j--; }   /* tri : le plus récent d'abord (id = rang provisoire) */
+        out[j].id = b[i].seq; out[j].x = b[i].x; out[j].y = b[i].y; out[j].z = b[i].z;
+    }
+    for (int k = 0; k < n; k++) for (int i = 0; i < PC_WAYS; i++) if (b[i].key == word && b[i].seq == out[k].id) { out[k].id = b[i].id; break; }
+    if (n) gte_prec_hits++;
+    return n;
 }
 
 /* rang d'un sommet parmi ceux de même origine depuis le dernier changement d'image affichée */
@@ -147,9 +163,22 @@ static void prec_store(const s64 full[3], int ir_lo, u32 id) {
     if (x < -0x400) x = -0x400; if (x > 0x3ff) x = 0x3ff; if (y < -0x400) y = -0x400; if (y > 0x3ff) y = 0x3ff;
     /* garde-fou : la valeur exacte doit tomber près de l'entier calculé par le matériel */
     if (x < xi - 1 || x > xi + 2 || y < yi - 1 || y > yi + 2) return;
-    PrecV *b = pc_set(key), *e = &b[0];      /* même mot, sinon la place la plus ancienne */
-    for (int i = 0; i < 4; i++) { if (b[i].key == key) { e = &b[i]; break; } if (b[i].frame < e->frame) e = &b[i]; }
-    e->key = key; e->frame = P->frames; e->id = id; e->x = (float)x; e->y = (float)y; e->z = (float)z;
+    /* même mot et même sommet : on le met à jour ; sinon la place la plus ancienne (plusieurs sommets d'un même pixel
+     * restent candidats) */
+    float zs = h < z * 2 ? (float)z : 0;
+    PrecV *b = pc_set(key), *e = &b[0], *same = 0;
+    for (int i = 0; i < PC_WAYS; i++) {
+        if (b[i].key == key && b[i].id == id) { e = &b[i]; same = 0; break; }
+        if (!same && b[i].key == key && P->frames - b[i].frame <= 4 && b[i].z * 20 > zs * 19 && b[i].z * 19 < zs * 20) same = &b[i];
+        if (b[i].seq < e->seq) e = &b[i];
+    }
+    /* un sommet de même pixel et de même profondeur (à 5 %) prend sa place : le pixel du centre de l'écran reçoit
+     * beaucoup de sommets (rider, objets), les autres profondeurs (montagne du fond) restent candidates */
+    if (same) e = same;
+    e->seq = ++prec_seq;
+    /* division saturée (sommet tout près ou derrière la caméra) : la position d'écran ne suit plus la profondeur, une
+     * texture corrigée en perspective se tordrait (fond de montagne du Big Air) : pas de profondeur, placage d'origine */
+    e->key = key; e->frame = P->frames; e->id = id; e->x = (float)x; e->y = (float)y; e->z = zs;
 }
 
 static void rtp(int i, int last) {

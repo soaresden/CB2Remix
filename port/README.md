@@ -24,31 +24,48 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
 - **précision sous-pixel des sommets** (comme le PGXP des émulateurs ; réglage « Précision des sommets ») : à chaque
   projection du GTE (RTPS/RTPT), la position d'écran exacte, avant l'arrondi à l'entier, est gardée dans une table
   indexée par le mot SXY produit ; quand ce mot arrive au GPU comme sommet de polygone, le GPU reprend la position
-  exacte (au 1/256 de pixel). Les polygones ne sautent plus d'un pixel à l'autre. Table de 65 536 cases de 4 places
-  (une entrée sert 2 images). Descente du Big Air : 99,8 % des sommets retrouvés, 92 % tombent exactement sur
+  exacte (au 1/256 de pixel). Les polygones ne sautent plus d'un pixel à l'autre. Table de 32 768 cases de 8 places
+  (une entrée sert 4 VBlank) ; plusieurs sommets peuvent tomber sur le même pixel (le centre de l'écran reçoit ceux du
+  rider et des objets) : la table en garde plusieurs (un seul par profondeur, à 5 % près) et le GPU prend pour chaque
+  sommet du polygone celui dont la profondeur s'accorde avec les autres sommets. Descente du Big Air : 99,8 % des sommets retrouvés, 92 % tombent exactement sur
   l'entier du matériel, les autres à 1 près ; pas de coût mesurable ;
 - **perspective des textures** (réglage « Perspective des textures ») : la table garde aussi la profondeur de chaque
   sommet (SZ exact) ; le GPU interpole 1/z, u/z et v/z puis divise à chaque pixel, au lieu du placage affine de la
   console qui fait « gondoler » les textures des grands polygones proches (piste, banderoles). Un polygone n'est
   corrigé que si tous ses sommets ont une profondeur (quadrilatère entier, sinon la texture casserait le long de la
-  diagonale) ; les UV restent dans ceux du polygone ;
+  diagonale) et si ses profondeurs restent cohérentes (rapport de 8 au plus, de 2,5 quand un sommet avait plusieurs
+  candidats : sinon la montagne du fond du Big Air tourbillonnait) ; les UV restent dans ceux du polygone ;
 - **images fluides** (réglage « Images par seconde ») : en course, le jeu ne calcule et ne dessine qu'une image toutes
   les 2 VBlank (25 images/s, physique réglée « par image », donc impossible à accélérer). L'émulation garde sa cadence
   et l'affichage suit le rafraîchissement de l'écran (60 Hz ou plus, attente par `DwmFlush`) : chaque image du jeu est
   enregistrée (liste de primitives) et redessinée à l'instant voulu, chaque sommet glissant depuis sa position dans
   l'image précédente. Identité d'un sommet d'une image à l'autre : adresse d'où le jeu l'a chargé dans le GTE (`lwc2`),
   ses coordonnées dans le modèle et son rang parmi les sommets identiques (97 % retrouvés en course, déplacement moyen
-  1,7 pixel) ; positions comparées par rapport au coin de chaque image (double tampon). Un sommet non retrouvé suit
-  les autres sommets de son polygone ; changement de plan (sommets qui sautent loin) : pas de glissement. Prix : une
-  image du jeu de retard (40 ms). Les images qui contiennent des transferts vers la zone de dessin (films,
-  chargements) s'affichent telles quelles. Hors course (menus à 50 images/s), l'image est identique à l'originale ;
+  1,7 pixel) ; positions comparées par rapport au coin de chaque image (double tampon). Deux sommets au même endroit
+  glissent de la même façon ; un sommet non retrouvé (le jeu redécoupe le sol près de la caméra) suit un champ de
+  glissement lisse calculé sur toute l'image (grille 24 x 24), sinon des fentes s'ouvrent entre les triangles ;
+  les triangles sans sommet reconnu dessinés avant le dernier triangle 3D (sol découpé par le jeu tout près de la
+  caméra) suivent aussi ce champ, l'interface (dessinée après) reste fixe ; l'effacement de toute l'image est sauté quand
+  on fait glisser : les trous laissés aux bords montrent l'image d'origine ;
+  changement de plan (sommets qui sautent loin) : pas de glissement. L'image redessinée part de la mémoire vidéo du
+  moment où l'image du jeu est apparue (fond et textures : le jeu peut charger d'autres textures avant le prochain
+  affichage). Prix : une image du jeu de retard (40 ms). Les images qui contiennent des transferts vers la zone de
+  dessin (films), et l'image affichée quand le jeu y dessine ou y transfère directement (écrans de chargement),
+  s'affichent telles quelles. Hors course (menus à 50 images/s), l'image est identique à l'originale ;
 - son : SPU (24 voix ADPCM, enveloppes ADSR), musique des pistes CD, audio XA des vidéos ;
 - carte mémoire (`carte_memoire_1.mcd` à côté de l'exe ; une carte `.srm` / `.mcd` de Batocera s'y copie telle quelle) ;
 - fenêtre Windows, cadence PAL 50 Hz, plein écran (Alt+Entrée ou F11), accéléré (Tab maintenu) ;
 - **menu intégré** (F1 ou Échap ; L3+R3 à la manette) : les interrupteurs de l'écran REMIX (onglets COMP FREE AIR
   PIPE PARK GAME, lus et écrits en direct dans la mémoire du jeu : 16:9 et chocs tout de suite, les autres à la scène
   suivante), l'affichage (plein écran, format auto/4:3/16:9 — auto suit l'option 16:9 du Remix —, lissage, résolution
-  interne, taille de fenêtre) et le volume. Réglages gardés dans `cb2native.ini`.
+  interne, taille de fenêtre) et le volume. Réglages gardés dans `cb2native.ini`. La fenêtre prend le format de
+  l'image (16:9 : même hauteur, plus large) ; en 16:9, seules les courses (3D calculée en 16:9 par le jeu) prennent toute
+  la largeur : chargements, vidéos, écran titre et menus restent en 4:3, avec des bandes noires sur les côtés ;
+- **journal** `cb2native.log` à côté de l'exe (refait à chaque lancement) : réglages, cadence toutes les 5 s (images du
+  jeu et affichées par seconde, pire écart, temps d'affichage, taille de la fenêtre), saccades de plus de 100 ms, et
+  blocages (plus de 2 s sans image : adresse du processeur émulé, fonction lisible en cours), notés par une
+  surveillance à part. Test en fenêtre : `--fenetre-test N:dossier:pas` (boutons de `--press` / `--hasard`, image
+  affichée enregistrée toutes les « pas » images avec une ligne dans `dossier/info.txt`, sortie à l'image N).
 
 Vérifié : BIOS → logo UEP → film d'intro → écran titre du Remix → menus → descente du Big Air en Compétition.
 

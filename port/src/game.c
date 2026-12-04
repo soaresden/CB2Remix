@@ -93,6 +93,7 @@ static inline void vblank_check(void) {
 /* lecture du matériel par le C lisible (hors vérification) : le temps avance un peu et le matériel avec, pour qu'une
  * boucle d'attente (fin d'un DMA, réponse du lecteur…) finisse comme dans le code d'origine */
 int game_in_c;
+const char *volatile game_cur;            /* fonction lisible en cours (nom), 0 : code d'origine */
 u32 rc_io_read(u32 a, int size) {
     if (game_in_c && !rc_io_mode && !rc_atomic) { P->cpu.cycles += 4 * (u64)cpu_cyc; hw_tick(); vblank_check(); }
     if (rc_io_mode == 2) {
@@ -313,7 +314,9 @@ int game_try(u32 pc) {
     u32 ret = c->r[31];
     int inc = game_in_c; game_in_c = 1;
     u64 cy0 = c->cycles;
+    const char *cur = game_cur; game_cur = g->f->name;   /* pour le journal de la fenêtre (blocage) */
     g->f->fn();
+    game_cur = cur;
     game_in_c = inc;
     finish(g, ret, cy0);
     return 1;

@@ -5,6 +5,7 @@
 #include "psx.h"
 #include <string.h>
 #include <stdlib.h>
+#include <math.h>
 
 static u16 vram_buf[1024 * 512];
 u16 *gpu_vram = vram_buf;
@@ -25,7 +26,9 @@ static int load_active, load_x, load_y, load_w, load_h, load_i;
 static int store_active, store_x, store_y, store_w, store_h, store_i;
 static u32 read_latch;
 
+static const u16 *tex_src = vram_buf;  /* textures : la mémoire vidéo, ou la copie gardée avec une image enregistrée */
 #define VR(x, y) vram_buf[((y) & 511) * 1024 + ((x) & 1023)]
+#define TX(x, y) tex_src[((y) & 511) * 1024 + ((x) & 1023)]
 /* coin haut-gauche du bloc S x S du pixel d'origine (x, y) dans la mémoire agrandie */
 #define HSTRIDE (1024 * gpu_scale)
 #define HP(x, y) (gpu_hvram + (size_t)(((y) & 511) * gpu_scale) * HSTRIDE + ((x) & 1023) * gpu_scale)
@@ -119,9 +122,9 @@ static const int dith[4][4] = { { -4, 0, -3, 1 }, { 2, -2, 3, -1 }, { -3, 1, -4,
 static inline u16 texel(const RState *s, int u, int v) {
     u = (u & 255 & ~s->twmx) | s->twox; v = (v & 255 & ~s->twmy) | s->twoy;
     switch (s->pg_depth) {
-    case 0: { u16 w = VR(s->pg_x + (u >> 2), s->pg_y + v); int i = (w >> ((u & 3) * 4)) & 15; return VR(s->clut_x + i, s->clut_y); }
-    case 1: { u16 w = VR(s->pg_x + (u >> 1), s->pg_y + v); int i = (w >> ((u & 1) * 8)) & 255; return VR(s->clut_x + i, s->clut_y); }
-    default: return VR(s->pg_x + u, s->pg_y + v);
+    case 0: { u16 w = TX(s->pg_x + (u >> 2), s->pg_y + v); int i = (w >> ((u & 3) * 4)) & 15; return TX(s->clut_x + i, s->clut_y); }
+    case 1: { u16 w = TX(s->pg_x + (u >> 1), s->pg_y + v); int i = (w >> ((u & 1) * 8)) & 255; return TX(s->clut_x + i, s->clut_y); }
+    default: return TX(s->pg_x + u, s->pg_y + v);
     }
 }
 
@@ -353,6 +356,7 @@ typedef struct {
     int dx, dy;                       /* coin de l'image affichée */
     u32 shown;                        /* VBlank où elle est devenue visible */
     PosE *pm; u32 gen;                /* position de chaque sommet identifié */
+    u16 *vr;                          /* mémoire vidéo d'origine à l'apparition de l'image (fond et textures) */
 } Rec;
 static Rec recs[3];
 static int r_cur, r_last = -1, r_prev = -1;
@@ -393,12 +397,17 @@ static void rec_flip(int dx, int dy) {
     Rec *r = &recs[r_cur];
     r->dx = dx; r->dy = dy; r->shown = P->frames;
     if (!r->pm) r->pm = calloc(PM_SIZE, sizeof *r->pm);
+    /* l'image redessinée plus tard doit voir la mémoire vidéo de ce moment-là : le jeu peut charger d'autres textures
+     * (ou une image entière, écran de chargement) avant le prochain affichage */
+    if (!r->vr) r->vr = malloc(sizeof vram_buf);
+    if (r->vr) memcpy(r->vr, vram_buf, sizeof vram_buf); else r->ok = 0;
     if (r->pm) {
         r->gen++;
         for (int i = 0; i < r->n; i++) if (r->p[i].kind == 0) for (int k = 0; k < 3; k++) if (r->p[i].v[k].id) pm_put(r, &r->p[i].v[k]);
     }
-    /* l'image agrandie de cette image du jeu sera redessinée par l'interpolation : on ne la dessine pas ici */
-    if (gpu_interp_display && r->ok) nbatch = 0; else gpu_flush();
+    /* l'image agrandie est toujours dessinée : l'affichage la reprend dès que l'interpolation n'est pas possible
+     * (transfert dans l'image affichée, image sans primitives) ; ne pas la dessiner laissait voir une image périmée */
+    gpu_flush();
     r_prev = r_last; r_last = r_cur;
     for (int i = 0; i < 3; i++) if (i != r_last && i != r_prev) { r_cur = i; break; }
     recs[r_cur].n = 0; recs[r_cur].ok = 1;
@@ -408,6 +417,12 @@ static void rec_flip(int dx, int dy) {
 static void rec_vram_write(int x, int y, int w, int h) {
     if (!gpu_interp) return;
     if (x <= da_x2 && x + w - 1 >= da_x1 && y <= da_y2 && y + h - 1 >= da_y1) recs[r_cur].ok = 0;
+    /* transfert dans l'image affichée (écran de chargement posé tel quel) : la dernière image enregistrée n'est plus
+     * ce qu'on voit, l'affichage reprend la vraie image */
+    if (r_last >= 0) {
+        int dx, dy, dw, dh, d24; gpu_display_rect(&dx, &dy, &dw, &dh, &d24);
+        if (dw > 0 && x <= dx + dw - 1 && x + w - 1 >= dx && y <= dy + dh - 1 && y + h - 1 >= dy) recs[r_last].ok = 0;
+    }
 }
 
 /* 1 si les deux dernières images permettent l'interpolation (*shown = VBlank d'apparition de la dernière,
@@ -415,7 +430,7 @@ static void rec_vram_write(int x, int y, int w, int h) {
 int gpu_interp_info(u32 *shown, u32 *dt) {
     if (!gpu_interp || r_last < 0) return 0;
     Rec *L = &recs[r_last];
-    if (!L->ok || !L->n || !L->pm) return 0;
+    if (!L->ok || !L->n || !L->pm || !L->vr) return 0;
     *shown = L->shown; *dt = 1;
     if (r_prev < 0 || !recs[r_prev].pm) return 2;
     u32 d = L->shown - recs[r_prev].shown;
@@ -425,6 +440,22 @@ int gpu_interp_info(u32 *shown, u32 *dt) {
 }
 
 static int tri_setup(Prim *p);
+
+/* Glissement de chaque position d'écran : deux sommets au même endroit dans l'image (bords communs de deux morceaux
+ * du décor, projetés séparément, donc d'identités différentes) doivent glisser de la même façon, sinon une fente
+ * s'ouvre entre les deux et on voit le fond à travers. */
+#define DM_SIZE (1 << 16)
+typedef struct { int fx, fy; u32 gen; double d[3]; } DispE;
+static DispE *dmap; static u32 dgen;
+static DispE *dm_slot(int fx, int fy, int add) {
+    u32 h = ((u32)fx * 2654435761u ^ (u32)fy * 2246822519u) >> 16;
+    for (int j = 0; j < 64; j++, h = (h + 1) & (DM_SIZE - 1)) {
+        DispE *e = &dmap[h];
+        if (e->gen != dgen) { if (!add) return 0; e->gen = dgen; e->fx = fx; e->fy = fy; return e; }
+        if (e->fx == fx && e->fy == fy) return add ? 0 : e;
+    }
+    return 0;
+}
 
 /* redessine la dernière image à l'instant alpha (0 : image précédente, 1 : dernière) dans gpu_ivram ;
  * *dx, *dy : coin de l'image affichée */
@@ -440,28 +471,97 @@ int gpu_interp_render(double alpha, int *dx, int *dy) {
     if (icap < L->n) { Prim *np = realloc(ilist, sizeof *np * L->n); if (!np) return 0; ilist = np; icap = L->n; }
     if (alpha < 0) alpha = 0; if (alpha > 1) alpha = 1;
     /* changement de plan : la plupart des sommets sautent loin, on ne fait pas glisser */
-    int matched = 0, nfar = 0, ox = L->dx * FP, oy = L->dy * FP;
+    int matched = 0, nfar = 0, n3d = 0, ox = L->dx * FP, oy = L->dy * FP;
     if (Pv) for (int i = 0; i < L->n; i++) if (L->p[i].kind == 0) for (int k = 0; k < 3; k++) {
         const Vtx *v = &L->p[i].v[k]; PosE *e;
+        if (v->id) n3d++;
         if (v->id && (e = pm_find(Pv, v->id))) { matched++; if (abs(v->fx - ox - e->fx) > 48 * FP || abs(v->fy - oy - e->fy) > 48 * FP) nfar++; }
     }
-    double back = (matched && nfar * 10 < matched * 4) ? 1 - alpha : 0;   /* part du chemin à remonter */
+    /* pas de glissement (image telle quelle) au changement de plan, et quand trop de sommets 3D ne sont pas retrouvés
+     * (virage brusque de la caméra, décor qui change) : le fond se tordait */
+    double back = (matched && nfar * 10 < matched * 4 && matched * 10 >= n3d * 9) ? 1 - alpha : 0;   /* part du chemin à remonter */
+    /* glissement de chaque position d'écran retrouvée dans l'image précédente (le premier sommet trouvé fait foi) */
+    if (!dmap) dmap = calloc(DM_SIZE, sizeof *dmap);
+    if (!dmap) back = 0;
+    if (back > 0) {
+        if (++dgen == 0) { memset(dmap, 0, sizeof *dmap * DM_SIZE); dgen = 1; }
+        for (int i = 0; i < L->n; i++) if (L->p[i].kind == 0) for (int k = 0; k < 3; k++) {
+            const Vtx *v = &L->p[i].v[k]; PosE *e = v->id ? pm_find(Pv, v->id) : 0;
+            if (!e || abs(v->fx - ox - e->fx) >= 256 * FP || abs(v->fy - oy - e->fy) >= 256 * FP) continue;
+            DispE *m = dm_slot(v->fx, v->fy, 1);
+            if (m) { m->d[0] = v->fx - ox - e->fx; m->d[1] = v->fy - oy - e->fy; m->d[2] = (v->z > 0 && e->z > 0) ? v->z - e->z : 0; }
+        }
+    }
+    /* Champ de glissement lisse (grille GF x GF sur l'image) pour les sommets 3D pas retrouvés dans l'image précédente :
+     * le jeu redécoupe le sol près de la caméra, et ces nouveaux sommets tombent au milieu d'arêtes de triangles voisins ;
+     * glisser comme le champ (et non comme la moyenne de leur triangle) évite les fentes entre triangles. */
+    enum { GF = 24 };
+    static double gd[GF][GF][3]; static int gn[GF][GF];
+    int fw, fh; { int a1, a2, a3; gpu_display_rect(&a1, &a2, &fw, &fh, &a3); if (fw <= 0) fw = 320; if (fh <= 0 || fh > 512) fh = 240; }
+    int gok = 0;
+    if (back > 0) {
+        memset(gd, 0, sizeof gd); memset(gn, 0, sizeof gn);
+        for (int i = 0; i < L->n; i++) if (L->p[i].kind == 0) for (int k = 0; k < 3; k++) {
+            const Vtx *v = &L->p[i].v[k]; if (!v->id) continue;
+            DispE *m = dm_slot(v->fx, v->fy, 0); if (!m) continue;
+            int cx = (int)((double)(v->fx - ox) / FP * GF / fw), cy = (int)((double)(v->fy - oy) / FP * GF / fh);
+            if (cx < 0 || cy < 0 || cx >= GF || cy >= GF) continue;
+            gd[cy][cx][0] += m->d[0]; gd[cy][cx][1] += m->d[1]; gd[cy][cx][2] += m->d[2]; gn[cy][cx]++; gok = 1;
+        }
+        if (gok) {
+            for (int y = 0; y < GF; y++) for (int x = 0; x < GF; x++) if (gn[y][x]) { for (int c = 0; c < 3; c++) gd[y][x][c] /= gn[y][x]; gn[y][x] = 1; }
+            for (int pass = 0; pass < 2 * GF; pass++) {                /* cases vides : moyenne des voisines remplies */
+                int left = 0;
+                for (int y = 0; y < GF; y++) for (int x = 0; x < GF; x++) if (!gn[y][x]) {
+                    double t[3] = { 0, 0, 0 }; int c = 0;
+                    for (int j = -1; j <= 1; j++) for (int i2 = -1; i2 <= 1; i2++) {
+                        int yy = y + j, xx = x + i2; if (yy < 0 || xx < 0 || yy >= GF || xx >= GF || gn[yy][xx] != 1) continue;
+                        for (int k = 0; k < 3; k++) t[k] += gd[yy][xx][k]; c++;
+                    }
+                    if (c) { for (int k = 0; k < 3; k++) gd[y][x][k] = t[k] / c; gn[y][x] = 2; } else left = 1;
+                }
+                for (int y = 0; y < GF; y++) for (int x = 0; x < GF; x++) if (gn[y][x] == 2) gn[y][x] = 1;
+                if (!left) break;
+            }
+        }
+    }
+    /* triangles sans sommet 3D reconnu (sol découpé tout près de la caméra par le processeur) : s'ils sont dessinés
+     * avant le dernier triangle 3D, ils font partie du décor et suivent le champ ; après, c'est l'interface (fixe) */
+    int last3d = -1;
+    if (back > 0 && gok) for (int i = L->n - 1; i >= 0 && last3d < 0; i--)
+        if (L->p[i].kind == 0 && (L->p[i].v[0].id || L->p[i].v[1].id || L->p[i].v[2].id)) last3d = i;
     int n = 0;
     for (int i = 0; i < L->n; i++) {
         Prim q = L->p[i];
+        /* effacement de toute l'image : sauté quand on fait glisser, les trous laissés par le glissement (bords de
+         * l'écran, sol tout près de la caméra) montrent alors l'image d'origine plutôt que la couleur d'effacement */
+        if (q.kind == 2 && back > 0 && q.v[0].x <= L->dx && q.v[0].y <= L->dy && q.v[0].x + q.w >= L->dx + fw && q.v[0].y + q.h >= L->dy + fh) continue;
         if (q.kind == 0 && back > 0) {
             double d[3][3]; int ok[3], nok = 0; double sx = 0, sy = 0, sz = 0; int nz = 0;
             for (int k = 0; k < 3; k++) {
-                const Vtx *v = &q.v[k]; PosE *e = v->id ? pm_find(Pv, v->id) : 0;
+                const Vtx *v = &q.v[k]; DispE *m = dm_slot(v->fx, v->fy, 0);
                 ok[k] = 0;
-                if (e && abs(v->fx - ox - e->fx) < 256 * FP && abs(v->fy - oy - e->fy) < 256 * FP) {
-                    d[k][0] = v->fx - ox - e->fx; d[k][1] = v->fy - oy - e->fy; d[k][2] = (v->z > 0 && e->z > 0) ? v->z - e->z : 0;
+                if (m) {
+                    d[k][0] = m->d[0]; d[k][1] = m->d[1]; d[k][2] = m->d[2];
                     ok[k] = 1; nok++; sx += d[k][0]; sy += d[k][1]; if (d[k][2] != 0) { sz += d[k][2]; nz++; }
                 }
             }
-            if (nok) {
+            int nid = 0; for (int k = 0; k < 3; k++) if (q.v[k].id) nid++;
+            int scene = i < last3d;
+            if (nok || (gok && (nid || scene))) {
                 for (int k = 0; k < 3; k++) {
-                    if (!ok[k]) { d[k][0] = sx / nok; d[k][1] = sy / nok; d[k][2] = nz ? sz / nz : 0; }
+                    if (!ok[k]) {   /* position pas retrouvée : champ lisse (sommet 3D) ou moyenne du triangle */
+                        if (gok && (q.v[k].id || scene)) {
+                            double gx = (double)(q.v[k].fx - ox) / FP * GF / fw - 0.5, gy = (double)(q.v[k].fy - oy) / FP * GF / fh - 0.5;
+                            if (gx < 0) gx = 0; if (gy < 0) gy = 0; if (gx > GF - 1) gx = GF - 1; if (gy > GF - 1) gy = GF - 1;
+                            int x0 = (int)gx, y0 = (int)gy, x1 = x0 + 1 < GF ? x0 + 1 : x0, y1 = y0 + 1 < GF ? y0 + 1 : y0;
+                            double ax = gx - x0, ay = gy - y0;
+                            for (int c = 0; c < 3; c++)
+                                d[k][c] = (gd[y0][x0][c] * (1 - ax) + gd[y0][x1][c] * ax) * (1 - ay) + (gd[y1][x0][c] * (1 - ax) + gd[y1][x1][c] * ax) * ay;
+                        } else if (nok) { d[k][0] = sx / nok; d[k][1] = sy / nok; d[k][2] = nz ? sz / nz : 0; }
+                        else { d[k][0] = d[k][1] = d[k][2] = 0; }
+                        DispE *m = dm_slot(q.v[k].fx, q.v[k].fy, 1); if (m) { m->d[0] = d[k][0]; m->d[1] = d[k][1]; m->d[2] = d[k][2]; }
+                    }
                     Vtx *v = &q.v[k];
                     v->fx = (int)(v->fx - back * d[k][0] + 0.5); v->fy = (int)(v->fy - back * d[k][1] + 0.5);
                     if (v->z > 0) { float z = (float)(v->z - back * d[k][2]); v->z = z >= 1 ? z : v->z; }
@@ -471,7 +571,21 @@ int gpu_interp_render(double alpha, int *dx, int *dy) {
         }
         ilist[n++] = q;
     }
+    /* fond : l'image d'origine (taille réelle, agrandie) de ce moment-là, pour ce que les primitives ne recouvrent pas
+     * (image posée directement en mémoire vidéo, écran de chargement) ; puis les primitives, textures de ce moment-là */
+    {
+        int x0, y0, w, h, is24; gpu_display_rect(&x0, &y0, &w, &h, &is24);
+        if (h > 512) h = 512;
+        size_t st = (size_t)1024 * S;
+        for (int j = 0; j < h * S; j++) {
+            const u16 *src = L->vr + (size_t)((L->dy + j / S) & 511) * 1024;
+            u16 *o = gpu_ivram + (size_t)((L->dy * S + j) % (512 * S)) * st;
+            for (int i = 0; i < w * S; i++) { int X = (L->dx * S + i) % (int)st; o[X] = src[(L->dx + i / S) & 1023]; }
+        }
+    }
+    tex_src = L->vr;
     render_list(ilist, n, gpu_ivram);
+    tex_src = vram_buf;
     *dx = L->dx; *dy = L->dy;
     return 1;
 }
@@ -479,7 +593,15 @@ int gpu_interp_render(double alpha, int *dx, int *dy) {
 /* dessine tout de suite à l'origine, met en attente pour la mémoire agrandie, et enregistre pour l'interpolation */
 static void submit(Prim *p) {
     draw_prim(vram_buf, 1024, 1, p, 0, 1);
-    if (gpu_interp) rec_add(p);
+    if (gpu_interp) {
+        rec_add(p);
+        /* dessin direct dans l'image affichée (écran de chargement dessiné sans changer d'image) : la dernière image
+         * enregistrée n'est plus ce qu'on voit, l'affichage reprend la vraie image */
+        if (r_last >= 0 && recs[r_last].ok) {
+            int dx, dy, dw, dh, d24; gpu_display_rect(&dx, &dy, &dw, &dh, &d24);
+            if (dw > 0 && da_x1 <= dx + dw - 1 && da_x2 >= dx && da_y1 <= dy + dh - 1 && da_y2 >= dy) recs[r_last].ok = 0;
+        }
+    }
     if (!gpu_hvram) return;
     if (nbatch == batch_cap) {
         gpu_flush();
@@ -538,16 +660,46 @@ static void vtx_poly(Vtx *v, u32 w) {
     }
 }
 
+/* Sommets du polygone : parmi les candidats de chaque pixel (plusieurs sommets projetés au même endroit), ceux dont la
+ * profondeur s'accorde le mieux avec les autres sommets (écart en rapport de profondeurs) ; un polygone dont les
+ * profondeurs restent incohérentes (rapport > 8) n'est pas corrigé en perspective. */
+static void poly_pick(Vtx *v, const u32 *words, int n) {
+    if (!(gpu_subpixel || gpu_perspective || gpu_interp)) return;
+    GteCand c[4][8]; int nc[4], best[4], any = 0;
+    for (int i = 0; i < n; i++) { nc[i] = gte_precise_all(words[i], c[i]); best[i] = 0; if (nc[i] > 1) any = 1; }
+    if (any) for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n; i++) if (nc[i] > 1) {
+        double ref = 0; int m = 0;                     /* profondeur moyenne (log) des autres sommets */
+        for (int j = 0; j < n; j++) if (j != i && nc[j] && c[j][best[j]].z >= 1) { ref += log(c[j][best[j]].z); m++; }
+        if (!m) continue;
+        ref /= m; double bd = 1e30;
+        for (int k = 0; k < nc[i]; k++) { if (c[i][k].z < 1) continue; double d = fabs(log(c[i][k].z) - ref); if (d < bd) { bd = d; best[i] = k; } }
+    }
+    for (int i = 0; i < n; i++) {
+        if (!nc[i]) continue;
+        const GteCand *e = &c[i][best[i]];
+        if (gpu_subpixel || gpu_interp) {
+            v[i].fx = (int)((e->x + off_x) * FP + (e->x + off_x >= 0 ? 0.5f : -0.5f));
+            v[i].fy = (int)((e->y + off_y) * FP + (e->y + off_y >= 0 ? 0.5f : -0.5f));
+        }
+        v[i].z = e->z >= 1 ? e->z : 0;
+        v[i].id = gpu_interp ? e->id : 0;
+    }
+    float zmin = 0, zmax = 0;
+    for (int i = 0; i < n; i++) { if (v[i].z <= 0) { zmin = 0; break; } if (!i || v[i].z < zmin) zmin = v[i].z; if (v[i].z > zmax) zmax = v[i].z; }
+    /* rapport > 8, ou > 2,5 quand un sommet avait plusieurs candidats (choix douteux) : placage d'origine */
+    if (zmin > 0 && (zmax > zmin * 8 || (any && zmax > zmin * 2.5f))) for (int i = 0; i < n; i++) v[i].z = 0;
+}
+
 static void poly(void) {
     u32 c0 = cmd[0];
     int gour = (c0 >> 28) & 1, quad = (c0 >> 27) & 1, tex = (c0 >> 26) & 1, semi = (c0 >> 25) & 1, raw = (c0 >> 24) & 1;
     int n = quad ? 4 : 3;
-    Vtx v[4]; int k = 1;
+    Vtx v[4]; int k = 1; u32 words[4];
     u32 col = c0;
     for (int i = 0; i < n; i++) {
         if (i > 0 && gour) col = cmd[k++];
         v[i].r = col & 0xff; v[i].g = (col >> 8) & 0xff; v[i].b = (col >> 16) & 0xff;
-        vtx_poly(&v[i], cmd[k++]);
+        words[i] = cmd[k]; vtx_xy(&v[i], cmd[k++]);
         if (tex) {
             u32 t = cmd[k++]; v[i].u = t & 0xff; v[i].v = (t >> 8) & 0xff;
             if (i == 0) { clut_x = ((t >> 16) & 0x3f) * 16; clut_y = (t >> 22) & 0x1ff; }
@@ -556,6 +708,7 @@ static void poly(void) {
     }
     if (tex) { pg_x = tex_x; pg_y = tex_y; pg_depth = tex_depth; }
     if (tex && raw) { for (int i = 0; i < n; i++) v[i].r = v[i].g = v[i].b = 128; }
+    poly_pick(v, words, n);
     /* perspective : tout le quadrilatère ou rien (sinon la texture casse le long de la diagonale) */
     for (int i = 0; i < n; i++) if (v[i].z <= 0) { for (int j = 0; j < n; j++) v[j].z = 0; break; }
     tri(v[0], v[1], v[2], gour, tex, raw, semi);

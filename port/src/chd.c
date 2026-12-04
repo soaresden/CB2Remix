@@ -304,8 +304,10 @@ static int flac_decode(const u8 *src, size_t n, u8 *out, u32 total) {
 }
 
 /* ------------------------------------------------------------------ blocs */
+unsigned chd_hunks;                   /* blocs du .chd décodés (journal de la fenêtre) */
 static const u8 *hunk(Chd *c, u32 i) {
     for (int k = 0; k < 8; k++) if (c->cache[k].idx == (s64)i) return c->cache[k].data;
+    chd_hunks++;
     u32 r = i; int t = c->typ[r], guard = 0;
     while (t == 5 && guard++ < 64) { r = (u32)c->off[r]; if (r >= c->nhunks) return 0; t = c->typ[r]; }
     int slot = c->cnext; c->cnext = (c->cnext + 1) & 7;
