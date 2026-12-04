@@ -346,13 +346,13 @@ static u32 free_length_2d(u32 x, u32 y) {
 static void free_length_2d_(void) { V0 = free_length_2d(A0, A1); }
 
 const GameFn game_free_de_sbc1_f[] = {
-    { 0x800752D0, 370, 0x58474906, free_menu_,              "free_menu",              OUT_V0, 2775 },
+    { 0x800752D0, 370, 0x58474906, free_menu_,              "free_menu",              OUT_V0, 2777 },
     { 0x800771CC,  22, 0xBC357EAC, free_draw_marker_, "free_draw_marker", 0,      83 },
-    { 0x800779B8,  18, 0x5370B2F9, free_free_bufs_b,  "free_free_bufs_b", 0,      113 },
+    { 0x800779B8,  18, 0x5370B2F9, free_free_bufs_b,  "free_free_bufs_b", 0,      120 },
     { 0x80093984,  22, 0x1997C1DB, free_length_2d_,   "free_length_2d",   OUT_V0, 50 },
-    { 0x80094174,  92, 0xEBA70C33, free_text_sprt_,      "free_text_sprt",      OUT_V0, 579 },
+    { 0x80094174,  92, 0xEBA70C33, free_text_sprt_,      "free_text_sprt",      OUT_V0, 581 },
     { 0x80094378,  83, 0x1014CEAE, free_print_,          "free_print",          0,      594 },
     { 0x80095148,  33, 0x96704BC7, free_add_sprt_,    "free_add_sprt",    0,      33 },
     { 0x800951CC,  28, 0x7EA66516, free_add_mode_,    "free_add_mode",    0,      28 },
-    { 0x80096090, 275, 0xCC560B8D, free_anim_command_undo_, "free_anim_command_undo", OUT_V0, 472 },
+    { 0x80096090, 275, 0xCC560B8D, free_anim_command_undo_, "free_anim_command_undo", OUT_V0, 380 },
     { 0 } };

@@ -346,13 +346,13 @@ static u32 bp_length_2d(u32 x, u32 y) {
 static void bp_length_2d_(void) { V0 = bp_length_2d(A0, A1); }
 
 const GameFn game_bp_de_sbc1_f[] = {
-    { 0x80072F6C, 370, 0xD231C5FE, bp_menu_,              "bp_menu",              OUT_V0, 2781 },
+    { 0x80072F6C, 370, 0xD231C5FE, bp_menu_,              "bp_menu",              OUT_V0, 2783 },
     { 0x80074DB8,  22, 0xB37BC00C, bp_draw_marker_, "bp_draw_marker", 0,      83 },
-    { 0x800755A4,  18, 0x2A2AF440, bp_free_bufs_b,  "bp_free_bufs_b", 0,      113 },
-    { 0x800930FC,  22, 0x1997C1DB, bp_length_2d_,   "bp_length_2d",   OUT_V0, 51 },
+    { 0x800755A4,  18, 0x2A2AF440, bp_free_bufs_b,  "bp_free_bufs_b", 0,      120 },
+    { 0x800930FC,  22, 0x1997C1DB, bp_length_2d_,   "bp_length_2d",   OUT_V0, 50 },
     { 0x800938EC,  92, 0x03B56198, bp_text_sprt_,      "bp_text_sprt",      OUT_V0, 412 },
     { 0x80093AF0,  83, 0x30523247, bp_print_,          "bp_print",          0,      594 },
     { 0x800948C0,  33, 0x96704BC7, bp_add_sprt_,    "bp_add_sprt",    0,      33 },
     { 0x80094944,  28, 0x7EA66516, bp_add_mode_,    "bp_add_mode",    0,      28 },
-    { 0x80095808, 275, 0xCCF6D7E9, bp_anim_command_undo_, "bp_anim_command_undo", OUT_V0, 475 },
+    { 0x80095808, 275, 0xCCF6D7E9, bp_anim_command_undo_, "bp_anim_command_undo", OUT_V0, 472 },
     { 0 } };

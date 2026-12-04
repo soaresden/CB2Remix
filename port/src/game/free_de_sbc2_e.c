@@ -153,8 +153,8 @@ static void free_strip_banner_draw_(void)    { V0 = free_strip_banner_draw(A0, A
 static void free_print_(void)          { free_print(A0, A1, A2, A3, game_arg(4), game_arg(5)); }
 
 const GameFn game_free_de_sbc2_e[] = {
-    { 0x8007B980, 119, 0xFF306807, free_banner_frame_,   "free_banner_frame",   OUT_V0, 160 },
-    { 0x8007BB5C, 171, 0xE529EAB6, free_banner_shatter_, "free_banner_shatter", OUT_V0, 3289 },
+    { 0x8007B980, 119, 0xFF306807, free_banner_frame_,   "free_banner_frame",   OUT_V0, 161 },
+    { 0x8007BB5C, 171, 0xE529EAB6, free_banner_shatter_, "free_banner_shatter", OUT_V0, 3391 },
     { 0x8007E1E0, 123, 0xCD590404, free_strip_banner_draw_,  "free_strip_banner_draw",  OUT_V0, 39 },
     { 0x800942E4,  37, 0x6AFE96F6, free_print_,          "free_print",          0,      646 },
     { 0 } };

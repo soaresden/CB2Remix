@@ -665,8 +665,8 @@ static void omt_rider_setup(u32 r, u32 cam, u32 reverse, u32 n, s32 start, u32 f
 static void omt_rider_setup_(void) { omt_rider_setup(A0, A1, A2, A3, (s32)game_arg(4), game_arg(5)); }
 
 const GameFn game_omt_de_sbc1_g1[] = {
-    { 0x8005DDB0, 435, 0x7084FA3D, omt_draw_scene_obj_, "omt_draw_scene_obj", 0, 85245 },
-    { 0x80063F04, 484, 0xD36E2E51, omt_rider_setup_, "omt_rider_setup", 0, 4162 },
-    { 0x8006B804, 571, 0x08B5174C, omt_rider_step_rail_, "omt_rider_step_rail", 0, 2621 },
-    { 0x8006C200, 840, 0xEDF2FD07, omt_rider_move_, "omt_rider_move", OUT_V0, 2097 },
+    { 0x8005DDB0, 435, 0x7084FA3D, omt_draw_scene_obj_, "omt_draw_scene_obj", 0, 80821 },
+    { 0x80063F04, 484, 0xD36E2E51, omt_rider_setup_, "omt_rider_setup", 0, 4166 },
+    { 0x8006B804, 571, 0x08B5174C, omt_rider_step_rail_, "omt_rider_step_rail", 0, 2608 },
+    { 0x8006C200, 840, 0xEDF2FD07, omt_rider_move_, "omt_rider_move", OUT_V0, 2214 },
     { 0 } };

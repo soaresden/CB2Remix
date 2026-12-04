@@ -145,7 +145,7 @@ static void bp_model_edge_hit_(void)  { V0 = (u32)bp_model_edge_hit(A0, A1, A2, 
 static void bp_object_collide_(void)  { V0 = (u32)bp_object_collide(A0, A1, A2, (s32)A3, game_arg(4)); }
 
 const GameFn game_bp_de_sbc2_d[] = {
-    { 0x8006DC9C, 214, 0x34A2D814, bp_object_collide_,    "bp_object_collide",    OUT_V0, 13126 },
-    { 0x8006DFF4, 390, 0xA80D8FF1, bp_model_edge_hit_,    "bp_model_edge_hit",    OUT_V0, 4036 },
+    { 0x8006DC9C, 214, 0x34A2D814, bp_object_collide_,    "bp_object_collide",    OUT_V0, 13123 },
+    { 0x8006DFF4, 390, 0xA80D8FF1, bp_model_edge_hit_,    "bp_model_edge_hit",    OUT_V0, 4008 },
     { 0x80070EBC, 192, 0xF706A742, bp_segment_cross16_,   "bp_segment_cross16",   OUT_V0, 68 },
     { 0 } };

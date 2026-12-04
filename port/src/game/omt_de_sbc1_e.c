@@ -10,9 +10,9 @@
 
 /* ---- fonctions de l'exe ---- */
 #define HEAP_FREE           0x8001F448u   /* rend un bloc au tas du jeu */
-#define CMDQ_ADD_BANK1      0x80016AB0u   /* cmdq_add_bank1 (main_h.c) : son de la banque 1 ajouté à la file CMDQ */
 #define OMT_FREE_PTR       0x8007987Cu   /* rend un bloc au tas (simple relais de HEAP_FREE) */
 #define OMT_FREE_FX_BUF    0x800787BCu   /* rend le tampon des effets (0x8009B370) */
+#define OMT_DRAW_MARKER    0x80075398u   /* sprite du curseur (ot, x, y) dans la première entrée de la table */
 /* ---- variables de l'overlay ---- */
 #define JUMP_FORCE          0x80092184u   /* s32 : force du saut (multipliée par celle de la planche) */
 #define JUMP_FORCE_SMALL    0x80092188u   /* s32 : force du petit saut */
@@ -24,6 +24,7 @@
 #define R_HEADING           474           /* s16 : cap */
 #define R_CAMERA            1752          /* u32 : caméra du rider */
 #define R_BOARD             3120          /* u32 : réglages de la planche */
+#define R_REVERSED          3148          /* s16 : sens inversé */
 #define R_PUSH_Y            18644         /* s32 : poussée verticale de l'image */
 #define R_TRAIL             18700         /* u32 : traînée de particules */
 #define R_POS_X             44            /* s32 : position x (+52 : z) */
@@ -35,15 +36,23 @@
 #define R_COMBOS            3130          /* s16[2][2] : figures enchaînées */
 #define R_SPEED_X           18656         /* s32 : vitesse x (+18664 : z) */
 #define R_SPEED_Z           18664
+#define R_BOARD_PITCH       3240          /* s16 : angle de la planche (tangage) */
+#define R_BOARD_YAW         3244          /* s16 : angle de la planche (cap) */
 /* ---- fonctions de l'exe (suite) ---- */
 #define SQUARE_ROOT0        0x8001F97Cu   /* SquareRoot0(x) : racine carrée entière */
 #define VECTOR_NORMAL       0x8001FAACu   /* VectorNormal(VECTOR *v, VECTOR *out) : vecteur unité (4096) */
 #define PUSH_MATRIX         0x8001FEACu   /* PushMatrix() */
 #define POP_MATRIX          0x8001FF4Cu   /* PopMatrix() */
 #define RATAN2              0x80025630u   /* ratan2(y, x) : angle (4096 = un tour) */
+#define CORDIC_ATAN         0x8001F818u   /* arc tangente de y / 4096 (CORDIC) */
+#define ROT_MATRIX_X        0x80020A0Cu   /* RotMatrixX(angle, m) */
+#define ROT_MATRIX_Y        0x80020BACu   /* RotMatrixY(angle, m) */
+#define GS_IDMATRIX         0x80059160u   /* MATRIX : matrice unité */
 /* ---- fonctions de l'overlay (suite) ---- */
 #define OMT_RUN_MISSED     0x80069480u   /* saut raté : remet le saut à zéro */
 #define OMT_RUN_SCORE      0x80069510u   /* note totale d'un saut */
+#define OMT_LENGTH_2D      0x8008F4A0u   /* longueur de (x, y) pris sur 16 bits signés */
+#define OMT_ROTATE_VECTOR_L 0x80090210u  /* tourne un VECTOR (entrée, sortie) par la rotation courante (ROT_CUR) */
 /* ---- tables de points (overlay) ---- */
 #define TRICK_POINTS        0x800942E4u   /* s32[14] : points de chaque figure du rider (14e : inconnue) */
 #define SPEED_POINTS        0x80094318u   /* u16[16] : note de vitesse (selon le pourcentage de la vitesse maximale) */
@@ -65,6 +74,155 @@ static void omt_free_race(void) {
     CALL0(OMT_FREE_FX_BUF);
     SP += 32;
 }
+
+/* Non faite : 0x8005FBB4 (fin de la course d'un rider : nom de son meilleur saut, note, classement des adversaires) :
+ * elle lance la musique du CD et attend le lecteur, « trop longue » à vérifier.
+ * Non faites (pause) : 0x8005FC24 (coupe les sons et met la musique du CD en pause) et 0x8005FC5C (la reprend) :
+ * elles attendent la réponse du lecteur de CD (CdControl), « trop longues » à vérifier. */
+
+/* ================================================================== caméra */
+
+/* 0x8005FDF0 : caméra suivante (mode 0 -> 1, 1 -> 0, 2 -> 6, 5 et 6 -> 0 ; 3, 4 et les autres ne changent pas) ;
+ * la caméra reprend le cap du rider (retourné d'un demi-tour s'il va à l'envers) */
+static void omt_next_camera(u32 r) {
+    u32 cam = rd32(r + R_CAMERA);
+    s16 mode = rds16(cam);
+    switch (mode) {
+    case 0: mode = 1; break;
+    case 1: case 5: case 6: mode = 0; break;
+    case 2: mode = 6; break;
+    default: break;
+    }
+    wr16(cam, (u16)mode);
+    s32 heading = rds16(r + R_HEADING);
+    if (rds16(r + R_REVERSED) != 0) heading += 2048;
+    wr32(cam + 280, (u32)heading);
+    wr16(cam + 8, 0);
+}
+static void omt_next_camera_(void) { omt_next_camera(A0); }
+
+/* tangage de la vue subjective (en dixièmes de degré) : l'historique de 4 valeurs (cam + 272) n'est changé que
+ * quand il va dans un seul sens ; renvoie la valeur cible (dixièmes de degré) */
+static s32 first_pitch_target(u32 r, u32 cam, u32 hist, u32 pitch) {
+    s32 k = rds32(cam + 396) + 1;
+    u32 e = cam + 300 + (k < 4 ? 24 * (u32)k : 0);      /* position suivante de l'historique de la caméra */
+    u32 v = SP + 16;                                     /* VECTOR sur la pile : écart rider - caméra */
+    wr32(v, rd32(r + 44) - rd32(e));
+    wr32(v + 4, rd32(r + 48) - rd32(e + 4));
+    wr32(v + 8, rd32(r + 52) - rd32(e + 8));
+    CALL2(OMT_ROTATE_VECTOR_L, v, v);
+    s32 len = (s32)CALL2(OMT_LENGTH_2D, (u32)(s32)rds16(v), (u32)(s32)rds16(v + 8));
+    if (rds32(v + 8) > 0) len = -len;
+    s32 a = 0;
+    if (len != 0) a = (s32)CALL1(CORDIC_ATAN, (u32)sdiv((s32)(rd32(v + 4) << 12), len));
+    if (rds16(r + R_REVERSED) != 0) a = -a;
+    s32 target = (s32)((u32)a * 3600) >> 12;
+    /* sens de l'historique : +1 montant, -1 descendant, 0 plat ou changeant */
+    s16 p = (s16)pitch;
+    s32 trend = 0, i = 1;
+    if (rds16(hist) != p) trend = p < rds16(hist) ? 1 : -1;
+    for (; i < 4; i++) {
+        s16 h = rds16(hist + 2 * (u32)i);
+        if (h == p) continue;
+        s32 t = p < h ? 1 : -1;
+        if (trend == 0) trend = t;
+        else if (trend * t < 0) { trend = 0; break; }
+    }
+    if (trend != 0) {
+        if (i != 4) {                                    /* jamais : la boucle n'est interrompue qu'avec trend = 0 */
+            for (int j = 3; j >= 0; j--) wr16(hist + 2 * (u32)j, (u16)pitch);
+        } else if (trend > 0) {
+            for (u32 j = 0; j < 4; j++)
+                if (target < rds16(hist + 2 * j)) { for (; j < 4; j++) wr16(hist + 2 * j, (u16)target); break; }
+        } else {
+            for (u32 j = 0; j < 4; j++)
+                if (rds16(hist + 2 * j) < target) { for (; j < 4; j++) wr16(hist + 2 * j, (u16)target); break; }
+        }
+    }
+    return target;
+}
+
+/* 0x80060330 : caméra subjective (mode 1) du rider r : tangage (dixièmes de degré, cam + 276) qui suit la pente vers
+ * la position suivante de l'historique, secousse de shake images (réception), cap (cam + 280) qui suit celui du
+ * rider (au plus 170 par image, sauf en rotation), puis matrice de la vue ; hold : garder tangage et cap. Renvoie
+ * le compte de la secousse */
+static u32 omt_camera_first(u32 r, s32 shake, u32 hold) {
+    u32 cam = rd32(r + R_CAMERA);
+    u32 pitch = rd16(cam + 276);                         /* registre de 32 bits : comparé sur ses 16 bits bas */
+    u32 yaw = rd32(cam + 280);
+    u32 hist = rd32(cam + 272);
+    SP -= 64;
+    if (hold == 0) {
+        s32 target = first_pitch_target(r, cam, hist, pitch);
+        s32 old = rds16(hist);
+        for (u32 j = 0; j < 3; j++) wr16(hist + 2 * j, rd16(hist + 2 * j + 2));
+        wr16(hist + 6, (u16)target);
+        /* rapprochement du tangage vers la plus ancienne valeur : par pas de 5 (15 pendant la secousse) */
+        s32 tol = 5, step = 5;
+        if (rd32(cam + 416) != 0 && shake != 0 && rds32(cam + 412) < 9) { tol = 15; step = shake > 0 ? 15 : 5; }
+        s32 p = (s16)pitch;
+        if (old >= p) {
+            if (rds32(cam + 416) == -2) wr32(cam + 416, 0);
+            pitch = old - p > tol ? pitch + (u32)step : (u32)old;
+        } else {
+            if (rds32(cam + 416) == -1) wr32(cam + 416, (u32)-2);
+            pitch = p - old > tol ? pitch - (u32)step : (u32)old;
+        }
+        /* secousse : +404 en cours, +408 amplitude, +412 compte à rebours, +416 sens */
+        if (shake > 0) {
+            if (rd32(cam + 404) == 0) {
+                wr32(cam + 408, 100);
+                wr32(cam + 412, 10);
+                wr32(cam + 416, (u32)-1);
+                wr32(cam + 404, ~rd32(cam + 404));
+            } else if (rd32(cam + 412) != 0) {
+                wr32(cam + 412, rd32(cam + 412) - 1);
+            } else {
+                s32 d = rds32(cam + 408);
+                if (d >= 11) d = 10;
+                wr32(cam + 408, rd32(cam + 408) - (u32)d);
+            }
+            u32 n = rd32(cam + 412);
+            if (n - 7 < 2) pitch += 60;                  /* images 7 et 8 : à-coup */
+            if (n == 0) shake--;
+        } else {
+            shake = 0;
+            wr32(cam + 404, 0); wr32(cam + 408, 0); wr32(cam + 412, 0); wr32(cam + 416, 0);
+        }
+        if ((s16)pitch > 800) pitch = 800;
+        if ((s16)pitch < -800) pitch = (u32)-800;
+        /* cap */
+        s32 want = rds16(r + R_HEADING) - (rds16(r + R_REVERSED) != 0 ? 2048 : 0);
+        s32 d = (s32)((u32)(want - (s32)yaw) << 20) >> 20;
+        if ((rds16(r + 62) != 0 && rd32(r + R_SPINNING) != 0) || (u32)(d + 169) < 339) yaw = (u32)want;
+        else yaw += d > 0 ? 170 : (u32)-170;
+        yaw = (u32)((s32)(yaw << 20) >> 20);
+    }
+    s32 rx = (s32)(pitch << 16) >> 4;
+    rx /= 3600;                                          /* dixièmes de degré -> angle (4096 = un tour) */
+    u32 m = cam + 56;
+    for (u32 k = 0; k < 32; k += 4) wr32(m + k, rd32(GS_IDMATRIX + k));
+    s32 tilt = rds16(r + R_BOARD_PITCH);
+    if (rds16(r + R_REVERSED) != 0) tilt = -tilt;
+    wr16(cam + 44, (u16)(rx + tilt));
+    wr16(cam + 46, 0);
+    wr16(cam + 48, 0);
+    CALL2(ROT_MATRIX_X, (u32)rx, m);
+    CALL2(ROT_MATRIX_Y, yaw - (u32)(s32)rds16(r + R_BOARD_YAW), m);
+    CALL2(ROT_MATRIX_X, (u32)(s32)rds16(r + R_BOARD_PITCH), m);
+    CALL2(ROT_MATRIX_Y, (u32)(s32)rds16(r + R_BOARD_YAW), m);
+    s32 eye = rds16(cam + 132);
+    u32 base = rd32(cam + 16);
+    wr32(cam + 124, 0);
+    wr32(cam + 52, 0);
+    wr16(cam + 276, (u16)pitch);
+    wr32(cam + 280, yaw);
+    wr32(cam + 80, (u32)(-eye) - base);                  /* hauteur de l'œil */
+    wr32(cam + 420, (u32)(s32)rds16(r + 60));
+    SP += 64;
+    return (u32)shake;
+}
+static void omt_camera_first_(void) { V0 = omt_camera_first(A0, (s32)A1, A2); }
 
 /* 0x80069B54 : efface les deux tableaux de 16 mots de la caméra du rider (+136 et +200) */
 static void omt_camera_clear_trail(u32 r) {
@@ -271,22 +429,28 @@ static u32 omt_seg_subdiv(u32 obj, u32 pt, u32 out) {
 }
 static void omt_seg_subdiv_(void) { V0 = omt_seg_subdiv(A0, A1, A2); }
 
-/* ================================================================== voix */
+/* ================================================================== curseur */
 
-/* 0x80069020 : joue l'échantillon n (n >= 0) sur la voix 17 ; renvoie toujours -1 */
-static u32 omt_play_voice(s32 n) {
+/* 0x80069ECC : déplace le curseur de 4 points vers la gauche (left) ou la droite, entre 80 et 160, et le dessine à
+ * (x + dx, y - 52) ; renvoie sa nouvelle position */
+static u32 omt_marker_slide(u32 ot, u32 left, s32 x, s32 dx, s32 y) {
     SP -= 24;
-    if (n >= 0) CALL2(CMDQ_ADD_BANK1, 0x20000, (u32)n);
+    x += left ? -4 : 4;
+    if (x < 80) x = 80;
+    if (x > 160) x = 160;
+    CALL4(OMT_DRAW_MARKER, ot, (u32)(x + dx), (u32)(y - 52), (u32)dx);
     SP += 24;
-    return (u32)-1;
+    return (u32)x;
 }
-static void omt_play_voice_(void) { V0 = omt_play_voice((s32)A0); }
+static void omt_marker_slide_(void) { V0 = omt_marker_slide(A0, A1, (s32)A2, (s32)A3, (s32)game_arg(4)); }
 
 const GameFn game_omt_de_sbc1_e[] = {
     { 0x8005BA34,  49, 0xA63ADBCC, omt_free_race,           "omt_free_race",          0,      310 },
+    { 0x8005FDF0,  27, 0x0DDF4D52, omt_next_camera_,        "omt_next_camera",        0,      24 },
+    { 0x80060330, 395, 0xAD28509C, omt_camera_first_,       "omt_camera_first",       OUT_V0, 738 },
     { 0x800620E8,  25, 0xCF1C45BE, omt_jump_start_,         "omt_jump_start",         0,      21 },
-    { 0x80069020, 17, 0x2D5F2E80, omt_play_voice_,         "omt_play_voice",         OUT_V0, 14 },
-    { 0x800690E0, 232, 0xAB2D81C4, omt_jump_score_,         "omt_jump_score",         OUT_V0, 389 },
+    { 0x800690E0, 232, 0xAB2D81C4, omt_jump_score_,         "omt_jump_score",         OUT_V0, 434 },
     { 0x80069B54,  13, 0xD5CA5B37, omt_camera_clear_trail_, "omt_camera_clear_trail", 0,      118 },
+    { 0x80069ECC,  26, 0xC778AFF1, omt_marker_slide_,       "omt_marker_slide",       OUT_V0, 105 },
     { 0x8006D224, 770, 0x5C926B9D, omt_seg_subdiv_,         "omt_seg_subdiv",         OUT_V0, 1159 },
     { 0 } };

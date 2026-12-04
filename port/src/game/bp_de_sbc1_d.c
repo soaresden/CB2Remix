@@ -9,9 +9,6 @@
 
 /* ------------------------------------------------------------------ fonctions de l'exe */
 #define SQUARE_ROOT12   0x8001FCACu       /* libgte : racine carrée en virgule fixe 20.12 */
-#define PUSH_MATRIX     0x8001FEACu
-#define POP_MATRIX      0x8001FF4Cu
-#define APPLY_MATRIX_SV 0x8001FFECu
 #define TRANS_MATRIX    0x8002004Cu   /* libgte : TransMatrix(m, v) */
 #define SCALE_MATRIX    0x8002007Cu   /* libgte : ScaleMatrix(m, v) */
 #define READ_GEOM_OFFSET 0x800201FCu  /* libgte : ReadGeomOffset(&ofx, &ofy) */
@@ -109,20 +106,6 @@ static void bp_set_prim_color(u32 idx, u32 semi, u8 r, u8 g, u8 b) {
     wr8(p + 7, semi ? rd8(p + 7) | 2 : rd8(p + 7) & 0xfd);
 }
 static void bp_set_prim_color_(void) { bp_set_prim_color(A0, A1, (u8)A2, (u8)A3, rd8(SP + 16)); }
-
-/* 0x8009414C : out = in tourné par la rotation courante (matrice refaite si la rotation a changé) */
-static void bp_rotate_vector(u32 in, u32 out) {
-    if (rds16(ROT_CACHED) != rds16(ROT_CUR) || rds16(ROT_CACHED + 2) != rds16(ROT_CUR + 2) ||
-        rds16(ROT_CACHED + 4) != rds16(ROT_CUR + 4)) {
-        copy_words(ROT_CACHED, ROT_CUR, 2);
-        copy_words(ROT_MATRIX_M, GS_ID_MATRIX, 8);
-        CALL2(ROT_MATRIX, ROT_CUR, ROT_MATRIX_M);
-    }
-    CALL0(PUSH_MATRIX);
-    CALL3(APPLY_MATRIX_SV, ROT_MATRIX_M, in, out);
-    CALL0(POP_MATRIX);
-}
-static void bp_rotate_vector_(void) { bp_rotate_vector(A0, A1); }
 
 /* 0x80094274 : nouvelle rotation courante (angles ramenés à 12 bits) ; matrices remises à l'identité */
 static void bp_set_rotation(u32 rot) {
@@ -344,14 +327,13 @@ const GameFn game_bp_de_sbc1_d[] = {
     { 0x80093014,  50, 0x4A18B6AF, bp_set_view_,        "bp_set_view",        0,      111 },
     { 0x80093154,  26, 0xB0146DF0, bp_dist2d_,          "bp_dist2d",          OUT_V0, 55 },
     { 0x80093E18,  21, 0xE0B68D36, bp_set_prim_color_,  "bp_set_prim_color",  0,      18 },
-    { 0x8009414C,  74, 0x02DBC779, bp_rotate_vector_,   "bp_rotate_vector",   0,      201 },
     { 0x80094274,  81, 0x4722C72C, bp_set_rotation_,    "bp_set_rotation",    0,      81 },
-    { 0x80094480, 272, 0xDDC7E9CE, bp_preset_packets_,  "bp_preset_packets",  0,      226 },
-    { 0x80094B74,  51, 0x90CB545C, bp_init_objects_,   "bp_init_objects",    0,      3671 },
+    { 0x80094480, 272, 0xDDC7E9CE, bp_preset_packets_,  "bp_preset_packets",  0,      228 },
+    { 0x80094B74,  51, 0x90CB545C, bp_init_objects_,   "bp_init_objects",    0,      3695 },
     { 0x80094C40,  42, 0x9F7AD774, bp_set_lights_,      "bp_set_lights",      0,      42 },
-    { 0x80094D8C, 378, 0xBF10F89D, bp_anim_command_,    "bp_anim_command",    OUT_V0, 376 },
-    { 0x80095374,  22, 0x5AAB8B6C, bp_find_object_,     "bp_find_object",     OUT_V0, 109 },
-    { 0x8009547C,  51, 0xED1BEF3C, bp_alloc_object_,    "bp_alloc_object",    OUT_V0, 164 },
-    { 0x800955E4,  75, 0x68C329A9, bp_swap_objects_,    "bp_swap_objects",    0,      160 },
+    { 0x80094D8C, 378, 0xBF10F89D, bp_anim_command_,    "bp_anim_command",    OUT_V0, 378 },
+    { 0x80095374,  22, 0x5AAB8B6C, bp_find_object_,     "bp_find_object",     OUT_V0, 124 },
+    { 0x8009547C,  51, 0xED1BEF3C, bp_alloc_object_,    "bp_alloc_object",    OUT_V0, 163 },
+    { 0x800955E4,  75, 0x68C329A9, bp_swap_objects_,    "bp_swap_objects",    0,      159 },
     { 0x80095710,  21, 0xA500936C, bp_reloc_offsets_,   "bp_reloc_offsets",   OUT_V0, 100 },
     { 0 } };

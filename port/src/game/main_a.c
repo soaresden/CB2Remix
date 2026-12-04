@@ -42,7 +42,7 @@
 #define CDQ_LEFT       28            /* u32 : octets qui restent à lire */
 /* sons (libspu) et musique (CD-XA) */
 #define SND_STREAM     0x800508A8u   /* u16 : lecture en continu en cours (CD -> SPU) : les bruitages sont coupés */
-#define STREAM_BUF     0x8005802Cu   /* u32 : tampon de la lecture en continu (rendu au tas à la fin) */
+#define STREAM_BUF     0x8004802Cu   /* u32 : tampon de la lecture en continu (rendu au tas à la fin) */
 #define SFX_VOICE      0x80047C04u   /* s32 : prochaine voix (0..7) pour un bruitage */
 #define VOL_CD         0x800582F8u   /* s16 : volume du CD (musique) */
 #define VOL_BANK1      0x800582FAu   /* s16 : volume des sons de la banque 1 */

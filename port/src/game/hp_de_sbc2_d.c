@@ -92,5 +92,5 @@ static void hp_draw_value_pair_(void)   { hp_draw_value_pair(A0, A1, A2, (s32)A3
 
 const GameFn game_hp_de_sbc2_d[] = {
     { 0x80076B44, 111, 0x9E484C9A, hp_draw_number_,       "hp_draw_number",       OUT_V0, 298 },
-    { 0x80078104, 239, 0x7A140D15, hp_draw_value_pair_,   "hp_draw_value_pair",   0,      150 },
+    { 0x80078104, 239, 0x7A140D15, hp_draw_value_pair_,   "hp_draw_value_pair",   0,      200 },
     { 0 } };

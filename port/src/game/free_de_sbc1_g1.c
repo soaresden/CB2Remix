@@ -148,5 +148,5 @@ static void free_draw_scene_obj_(void) {
 }
 
 const GameFn game_free_de_sbc1_g1[] = {
-    { 0x8005E0A8, 435, 0xF70A05AC, free_draw_scene_obj_, "free_draw_scene_obj", 0, 43332 },
+    { 0x8005E0A8, 435, 0xF70A05AC, free_draw_scene_obj_, "free_draw_scene_obj", 0, 51057 },
     { 0 } };

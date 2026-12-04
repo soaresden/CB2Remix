@@ -7,11 +7,15 @@
 
 /* ---- fonctions de l'exe ---- */
 #define HEAP_FREE           0x8001F448u   /* rend un bloc au tas du jeu */
+#define SQUARE_ROOT0        0x8001F97Cu   /* SquareRoot0(x) : racine carrée entière */
 /* ---- fonctions de l'overlay ---- */
 #define HP_ADD_SPRT       0x8009085Cu   /* copie un SPRT (20 octets) à GS_PACKET_P et le chaîne dans l'entrée */
 #define HP_ADD_MODE       0x800908E0u   /* copie un DR_MODE (12 octets) à GS_PACKET_P et le chaîne dans l'entrée */
 /* ---- variables de l'exe ---- */
 #define GS_PACKET_P         0x80058E0Cu   /* u32 : prochaine primitive à écrire (GsOUT_PACKET_P) */
+/* ---- variables de l'overlay ---- */
+#define BUF_360             0x8009AE50u   /* u32 : 18 SPRT (20 octets) des images de l'écran de course */
+#define BUF_216             0x8009AE54u   /* u32 : 18 DR_MODE (12 octets) qui vont avec */
 #define BUF_180             0x8009AE58u   /* u32 : 9 SPRT */
 #define BUF_108             0x8009AE5Cu   /* u32 : 9 DR_MODE */
 #define BUF_36              0x8009AE60u   /* u32 : tampon de 36 octets */
@@ -19,9 +23,13 @@
 #define GET_TPAGE           0x80028B0Cu   /* GetTPage(tp, abr, x, y) */
 #define SET_DRAW_MODE       0x8002A7C4u   /* SetDrawMode(p, dfe, dtd, tpage, tw) */
 #define STRLEN              0x80044CF0u   /* strlen(s) */
+#define PUSH_MATRIX         0x8001FEACu
+#define POP_MATRIX          0x8001FF4Cu
+#define APPLY_MATRIX_LV     0x8001FD4Cu   /* ApplyMatrixLV(m, VECTOR *v, VECTOR *out) */
 #define ROT_MATRIX          0x8002077Cu   /* RotMatrix(SVECTOR *rotation, MATRIX *m) */
 #define TRANS_MATRIX        0x8002004Cu   /* libgte : TransMatrix(m, v) */
 #define SCALE_MATRIX        0x8002007Cu   /* libgte : ScaleMatrix(m, v) */
+#define GS_ID_MATRIX        0x80059160u   /* MATRIX (32 octets) : matrice unité */
 #define SCREEN_W            0x80059150u   /* s32 : largeur de l'écran */
 #define SCREEN_H            0x80059158u   /* s32 : hauteur */
 /* ---- fonctions de l'overlay (suite) ---- */
@@ -38,6 +46,9 @@
 #define MENU_BLINK          0x800941FEu   /* s16 : niveau du clignotement (0..255) */
 #define S_MENU_ARROW        0x80092E34u   /* marque devant la ligne choisie */
 #define SPRITES             0x8009BC78u   /* 8 x 52 octets : SPRT, DR_MODE, s16 pas x, s16 pas y */
+#define ROT_CACHED          0x8009BC48u   /* SVECTOR : rotation de ROT_MATRIX_2 (refaite seulement au changement) */
+#define ROT_CUR             0x8009BED8u   /* SVECTOR : rotation courante (angles sur 12 bits) */
+#define ROT_MATRIX_2        0x8009C000u   /* MATRIX : matrice de la rotation inverse de ROT_CUR */
 
 /* ================================================================== primitives toutes faites */
 
@@ -57,6 +68,19 @@ static void hp_add_sprt_(void) { hp_add_sprt(A0, A1); }
 /* 0x800908E0 : copie un DR_MODE (12 octets) et le chaîne dans l'entrée ot */
 static void hp_add_mode(u32 ot, u32 mode) { add_prim_copy(ot, mode, 3); }
 static void hp_add_mode_(void) { hp_add_mode(A0, A1); }
+
+/* 0x80076310 : curseur (14e sprite de BUF_360, placé en x, y) dans la 4e entrée de la table d'ordre de db */
+static void hp_draw_marker(u32 db, u32 x, u32 y) {
+    SP -= 24;
+    u32 ot = rd32(db + 4) + 12;
+    u32 sprt = rd32(BUF_360) + 13 * 20;
+    wr16(sprt + 8, (u16)x);
+    wr16(sprt + 10, (u16)y);
+    CALL2(HP_ADD_SPRT, ot, sprt);
+    CALL2(HP_ADD_MODE, ot, rd32(BUF_216) + 13 * 12);
+    SP += 24;
+}
+static void hp_draw_marker_(void) { hp_draw_marker(A0, A1, A2); }
 
 /* ================================================================== libérations */
 
@@ -120,6 +144,27 @@ static void hp_print(u32 ot, u32 n, u32 str, s32 col, s32 row, u32 wrap) {
     SP += 72;
 }
 static void hp_print_(void) { hp_print(A0, A1, A2, (s32)A3, (s32)game_arg(4), game_arg(5)); }
+
+/* ================================================================== calculs */
+
+/* 0x8008FE08 : tourne le VECTOR (32 bits) in par l'inverse de la rotation courante ROT_CUR (out = ROT_MATRIX_2 . in) ; la
+ * matrice n'est refaite que si ROT_CUR a changé depuis la dernière fois */
+static void hp_rotate_vector_l(u32 in, u32 out) {
+    SP -= 40;
+    if (rds16(ROT_CACHED) != rds16(ROT_CUR) || rds16(ROT_CACHED + 2) != rds16(ROT_CUR + 2) ||
+        rds16(ROT_CACHED + 4) != rds16(ROT_CUR + 4)) {
+        for (u32 i = 0; i < 32; i += 4) wr32(ROT_MATRIX_2 + i, rd32(GS_ID_MATRIX + i));
+        for (u32 i = 0; i < 6; i += 2) wr16(ROT_CACHED + i, (u16)(0u - rd16(ROT_CUR + i)));
+        CALL2(ROT_MATRIX, ROT_CACHED, ROT_MATRIX_2);
+        wr32(ROT_CACHED, rd32(ROT_CUR));
+        wr32(ROT_CACHED + 4, rd32(ROT_CUR + 4));
+    }
+    CALL0(PUSH_MATRIX);
+    CALL3(APPLY_MATRIX_LV, ROT_MATRIX_2, in, out);
+    CALL0(POP_MATRIX);
+    SP += 40;
+}
+static void hp_rotate_vector_l_(void) { hp_rotate_vector_l(A0, A1); }
 
 /* ================================================================== objets animés (voir hp_d.c) */
 
@@ -314,12 +359,29 @@ static void hp_menu_(void) {
     V0 = (u32)hp_menu(A0, A1, (s16)A2, (s16)A3, (s16)game_arg(4), game_arg(5), game_arg(6));
 }
 
+/* ================================================================== calculs (suite) */
+
+/* 0x8008F098 : longueur du vecteur (x, y), pris sur 16 bits signés */
+static u32 hp_length_2d(u32 x, u32 y) {
+    SP -= 24;
+    s32 ax = (s16)x, ay = (s16)y;
+    if (ax < 0) ax = -ax;
+    if (ay < 0) ay = -ay;
+    u32 r = CALL1(SQUARE_ROOT0, (u32)ax * (u32)ax + (u32)ay * (u32)ay);
+    SP += 24;
+    return r;
+}
+static void hp_length_2d_(void) { V0 = hp_length_2d(A0, A1); }
+
 const GameFn game_hp_de_sbc1_f[] = {
-    { 0x800744B0, 370, 0x787CC837, hp_menu_,              "hp_menu",              OUT_V0, 2773 },
-    { 0x80076AFC,  18, 0x00BDABA0, hp_free_bufs_b,  "hp_free_bufs_b", 0,      113 },
-    { 0x8008F888,  92, 0x67939FE3, hp_text_sprt_,      "hp_text_sprt",      OUT_V0, 405 },
-    { 0x8008FA8C,  83, 0x0DA306D2, hp_print_,          "hp_print",          0,      590 },
+    { 0x800744B0, 370, 0x787CC837, hp_menu_,              "hp_menu",              OUT_V0, 2776 },
+    { 0x80076310,  22, 0x51041F6A, hp_draw_marker_, "hp_draw_marker", 0,      83 },
+    { 0x80076AFC,  18, 0x00BDABA0, hp_free_bufs_b,  "hp_free_bufs_b", 0,      120 },
+    { 0x8008F098,  22, 0x1997C1DB, hp_length_2d_,   "hp_length_2d",   OUT_V0, 51 },
+    { 0x8008F888,  92, 0x67939FE3, hp_text_sprt_,      "hp_text_sprt",      OUT_V0, 403 },
+    { 0x8008FA8C,  83, 0x0DA306D2, hp_print_,          "hp_print",          0,      589 },
+    { 0x8008FE08,  92, 0x2BE7B2E8, hp_rotate_vector_l_,  "hp_rotate_vector_l",  0,      328 },
     { 0x8009085C,  33, 0x96704BC7, hp_add_sprt_,    "hp_add_sprt",    0,      33 },
     { 0x800908E0,  28, 0x7EA66516, hp_add_mode_,    "hp_add_mode",    0,      28 },
-    { 0x800917A4, 275, 0xB6A3FDA8, hp_anim_command_undo_, "hp_anim_command_undo", OUT_V0, 297 },
+    { 0x800917A4, 275, 0xB6A3FDA8, hp_anim_command_undo_, "hp_anim_command_undo", OUT_V0, 434 },
     { 0 } };

@@ -75,7 +75,9 @@ static void bp_free_race(void) {
     SP += 32;
 }
 
-/* Non faites (pause) : 0x8005FA58 (coupe les sons et met la musique du CD en pause) et 0x8005FA90 (la reprend) :
+/* Non faite : 0x8005FBB4 (fin de la course d'un rider : nom de son meilleur saut, note, classement des adversaires) :
+ * elle lance la musique du CD et attend le lecteur, « trop longue » à vérifier.
+ * Non faites (pause) : 0x8005FA58 (coupe les sons et met la musique du CD en pause) et 0x8005FA90 (la reprend) :
  * elles attendent la réponse du lecteur de CD (CdControl), « trop longues » à vérifier. */
 
 /* ================================================================== caméra */
@@ -445,10 +447,10 @@ static void bp_marker_slide_(void) { V0 = bp_marker_slide(A0, A1, (s32)A2, (s32)
 const GameFn game_bp_de_sbc1_e[] = {
     { 0x8005BA60,  49, 0x58D6B9BA, bp_free_race,           "bp_free_race",          0,      310 },
     { 0x8005FC3C,  27, 0x6496C8A0, bp_next_camera_,        "bp_next_camera",        0,      23 },
-    { 0x8006017C, 395, 0x7BB2565E, bp_camera_first_,       "bp_camera_first",       OUT_V0, 1382 },
+    { 0x8006017C, 395, 0x7BB2565E, bp_camera_first_,       "bp_camera_first",       OUT_V0, 1388 },
     { 0x80061F74,  25, 0x9DCEF6D3, bp_jump_start_,         "bp_jump_start",         0,      21 },
-    { 0x80068FA0, 232, 0x8D94A1F9, bp_jump_score_,         "bp_jump_score",         OUT_V0, 427 },
+    { 0x80068FA0, 232, 0x8D94A1F9, bp_jump_score_,         "bp_jump_score",         OUT_V0, 420 },
     { 0x80069A14,  13, 0xD5CA5B37, bp_camera_clear_trail_, "bp_camera_clear_trail", 0,      118 },
     { 0x80069D8C,  26, 0x537ED507, bp_marker_slide_,       "bp_marker_slide",       OUT_V0, 105 },
-    { 0x8006D094, 770, 0xD1A85B92, bp_seg_subdiv_,         "bp_seg_subdiv",         OUT_V0, 1374 },
+    { 0x8006D094, 770, 0xD1A85B92, bp_seg_subdiv_,         "bp_seg_subdiv",         OUT_V0, 1257 },
     { 0 } };

@@ -82,11 +82,19 @@ void rc_dma_note(u32 a, u32 v) {
     if (ndma == capdma) dmalog = realloc(dmalog, (capdma = capdma ? capdma * 2 : 4096) * sizeof *dmalog);
     dmalog[ndma][0] = a; dmalog[ndma][1] = v; ndma++;
 }
+/* VBlank pris pendant un appel fait depuis le C lisible (code d'origine appelé qui attend la VSync, le lecteur…) : la
+ * boucle de l'exe (main.c) ne reprend la main qu'à la fin de la fonction lisible ; elle passe donc ce crochet, qui fait
+ * son travail d'une image (affichage, son, manette, cadence ; en test : boutons programmés, captures, compteur
+ * d'images), pour que tout suive les VBlank du jeu comme avec le code d'origine. Jamais pendant une vérification. */
+void (*game_vblank_hook)(void);
+static inline void vblank_check(void) {
+    if (P->frame_done && game_vblank_hook && !rc_atomic) { P->frame_done = 0; game_vblank_hook(); }
+}
 /* lecture du matériel par le C lisible (hors vérification) : le temps avance un peu et le matériel avec, pour qu'une
  * boucle d'attente (fin d'un DMA, réponse du lecteur…) finisse comme dans le code d'origine */
 int game_in_c;
 u32 rc_io_read(u32 a, int size) {
-    if (game_in_c && !rc_io_mode && !rc_atomic) { P->cpu.cycles += 4 * (u64)cpu_cyc; hw_tick(); }
+    if (game_in_c && !rc_io_mode && !rc_atomic) { P->cpu.cycles += 4 * (u64)cpu_cyc; hw_tick(); vblank_check(); }
     if (rc_io_mode == 2) {
         if (iopos < nio && !iolog[iopos].wr && iolog[iopos].a == a && iolog[iopos].size == size) return iolog[iopos++].v;
         io_err = 1; return 0;
@@ -135,8 +143,8 @@ u32 game_call_ra(u32 ra, u32 fn, int n, u32 a0, u32 a1, u32 a2, u32 a3) {
     c->r[31] = ret; c->pc = fn; c->next_pc = fn + 4;
     u32 sp = c->r[29];
     int inc = game_in_c; game_in_c = 0;          /* code d'origine : le matériel avance entre les blocs */
-    if (ra) while (!(c->pc == ret && c->r[29] == sp)) { replay_tick(); cpu_block(); if (!rc_atomic) hw_tick(); }
-    else while (c->pc != MAGIC_RET) { replay_tick(); cpu_block(); if (!rc_atomic) hw_tick(); }
+    if (ra) while (!(c->pc == ret && c->r[29] == sp)) { replay_tick(); cpu_block(); if (!rc_atomic) { hw_tick(); vblank_check(); } }
+    else while (c->pc != MAGIC_RET) { replay_tick(); cpu_block(); if (!rc_atomic) { hw_tick(); vblank_check(); } }
     game_in_c = inc;
     if (c->r[29] != sp) fprintf(stderr, "game_call %08x : pile déplacée (%08x -> %08x)\n", fn, sp, c->r[29]);
     return c->r[2];
@@ -149,14 +157,18 @@ u32 game_syscall(u32 a0) {
     c->r[4] = a0;
     c->cur_pc = MAGIC_RET - 4; cpu_exception(EXC_SYS, 0);
     int inc = game_in_c; game_in_c = 0;
-    while (c->pc != MAGIC_RET) { replay_tick(); cpu_block(); if (!rc_atomic) hw_tick(); }
+    while (c->pc != MAGIC_RET) { replay_tick(); cpu_block(); if (!rc_atomic) { hw_tick(); vblank_check(); } }
     game_in_c = inc;
     return c->r[2];
 }
-static void finish(GState *g, u32 ret) {
+/* fin d'un appel lisible : retour, et temps du code d'origine (coût déclaré = instructions d'origine par appel, appelées
+ * comprises). Les appelées faites en code d'origine (et les lectures du matériel) ont déjà fait avancer le temps
+ * depuis cy0 : seul le reste est ajouté. */
+static void finish(GState *g, u32 ret, u64 cy0) {
     Cpu *c = &P->cpu;
     c->r[31] = ret; c->pc = ret; c->next_pc = ret + 4;
-    c->cycles += (u64)(g->f->cost ? g->f->cost : g->f->nwords) * cpu_cyc;
+    u64 want = (u64)(g->f->cost ? g->f->cost : g->f->nwords) * cpu_cyc, done = c->cycles - cy0;
+    if (done < want) c->cycles += want - done;
 }
 
 /* ------------------------------------------------------------------ vérification */
@@ -206,9 +218,10 @@ static void verify(GState *g) {
         *c = c1; P->gte = g1; memcpy(P->ram, snap1, RAM_SIZE); memcpy(P->scratch, scr1, 1024);
         return;
     }
+    u64 cy0 = c->cycles;
     g->f->fn();
     rc_io_mode = 0; rc_no_override--; rc_atomic = 0;
-    finish(g, ret);
+    finish(g, ret, cy0);
     /* 3. comparaison */
     char msg[200] = "";
     if (c1.load_reg) { c1.r[c1.load_reg] = c1.load_val; c1.load_reg = 0; }
@@ -299,9 +312,10 @@ int game_try(u32 pc) {
         (g->ok + g->bad < VERIFY_K || (g->calls % 64 == 0 && g->ok + g->bad < 3 * VERIFY_K))) { verify(g); return 1; }
     u32 ret = c->r[31];
     int inc = game_in_c; game_in_c = 1;
+    u64 cy0 = c->cycles;
     g->f->fn();
     game_in_c = inc;
-    finish(g, ret);
+    finish(g, ret, cy0);
     return 1;
 }
 

@@ -25,7 +25,7 @@
 #define CDQ_LEFT       28            /* u32 : octets qui restent à lire */
 /* sons */
 #define SND_STREAM     0x800508A8u   /* u16 : lecture en continu en cours (CD -> SPU) : les bruitages sont coupés */
-#define STREAM         0x8005802Cu   /* u32 : bloc de la lecture en continu (STR_*) */
+#define STREAM         0x8004802Cu   /* u32 : bloc de la lecture en continu (STR_*) */
 #define SOUND_MUTE     0x80047C08u   /* u16 : non nul : sons coupés */
 #define SND_FILES      0x80047C0Cu   /* 16 octets par banque : +0 fichier, +4 table des décalages, +8 nombre de
                                       * sons, +12 hauteur */

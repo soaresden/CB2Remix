@@ -410,6 +410,6 @@ static void hp_draw_sky(u32 ot, u32 w, s32 h) {
 static void hp_draw_sky_(void) { hp_draw_sky(A0, A1, (s32)A2); }
 
 const GameFn game_hp_de_sbc1_g3[] = {
-    { 0x80078B50, 761, 0x1734E143, hp_draw_sky_,        "hp_draw_sky",        0,      12520 },
-    { 0x8008B118, 693, 0xD21B2507, hp_sort_obj_near_,   "hp_sort_obj_near",   0,      4315 },
+    { 0x80078B50, 761, 0x1734E143, hp_draw_sky_,        "hp_draw_sky",        0,      12397 },
+    { 0x8008B118, 693, 0xD21B2507, hp_sort_obj_near_,   "hp_sort_obj_near",   0,      4933 },
     { 0 } };

@@ -148,5 +148,5 @@ static void hp_draw_scene_obj_(void) {
 }
 
 const GameFn game_hp_de_sbc1_g1[] = {
-    { 0x8005DD44, 435, 0xEF36BECB, hp_draw_scene_obj_, "hp_draw_scene_obj", 0, 45772 },
+    { 0x8005DD44, 435, 0xEF36BECB, hp_draw_scene_obj_, "hp_draw_scene_obj", 0, 41951 },
     { 0 } };

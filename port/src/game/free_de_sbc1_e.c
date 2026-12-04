@@ -181,5 +181,5 @@ const GameFn game_free_de_sbc1_e[] = {
     { 0x8006ADFC, 17, 0x2D5F2E80, free_play_voice_,         "free_play_voice",         OUT_V0, 64 },
     { 0x8006B930,  13, 0xD5CA5B37, free_camera_clear_trail_, "free_camera_clear_trail", 0,      118 },
     { 0x8006BCA8,  26, 0x88536F58, free_marker_slide_,       "free_marker_slide",       OUT_V0, 105 },
-    { 0x8006F08C, 770, 0xBABF1099, free_seg_subdiv_,         "free_seg_subdiv",         OUT_V0, 1666 },
+    { 0x8006F08C, 770, 0xBABF1099, free_seg_subdiv_,         "free_seg_subdiv",         OUT_V0, 787 },
     { 0 } };

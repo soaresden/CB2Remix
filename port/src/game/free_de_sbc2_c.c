@@ -56,5 +56,5 @@ const GameFn game_free_de_sbc2_c[] = {
     { 0x8006BBD4,  21, 0xD91ECE8C, free_drawSeconds_,      "free_drawSeconds",      0,      246 },
     { 0x8006CC48,  20, 0x62F712DD, free_drawPrimsE078_,    "free_drawPrimsE078",    0,      59 },
     { 0x8006CC98,  15, 0xAA80CA16, free_drawPrims1D14_,    "free_drawPrims1D14",    0,      62 },
-    { 0x8006D274,  36, 0x7A559C01, free_animIcon_,         "free_animIcon",         0,      191 },
+    { 0x8006D274,  36, 0x7A559C01, free_animIcon_,         "free_animIcon",         0,      230 },
     { 0 } };

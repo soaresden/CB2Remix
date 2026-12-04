@@ -96,5 +96,5 @@ static void bp_draw_snow(u32 ot, u32 vx, u32 vy, u32 vz) {
 static void bp_draw_snow_(void)      { bp_draw_snow(A0, A1, A2, A3); }
 
 const GameFn game_bp_de_free_d[] = {
-    { 0x80078240, 278, 0xDBE21F3A, bp_draw_snow_,      "bp_draw_snow",      0,      32811 },
+    { 0x80078240, 278, 0xDBE21F3A, bp_draw_snow_,      "bp_draw_snow",      0,      32851 },
     { 0 } };

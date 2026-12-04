@@ -45,5 +45,5 @@ static void hp_animIcon_(void) { SP -= 40; hp_animIcon(A0, A1, A2, A3); SP += 40
 const GameFn game_hp_de_sbc2_c[] = {
     { 0x8006BDBC,  20, 0x12AD36C8, hp_drawPrimsE078_,    "hp_drawPrimsE078",    0,      59 },
     { 0x8006BE0C,  15, 0x06DA0273, hp_drawPrims1D14_,    "hp_drawPrims1D14",    0,      62 },
-    { 0x8006C394,  36, 0xFB8BDDCC, hp_animIcon_,         "hp_animIcon",         0,      187 },
+    { 0x8006C394,  36, 0xFB8BDDCC, hp_animIcon_,         "hp_animIcon",         0,      199 },
     { 0 } };

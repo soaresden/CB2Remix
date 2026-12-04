@@ -8,6 +8,7 @@
  * planche (+0 s32 force du saut), +3148 s16 sens inversé, +18640.. poussée x, y, z, +18700 traînée de particules. */
 #include "../game.h"
 #define CMDQ_ADD_BANK1      0x80016AB0u   /* cmdq_add_bank1 (main_h.c) : son de la banque 1 ajouté à la file CMDQ */
+#define HP_DRAW_MARKER    0x80076310u   /* sprite du curseur (ot, x, y) dans la première entrée de la table */
 #define R_CAMERA            1752          /* u32 : caméra du rider */
 #define VECTOR_NORMAL       0x8001FAACu   /* VectorNormal(VECTOR *v, VECTOR *out) : vecteur unité (4096) */
 #define PUSH_MATRIX         0x8001FEACu   /* PushMatrix() */
@@ -161,8 +162,24 @@ static u32 hp_play_voice(s32 n) {
 }
 static void hp_play_voice_(void) { V0 = hp_play_voice((s32)A0); }
 
+/* ================================================================== curseur */
+
+/* 0x8006AD24 : déplace le curseur de 4 points vers la gauche (left) ou la droite, entre 80 et 160, et le dessine à
+ * (x + dx, y - 52) ; renvoie sa nouvelle position */
+static u32 hp_marker_slide(u32 ot, u32 left, s32 x, s32 dx, s32 y) {
+    SP -= 24;
+    x += left ? -4 : 4;
+    if (x < 80) x = 80;
+    if (x > 160) x = 160;
+    CALL4(HP_DRAW_MARKER, ot, (u32)(x + dx), (u32)(y - 52), (u32)dx);
+    SP += 24;
+    return (u32)x;
+}
+static void hp_marker_slide_(void) { V0 = hp_marker_slide(A0, A1, (s32)A2, (s32)A3, (s32)game_arg(4)); }
+
 const GameFn game_hp_de_sbc1_e[] = {
     { 0x80069260, 17, 0x2D5F2E80, hp_play_voice_,         "hp_play_voice",         OUT_V0, 64 },
     { 0x80069E18,  13, 0xD5CA5B37, hp_camera_clear_trail_, "hp_camera_clear_trail", 0,      118 },
-    { 0x8006E1B0, 770, 0xD6475517, hp_seg_subdiv_,         "hp_seg_subdiv",         OUT_V0, 837 },
+    { 0x8006AD24,  26, 0x78F94B8C, hp_marker_slide_,       "hp_marker_slide",       OUT_V0, 105 },
+    { 0x8006E1B0, 770, 0xD6475517, hp_seg_subdiv_,         "hp_seg_subdiv",         OUT_V0, 908 },
     { 0 } };

@@ -349,9 +349,9 @@ const GameFn game_hp_de_sbc1_d[] = {
     { 0x8009041C, 272, 0x60EAAF4F, hp_preset_packets_,  "hp_preset_packets",  0,      226 },
     { 0x80090B10,  51, 0x17DD18EF, hp_init_objects_,   "hp_init_objects",    0,      3671 },
     { 0x80090BDC,  42, 0x41B8AEA6, hp_set_lights_,      "hp_set_lights",      0,      42 },
-    { 0x80090D28, 378, 0xDBEC3736, hp_anim_command_,    "hp_anim_command",    OUT_V0, 417 },
-    { 0x80091310,  22, 0x5AAB8B6C, hp_find_object_,     "hp_find_object",     OUT_V0, 137 },
+    { 0x80090D28, 378, 0xDBEC3736, hp_anim_command_,    "hp_anim_command",    OUT_V0, 341 },
+    { 0x80091310,  22, 0x5AAB8B6C, hp_find_object_,     "hp_find_object",     OUT_V0, 114 },
     { 0x80091418,  51, 0x1927F908, hp_alloc_object_,    "hp_alloc_object",    OUT_V0, 164 },
-    { 0x80091580,  75, 0x68C329A9, hp_swap_objects_,    "hp_swap_objects",    0,      153 },
+    { 0x80091580,  75, 0x68C329A9, hp_swap_objects_,    "hp_swap_objects",    0,      162 },
     { 0x800916AC,  21, 0xA500936C, hp_reloc_offsets_,   "hp_reloc_offsets",   OUT_V0, 103 },
     { 0 } };

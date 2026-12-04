@@ -2,21 +2,22 @@
 # Vérifie les fonctions lisibles (src/game) d'un exe, appel par appel, avec le disque du Remix et le disque d'origine
 # du joueur, sur un ou plusieurs parcours de test :
 #   course  : démarrage, film, menus, descente du Big Air en Compétition (5600 images) ;
-#   hasardN : boutons tirés au hasard (graine N) pendant 15000 images (menus, modes, descentes…) ; hasard7 passe par
-#     SBC1 et SBC2, hasard11 par FREE, hasard27 par OMT, BP et SBC2, hasard37 par BP, FREE et HP.
+#   hasardN : boutons tirés au hasard (graine N) pendant 15000 images (menus, modes, descentes…) ; avec les coûts
+#     actuels, hasard5 passe par BP, SBC1 et SBC2, hasard7 par SBC1 et SBC2, hasard10 par HP, hasard29 par FREE,
+#     hasard33 par OMT (un changement de coût change la cadence, donc le chemin : le revérifier).
 #   CB2_BIOS=scph5502.bin CB2_REMIX=remix.chd CB2_ORIG=origine.chd [PARCOURS="course hasard7"] ./verifier.sh [exe]
 # SEUL="src/game/x.c …" : ne vérifie que les fonctions de ces fichiers (les autres tournent en version lisible, sans
 # vérification : la cadence, donc le chemin des parcours au hasard, reste proche de celle de l'exe complet).
-# PARCOURS=tous : course hasard7 hasard11 hasard27 hasard37. Affiche, par parcours et par disque, les écarts (lignes
-# LISIBLE) et le bilan de chaque fonction lisible appelée (« couvert » : part des instructions d'origine exécutées
-# pendant les appels vérifiés).
+# PARCOURS=tous : course hasard5 hasard7 hasard10 hasard29 hasard33. LIMITE : secondes au plus par partie (3600).
+# Affiche, par parcours et par disque, les écarts (lignes LISIBLE) et le bilan de chaque fonction lisible appelée
+# (« couvert » : part des instructions d'origine exécutées pendant les appels vérifiés).
 # Pendant l'appel vérifié d'une fonction, tout ce qu'elle appelle est le code d'origine : une fonction appelée
 # seulement de là reste à « vérifiés 0 ». Les passes suivantes (« passe 2 »…) ne vérifient que celles-là, les autres
 # tournant en version lisible.
 cd "$(dirname "$0")"
 EXE=${1:-build/cb2native.exe}
 PARCOURS=${PARCOURS:-course}
-[ "$PARCOURS" = tous ] && PARCOURS="course hasard7 hasard11 hasard27 hasard37"
+[ "$PARCOURS" = tous ] && PARCOURS="course hasard5 hasard7 hasard10 hasard29 hasard33"
 T=$(mktemp -d)
 opts() {   # options du parcours $1
     case $1 in
@@ -26,7 +27,7 @@ opts() {   # options du parcours $1
 }
 fin() { case $1 in course) echo 5600 ;; *) echo 15000 ;; esac; }
 run() {   # parcours, disque, fichier de sortie, options de vérification
-    "$EXE" --bios "$CB2_BIOS" $(opts "$1") $4 "$2" > "$3" 2>&1
+    timeout ${LIMITE:-3600} "$EXE" --bios "$CB2_BIOS" $(opts "$1") $4 "$2" > "$3" 2>&1   # LIMITE : secondes au plus par partie
 }
 # noms des fonctions pas encore vérifiées (ni trop longues), séparés par des virgules (les appels faits pendant une
 # vérification ne sont pas comptés : une fonction appelée seulement de là a « appels 0 »)

@@ -56,7 +56,7 @@ toucher un mod ; ajouter une entrée « vNN : » à la fin à chaque version).
 - `port/` : portage natif Windows en cours (`cb2native.exe`, voir `port/README.md`) : machine PS1 en C (processeur,
   GTE, GPU logiciel, MDEC, CD avec lecture directe du `.chd`), menu intégré, code du jeu recompilé en C par blocs
   (`port/recomp.sh` depuis les blocs notés en jouant ; C généré dans `port/build/gen`, jamais commité).
-  Décompilation lisible : `port/src/game/*.c` (1 410 fonctions dont 563 copies entre overlays de course,
+  Décompilation lisible : `port/src/game/*.c` (1 618 fonctions dont 572 copies entre overlays de course,
   `tools/copies.py` ; vérifiées appel par appel contre le code d'origine, `PARCOURS=tous port/verifier.sh`, guide
   `port/src/game/LISEZMOI.md`).
   Compilation : `CC=.../clang port/build.sh` ; tests : `--headless N --press F-G:START --shot F:img.png` ;

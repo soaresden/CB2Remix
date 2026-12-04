@@ -267,7 +267,7 @@ const GameFn game_hp_de_sbc1_a[] = {
     { 0x8005BC2C,  8, 0xE9DD83D5, hp_set_setting_,        "hp_set_setting",        0,      8 },
     { 0x8005BDFC, 125, 0x1205B489, hp_set_views_,        "hp_set_views",          0,      31 },
     { 0x8005DB50, 41, 0xABBD2AF3, hp_fx_valid_,           "hp_fx_valid",           OUT_V0, 16 },
-    { 0x8005DBF4, 84, 0x40F321F0, hp_draw_scenery_,     "hp_draw_scenery",      0,      157909 },
+    { 0x8005DBF4, 84, 0x40F321F0, hp_draw_scenery_,     "hp_draw_scenery",      0,      157421 },
     { 0x8005E64C, 78, 0xC7E4AF67, hp_draw_fx_,            "hp_draw_fx",            0,      63 },
     { 0x8005E784, 80, 0xE7BF6A76, hp_draw_track_sprites_, "hp_draw_track_sprites", 0,      39 },
     { 0x8005E8C4, 75, 0x7F5B5A39, hp_same_side_,          "hp_same_side",          OUT_V0, 65 },

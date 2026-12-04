@@ -410,6 +410,6 @@ static void omt_draw_sky(u32 ot, u32 w, s32 h) {
 static void omt_draw_sky_(void) { omt_draw_sky(A0, A1, (s32)A2); }
 
 const GameFn game_omt_de_sbc1_g3[] = {
-    { 0x80077BD8, 761, 0x2B62A427, omt_draw_sky_,        "omt_draw_sky",        0,      12621 },
-    { 0x8008B520, 693, 0xA7391A1A, omt_sort_obj_near_,   "omt_sort_obj_near",   0,      9387 },
+    { 0x80077BD8, 761, 0x2B62A427, omt_draw_sky_,        "omt_draw_sky",        0,      12534 },
+    { 0x8008B520, 693, 0xA7391A1A, omt_sort_obj_near_,   "omt_sort_obj_near",   0,      7685 },
     { 0 } };

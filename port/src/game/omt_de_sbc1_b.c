@@ -45,25 +45,6 @@ static void omt_80063780(u32 obj) {
     CALL1(0x8002F830u, sub + 12);
 }
 
-/* 0x80069510 : somme de contrôle d'un enregistrement (7 octets et 4 demi-mots) */
-static u32 omt_checksum(u32 r) {
-    u32 s = rd8(r) + rd8(r + 1) + rd8(r + 2) + rd8(r + 4) + rd8(r + 5) + rd8(r + 3) + rd8(r + 6);
-    s += (u32)(s32)rds16(r + 10) + (u32)(s32)rds16(r + 12) + (u32)(s32)rds16(r + 14) + rd16(r + 16);
-    return s;
-}
-
-/* 0x80069480 : remet à zéro un enregistrement ; les valeurs en +10 et +12 sont divisées par 3 */
-static void omt_8006A1EC(u32 r) {
-    wr16(r + 10, (u16)(rds16(r + 10) / 3));
-    wr16(r + 12, (u16)(rds16(r + 12) / 3));
-    wr16(r + 14, 0);
-    wr8(r + 4 + (rd8(r + 5) != 0), 0);
-    wr8(r + 3, 0); wr8(r + 6, 0); wr8(r + 7, 0); wr8(r + 1, 0); wr8(r + 8, 0); wr8(r + 2, 0);
-    wr16(r + 32, 0); wr16(r + 34, 0);
-    wr16(r + 28, 0xFFFF); wr16(r + 30, 0xFFFF);
-    wr16(r + 38, 0);
-}
-
 /* 0x80063DC8 : remet à zéro l'état d'un rider (début de course) ; flag : orientation de départ */
 static void omt_resetRider(u32 r, u32 flag) {
     wr16(r + 472, 0);
@@ -95,8 +76,6 @@ static void omt_resetRider(u32 r, u32 flag) {
 static void omt_resetRecord_(void)       { omt_resetRecord(); }
 static void omt_ringInit_(void)          { omt_ringInit(A0, A1, A2); }
 static void omt_80063780_(void)          { SP -= 32; omt_80063780(A0); SP += 32; }
-static void omt_checksum_(void)          { V0 = omt_checksum(A0); }
-static void omt_8006A1EC_(void)          { omt_8006A1EC(A0); }
 static void omt_resetRider_(void)        { omt_resetRider(A0, A1); }
 
 /* ------------------------------------------------------------------ objets du décor de la piste
@@ -1047,29 +1026,27 @@ const GameFn game_omt_de_sbc1_b[] = {
     { 0x800634AC, 10, 0xE774814C, omt_ringInit_,          "omt_ringInit",          0,      10 },
     { 0x800634D4, 22, 0x0E839C87, omt_80063780_,          "omt_80063780",          0,      1143 },
     { 0x8006352C,203, 0x42595330, omt_buildTrackModel_,   "omt_buildTrackModel",   0,      47074 },
-    { 0x80063DC8, 79, 0xD08E9FA4, omt_resetRider_,        "omt_resetRider",        0,      109 },
-    { 0x80064694,108, 0xC4CE3779, omt_initTrackObjects_,  "omt_initTrackObjects",  0,      39319 },
+    { 0x80063DC8, 79, 0xD08E9FA4, omt_resetRider_,        "omt_resetRider",        0,      111 },
+    { 0x80064694,108, 0xC4CE3779, omt_initTrackObjects_,  "omt_initTrackObjects",  0,      39343 },
     { 0x80064844, 50, 0xF181231B, omt_spawnSegment_,      "omt_spawnSegment",      0,      33488 },
     { 0x8006490C, 69, 0x66E9AEDC, omt_poolAlloc_,         "omt_poolAlloc",         OUT_V0, 266 },
-    { 0x80064A20,118, 0xC1CADDF2, omt_mirrorTextures_,    "omt_mirrorTextures",    0,      69 },
-    { 0x80064D74,142, 0xC5BEEC86, omt_anim_set_,     "omt_anim_set",     0,      3901 },
+    { 0x80064A20,118, 0xC1CADDF2, omt_mirrorTextures_,    "omt_mirrorTextures",    0,      91965 },
+    { 0x80064D74,142, 0xC5BEEC86, omt_anim_set_,     "omt_anim_set",     0,      6765 },
     { 0x80064FB4,255, 0xC6BDDF46, omt_riderStats_,        "omt_riderStats",        OUT_V0, 171 },
-    { 0x80068C14,102, 0xE2B1F910, omt_riderMatrices_,     "omt_riderMatrices",     0,      624 },
+    { 0x80068C14,102, 0xE2B1F910, omt_riderMatrices_,     "omt_riderMatrices",     0,      629 },
     { 0x80068DAC,133, 0xFF3E7823, omt_placeInSegment_,    "omt_placeInSegment",    OUT_V0, 1547 },
-    { 0x80069480, 36, 0xBE4022B1, omt_8006A1EC_,          "omt_8006A1EC",          0,      36 },
-    { 0x80069510, 22, 0xBB86174E, omt_checksum_,          "omt_checksum",          OUT_V0, 22 },
-    { 0x80069568,156, 0xD2079A84, omt_readTrickCombos_,   "omt_readTrickCombos",   OUT_V0, 588 },
-    { 0x800697D8,146, 0x929B28F5, omt_riderAxes_,         "omt_riderAxes",         0,      196 },
-    { 0x80069A20, 77, 0xE80F2E64, omt_axisLatch_,         "omt_axisLatch",         OUT_V0, 20 },
+    { 0x80069568,156, 0xD2079A84, omt_readTrickCombos_,   "omt_readTrickCombos",   OUT_V0, 627 },
+    { 0x800697D8,146, 0x929B28F5, omt_riderAxes_,         "omt_riderAxes",         0,      199 },
+    { 0x80069A20, 77, 0xE80F2E64, omt_axisLatch_,         "omt_axisLatch",         OUT_V0, 18 },
     { 0x80069B88, 81, 0xDBA4A45D, omt_initShadowPrim_,    "omt_initShadowPrim",    0,      136 },
     { 0x80069CCC, 75, 0x354C759F, omt_riderSpeed_,        "omt_riderSpeed",        OUT_V0, 122 },
     { 0x80069F34,156, 0x0D0AA19D, omt_drawShadow_,        "omt_drawShadow",        0,      429 },
     { 0x8006B0CC,208, 0x1D695340, omt_drawRaceHud_,       "omt_drawRaceHud",       0,       50 },
     { 0x8006B5F0,133, 0x4CF4518B, omt_setupCourseSpecials_, "omt_setupCourseSpecials", 0,    35 },
-    { 0x8006CF20,193, 0x017C4672, omt_groundHeight_,      "omt_groundHeight",      OUT_V0, 660 },
-    { 0x8006E79C, 59, 0xF8EA25EF, omt_findSegment_,       "omt_findSegment",       OUT_V0, 1327 },
-    { 0x8006E888, 61, 0x285C210F, omt_groundProbe_,       "omt_groundProbe",       OUT_V0, 850 },
+    { 0x8006CF20,193, 0x017C4672, omt_groundHeight_,      "omt_groundHeight",      OUT_V0, 823 },
+    { 0x8006E79C, 59, 0xF8EA25EF, omt_findSegment_,       "omt_findSegment",       OUT_V0, 1333 },
+    { 0x8006E888, 61, 0x285C210F, omt_groundProbe_,       "omt_groundProbe",       OUT_V0, 1162 },
     { 0x8006E97C,151, 0x6C1E6CC7, omt_projectOnGround_,   "omt_projectOnGround",   0,      225 },
-    { 0x8006EFE4,136, 0x5246AE7F, omt_slopeAngle_,        "omt_slopeAngle",        OUT_V0, 260 },
+    { 0x8006EFE4,136, 0x5246AE7F, omt_slopeAngle_,        "omt_slopeAngle",        OUT_V0, 258 },
     { 0x8006F204,147, 0xFC9B7AB4, omt_groundContact_,     "omt_groundContact",     OUT_V0, 348 },
     { 0 } };

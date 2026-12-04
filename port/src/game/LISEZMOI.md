@@ -42,8 +42,12 @@ const GameFn game_libgpu[] = {      /* nom unique : game_<fichier> ; build.sh la
 - **Cadre de pile** : abaisser SP de la taille du cadre d'origine dès l'entrée (`SP -= n` … `SP += n`) quand la
   fonction appelle d'autres fonctions : certaines appelées lisent des mots de pile jamais écrits (bourrage d'un
   SVECTOR chargé par lwc2…), et le BIOS note SP lors d'un appel système.
-- **Coût** : nombre moyen d'instructions d'origine par appel, donné par `--verifier` (« origine N instr./appel ») ; il
-  garde la cadence du jeu (les interruptions et le matériel avancent d'autant).
+- **Coût** : nombre moyen d'instructions d'origine par appel, appelées comprises, donné par `--verifier` (« origine N
+  instr./appel ») ; il garde la cadence du jeu (les interruptions et le matériel avancent d'autant). À la fin d'un
+  appel lisible, seul le temps que les appelées (code d'origine, lectures du matériel) n'ont pas déjà fait passer est
+  ajouté. Exception : une fonction qui appelle une attente (VSync, DrawSync…) se mesure avec l'attente poussée jusqu'à
+  son délai de garde (le code vérifié tourne sans interruption) ; lui déclarer son coût propre (quelques centaines),
+  l'attente réelle faisant déjà passer le temps.
 
 ## Outils de game.h
 
@@ -72,8 +76,13 @@ const GameFn game_libgpu[] = {      /* nom unique : game_<fichier> ; build.sh la
 - `mult` : produit 64 bits ; `mflo` = les 32 bits bas.
 - Une fonction en assembleur peut prendre ses arguments ailleurs que dans A0..A3 (t0, t1…) et rendre des résultats dans
   n'importe quel registre : lire le code de l'appelant au besoin.
-- Pas de fonction qui attend une interruption (VSync, fin d'un transfert, boucle sur un compteur mis à jour par une
-  interruption) : la vérification exécute chaque appel d'un bloc, sans interruption, et la déclare « trop longue ».
+- Pas de boucle C qui attend une interruption (VSync, fin d'un transfert, compteur mis à jour par une interruption) :
+  la vérification exécute chaque appel d'un bloc, sans interruption (« trop long »), et hors vérification le temps
+  n'avance pas pendant le C lisible (sauf aux lectures du matériel). L'attente doit rester dans le code d'origine
+  appelé (`CALLn`). Là, les VBlank passent normalement : la boucle de l'exe ne reprend la main qu'à la fin de la
+  fonction lisible, mais `game_vblank_hook` (game.c) fait à chaque VBlank son travail d'une image (affichage, son,
+  manette, cadence ; en test : boutons programmés, captures, compteur d'images). Une fonction lisible peut donc
+  durer plusieurs images (fin d'image avec VSync, écran qui attend une touche).
 
 ## Vérifier
 
@@ -99,9 +108,11 @@ appelée sur le parcours de test n'a pas sa place ici (elle ne serait pas vérif
 - `SEUL="src/game/a.c src/game/b.c" ./verifier.sh exe` : ne vérifie que les fonctions des tables de ces fichiers (les
   autres tournent en version lisible : la cadence, donc le chemin des parcours au hasard, reste celle de l'exe
   complet). Le filtre se fait par nom : deux fonctions de même nom dans deux fichiers se mélangent.
-- Parcours (`PARCOURS=…`, `tous` pour les cinq) : `course` (Big Air), `hasard7` (SBC1, SBC2), `hasard11` (FREE),
-  `hasard27` (OMT, BP, SBC2), `hasard37` (BP, FREE, HP). Un coût déclaré change la cadence, donc le chemin d'un
-  parcours au hasard : remettre les coûts mesurés avant la vérification finale.
+- Parcours (`PARCOURS=…`, `tous` pour les six) : `course` (Big Air), `hasard5` (BP, SBC1, SBC2), `hasard7` (SBC1,
+  SBC2), `hasard10` (HP), `hasard29` (FREE), `hasard33` (OMT). Un coût déclaré change la cadence, donc le chemin d'un
+  parcours au hasard : après un changement de coût, revoir quelles courses chaque graine traverse (une partie
+  `--verifier-seulement free_end_frame,hp_end_frame,…` par graine : nombre d'appels) et choisir les graines.
+- `LIMITE=secondes` (3600 par défaut) : durée maximale d'une partie de vérification (un blocage n'arrête pas tout).
 
 ## Overlays de course : copies
 

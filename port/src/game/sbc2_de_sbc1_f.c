@@ -346,11 +346,11 @@ static u32 sbc2_length_2d(u32 x, u32 y) {
 static void sbc2_length_2d_(void) { V0 = sbc2_length_2d(A0, A1); }
 
 const GameFn game_sbc2_de_sbc1_f[] = {
-    { 0x800752A8, 370, 0xDDF7065F, sbc2_menu_,              "sbc2_menu",              OUT_V0, 2149 },
+    { 0x800752A8, 370, 0xDDF7065F, sbc2_menu_,              "sbc2_menu",              OUT_V0, 2150 },
     { 0x800770F4,  22, 0x41BDC4FF, sbc2_draw_marker_, "sbc2_draw_marker", 0,      83 },
-    { 0x800778E0,  18, 0x6EF25959, sbc2_free_bufs_b,  "sbc2_free_bufs_b", 0,      113 },
-    { 0x8008A668,  22, 0x1997C1DB, sbc2_length_2d_,   "sbc2_length_2d",   OUT_V0, 50 },
-    { 0x8008AE58,  92, 0x7BD9A287, sbc2_text_sprt_,      "sbc2_text_sprt",      OUT_V0, 321 },
+    { 0x800778E0,  18, 0x6EF25959, sbc2_free_bufs_b,  "sbc2_free_bufs_b", 0,      120 },
+    { 0x8008A668,  22, 0x1997C1DB, sbc2_length_2d_,   "sbc2_length_2d",   OUT_V0, 51 },
+    { 0x8008AE58,  92, 0x7BD9A287, sbc2_text_sprt_,      "sbc2_text_sprt",      OUT_V0, 342 },
     { 0x8008B05C,  83, 0x82E9E858, sbc2_print_,          "sbc2_print",          0,      594 },
     { 0x8008BE2C,  33, 0x96704BC7, sbc2_add_sprt_,    "sbc2_add_sprt",    0,      33 },
     { 0x8008BEB0,  28, 0x7EA66516, sbc2_add_mode_,    "sbc2_add_mode",    0,      28 },

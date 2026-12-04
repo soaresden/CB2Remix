@@ -134,6 +134,6 @@ static void hp_strip_banner_draw_(void)    { V0 = hp_strip_banner_draw(A0, A1, A
 
 const GameFn game_hp_de_sbc2_e[] = {
     { 0x8007AAC4, 119, 0xFF306807, hp_banner_frame_,   "hp_banner_frame",   OUT_V0, 160 },
-    { 0x8007ACA0, 171, 0x7B887091, hp_banner_shatter_, "hp_banner_shatter", OUT_V0, 3398 },
+    { 0x8007ACA0, 171, 0x7B887091, hp_banner_shatter_, "hp_banner_shatter", OUT_V0, 3318 },
     { 0x8007D324, 123, 0x0405DAC2, hp_strip_banner_draw_,  "hp_strip_banner_draw",  OUT_V0, 39 },
     { 0 } };

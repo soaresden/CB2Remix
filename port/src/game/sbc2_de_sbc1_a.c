@@ -12,6 +12,11 @@
  * Les noms Gs… des fonctions de l'exe viennent de la bibliothèque graphique étendue de Sony (libgs) : reconnus à leur
  * forme et à leurs arguments (pas de message de débogage), donc probables. */
 #include "../game.h"
+
+/* ---- fonctions de l'exe ---- */
+#define CLEAR_OTAG_R        0x80029DC0u   /* ClearOTagR(ot, n) */
+#define GS_GET_ACTIVE_BUFF  0x8002E228u   /* GsGetActiveBuff() : numéro du tampon d'image actif (0 ou 1) */
+#define GS_SET_WORK_BASE    0x8002F820u   /* GsSetWorkBase(p) : zone où écrire les primitives */
 #define READ_GEOM_OFFSET    0x800201FCu   /* ReadGeomOffset(&x, &y) : centre de l'écran du GTE */
 #define SBC2_DRAW_FX_PACKET     0x8007FBCCu   /* écrit des primitives à partir de GS_PACKET_P ; renvoie la suite */
 #define SBC2_FX_7               0x800818D0u
@@ -25,7 +30,10 @@
 #define SBC2_COUNTER        0x8008F180u   /* u32 : compteur (posé ou augmenté sans débordement) */
 #define SBC2_SETTING        0x80091458u   /* s32 : réglage posé par sbc2_set_setting (ni négatif ni 1) */
 #define SBC2_FX_TABLE       0x8008D224u   /* 4 x { s16 type, s16 numéro } : effets à afficher */
+#define SBC2_GS_OT          0x8009A8ACu   /* 2 x GsOT (20 octets) : tables d'ordre des deux tampons */
+#define SBC2_PACKET_AREA    0x8009A8E8u   /* 2 x u32 : zones des primitives des deux tampons */
 #define SBC2_FX_OBJ         0x8009BBC4u   /* u32 : objet de l'effet supplémentaire du type 9 */
+#define SBC2_CUR_OT         0x8009BBA4u   /* u32 : GsOT de l'image en cours */
 #define SBC2_COURSE         0x8009BBFCu   /* u32 : description de la course (+20 s16 numéro de piste, +24 s32 genre) */
 #define SBC2_GEOM_OFS_X     0x8009BC00u   /* s32 : centre de l'écran gardé (x) */
 #define SBC2_GEOM_OFS_Y     0x8009BC08u   /* s32 : (y) */
@@ -40,6 +48,17 @@
 #define GSOT_ORG 4                        /* GsOT : +4 début de la table */
 
 static s32 course_track(void) { return rds16(rd32(SBC2_COURSE) + 20); }
+
+/* 0x8005BD7C : début d'image : la zone des primitives et la table d'ordre du tampon actif, table vidée (2048 entrées) */
+static void sbc2_begin_frame(void) {
+    s32 buf = (s16)CALL0(GS_GET_ACTIVE_BUFF);
+    CALL1(GS_SET_WORK_BASE, rd32(SBC2_PACKET_AREA + 4 * buf));
+    u32 ot = SBC2_GS_OT + 20 * buf;
+    for (int i = 0; i < 1; i++, ot += 40) {           /* une seule table par image */
+        wr32(SBC2_CUR_OT + 4 * i, ot);
+        CALL2(CLEAR_OTAG_R, rd32(ot + GSOT_ORG), 2048);
+    }
+}
 
 /* 0x8005BE14 : compteur : mode 0 = le poser à v ; mode 1 = lui ajouter v s'il ne déborde pas ; renvoie sa valeur */
 static u32 sbc2_counter(u32 v, u32 mode) {
@@ -211,6 +230,8 @@ static s32 sbc2_camera_filter(u32 c, s32 target, s32 cur) {
     s32 d = old - cur;
     return d < 6 ? old : cur + 5 + (d >> 6);
 }
+
+static void sbc2_begin_frame_(void) { FRAME(40, sbc2_begin_frame()); }
 static void sbc2_counter_(void)           { V0 = sbc2_counter(A0, A1); }
 static void sbc2_set_setting_(void)       { sbc2_set_setting((s32)A0); }
 static void sbc2_fx_valid_(void)          { V0 = (u32)sbc2_fx_valid((s32)A0, A1); }
@@ -224,6 +245,7 @@ static void sbc2_set_views_(void)         { sbc2_set_views((s32)A0); }
 static void sbc2_camera_filter_(void)     { V0 = (u32)sbc2_camera_filter(A0, (s32)A1, (s32)A2); }
 
 const GameFn game_sbc2_de_sbc1_a[] = {
+    { 0x8005BD7C, 38, 0x9F11451D, sbc2_begin_frame_,        "sbc2_begin_frame",        0,      160 },
     { 0x8005BE14, 22, 0x01A99548, sbc2_counter_,            "sbc2_counter",            OUT_V0, 10 },
     { 0x8005BEB4,  8, 0xA3D33D79, sbc2_set_setting_,        "sbc2_set_setting",        0,      8 },
     { 0x8005C084, 125, 0xA148A856, sbc2_set_views_,        "sbc2_set_views",          0,      31 },
@@ -234,5 +256,5 @@ const GameFn game_sbc2_de_sbc1_a[] = {
     { 0x80060548, 19, 0xF4C75D9B, sbc2_attach_camera_,      "sbc2_attach_camera",      0,      19 },
     { 0x80061D9C, 72, 0xBB870E84, sbc2_init_camera_,        "sbc2_init_camera",        0,      214 },
     { 0x800621C0, 19, 0xAD2AC1CF, sbc2_camera_push_,        "sbc2_camera_push",        0,      19 },
-    { 0x8006220C, 124, 0x34F764C8, sbc2_camera_filter_,    "sbc2_camera_filter",      OUT_V0, 122 },
+    { 0x8006220C, 124, 0x34F764C8, sbc2_camera_filter_,    "sbc2_camera_filter",      OUT_V0, 126 },
     { 0 } };

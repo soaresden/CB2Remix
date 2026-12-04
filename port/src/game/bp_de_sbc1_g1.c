@@ -665,8 +665,8 @@ static void bp_rider_setup(u32 r, u32 cam, u32 reverse, u32 n, s32 start, u32 fl
 static void bp_rider_setup_(void) { bp_rider_setup(A0, A1, A2, A3, (s32)game_arg(4), game_arg(5)); }
 
 const GameFn game_bp_de_sbc1_g1[] = {
-    { 0x8005DD58, 435, 0xCE7B0F5D, bp_draw_scene_obj_, "bp_draw_scene_obj", 0, 36055 },
-    { 0x80063DC8, 484, 0x3332BB51, bp_rider_setup_, "bp_rider_setup", 0, 4517 },
-    { 0x8006B674, 571, 0x64E04019, bp_rider_step_rail_, "bp_rider_step_rail", 0, 4514 },
-    { 0x8006C070, 840, 0x2931FC91, bp_rider_move_, "bp_rider_move", OUT_V0, 3861 },
+    { 0x8005DD58, 435, 0xCE7B0F5D, bp_draw_scene_obj_, "bp_draw_scene_obj", 0, 36628 },
+    { 0x80063DC8, 484, 0x3332BB51, bp_rider_setup_, "bp_rider_setup", 0, 4513 },
+    { 0x8006B674, 571, 0x64E04019, bp_rider_step_rail_, "bp_rider_step_rail", 0, 4429 },
+    { 0x8006C070, 840, 0x2931FC91, bp_rider_move_, "bp_rider_move", OUT_V0, 3839 },
     { 0 } };

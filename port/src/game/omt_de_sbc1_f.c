@@ -19,10 +19,17 @@
 #define GET_TPAGE           0x80028B0Cu   /* GetTPage(tp, abr, x, y) */
 #define SET_DRAW_MODE       0x8002A7C4u   /* SetDrawMode(p, dfe, dtd, tpage, tw) */
 #define STRLEN              0x80044CF0u   /* strlen(s) */
+#define ROT_MATRIX          0x8002077Cu   /* RotMatrix(SVECTOR *rotation, MATRIX *m) */
+#define TRANS_MATRIX        0x8002004Cu   /* libgte : TransMatrix(m, v) */
+#define SCALE_MATRIX        0x8002007Cu   /* libgte : ScaleMatrix(m, v) */
 #define SCREEN_W            0x80059150u   /* s32 : largeur de l'écran */
 #define SCREEN_H            0x80059158u   /* s32 : hauteur */
 /* ---- fonctions de l'overlay (suite) ---- */
 #define OMT_TEXT_SPRT      0x8008FC90u   /* texte en sprites (ot, sprite, chaîne, x, y, pas x, pas y, retour) */
+#define OMT_FIND_OBJECT    0x80091718u   /* objet d'identifiant id dans la table (ou 0) */
+#define OMT_ALLOC_OBJECT   0x80091820u   /* crée l'objet id */
+#define OMT_FREE_OBJECT    0x800918ECu   /* libère l'objet id */
+#define OMT_SWAP_OBJECTS   0x80091988u   /* échange deux objets (table, liste, id, autre id) */
 #define OMT_SPRITE_RGB     0x800901BCu   /* couleur du sprite n de SPRITES (n, semi-transparent, r, g, b) */
 #define OMT_PRINT          0x8008FE94u   /* texte avec un sprite de SPRITES (ot, n, chaîne, colonne, ligne, retour) */
 #define HUD_SPRITE_B        0x8009C344u   /* s32 : numéro du sprite de SPRITES (police) des menus */
@@ -113,6 +120,86 @@ static void omt_print(u32 ot, u32 n, u32 str, s32 col, s32 row, u32 wrap) {
     SP += 72;
 }
 static void omt_print_(void) { omt_print(A0, A1, A2, (s32)A3, (s32)game_arg(4), game_arg(5)); }
+
+/* ================================================================== objets animés (voir omt_d.c) */
+
+/* 0x80091BAC : défait une commande d'animation (pendant de omt_anim_command, omt_d.c : mot de commande =
+ * identifiant sur 16 bits, opération sur 4, options sur 4, longueur en mots sur 8). Seules les transformations
+ * relatives du repère (opération 1, option 1) changent de sens : rotation et translation retranchées (l'échelle
+ * est multipliée comme à l'aller) ; le reste est rejoué tel quel (attribut, échange, repère parent, création ou
+ * libération) ; pas de lumière. Renvoie la commande suivante. */
+static u32 omt_anim_command_undo(u32 cmd, u32 tbl, u32 list) {
+    u32 w = rd32(cmd), args = cmd + 4;
+    u32 id = w & 0xffff, op = (w >> 16) & 0xf, fl = (w >> 20) & 0xf;
+    SP -= 168;
+    u32 obj = CALL2(OMT_FIND_OBJECT, tbl, id), o = obj, m, par;
+    if (!obj) { o = SP + 16; m = SP + 40; par = SP + 72; }   /* objet absent : travail dans un brouillon sur la pile */
+    else {
+        u32 coord = rd32(obj + 4);
+        par = rd32(coord + 68); m = coord + 4;
+        wr32(coord, 0);                               /* repère à recalculer */
+    }
+    switch (op) {
+    case 0:
+        wr32(o, (rd32(o) & rd32(args)) | rd32(args + 4));
+        break;
+    case 1:
+        if (fl & 1) {                                 /* relative : retranchée */
+            if (fl & 2) {
+                for (int k = 0; k < 3; k++)
+                    wr16(par + 16 + 2 * k, (u16)(rd16(par + 16 + 2 * k) - (u32)(rds32(args + 4 * k) / 360)));
+                args += 12;
+            }
+            if (fl & 4) {
+                for (int k = 0; k < 3; k++)
+                    wr32(par + 4 * k, (u32)((s32)(rd32(par + 4 * k) * (u32)(s32)rds16(args + 2 * k)) >> 12));
+                args += 8;
+            }
+            if (fl & 8) for (int k = 0; k < 3; k++) wr32(par + 24 + 4 * k, rd32(par + 24 + 4 * k) - rd32(args + 4 * k));
+            CALL2(ROT_MATRIX, par + 16, m);
+            CALL2(SCALE_MATRIX, m, par);
+            CALL2(TRANS_MATRIX, m, par + 24);
+        } else {                                      /* absolue : comme à l'aller */
+            if (fl & 2) {
+                for (int k = 0; k < 3; k++) wr16(par + 16 + 2 * k, (u16)(rds32(args + 4 * k) / 360));
+                args += 12;
+                CALL2(ROT_MATRIX, par + 16, m);
+            }
+            if (fl & 4) {
+                for (int k = 0; k < 3; k++) wr32(par + 4 * k, (u32)(s32)rds16(args + 2 * k));
+                args += 8;
+                if (!(fl & 2)) CALL2(ROT_MATRIX, par + 16, m);
+                CALL2(SCALE_MATRIX, m, par);
+            }
+            if (fl & 8) {
+                for (int k = 0; k < 3; k++) wr32(par + 24 + 4 * k, rd32(args + 4 * k));
+                CALL2(TRANS_MATRIX, m, par + 24);
+            }
+        }
+        break;
+    case 2:
+        CALL4(OMT_SWAP_OBJECTS, tbl, list, id, rd16(args));
+        break;
+    case 3:
+        if (rd32(SP + 168 + 16) == 2) break;          /* 5e argument */
+        {
+            u32 sup = rd32(args);
+            if (sup == 0 || sup == 0xffff) wr32(rd32(o + 4) + 72, 0);
+            else {
+                u32 s = CALL2(OMT_FIND_OBJECT, tbl, sup);
+                wr32(rd32(o + 4) + 72, rd32(s + 4));
+            }
+        }
+        break;
+    case 8:
+        if (fl == 0) { if (!obj) CALL2(OMT_ALLOC_OBJECT, tbl, id); }
+        else if (fl == 1) { if (obj) CALL2(OMT_FREE_OBJECT, tbl, id); }
+        break;
+    }
+    SP += 168;
+    return cmd + (w >> 24) * 4;
+}
+static void omt_anim_command_undo_(void) { V0 = omt_anim_command_undo(A0, A1, A2); }
 
 /* ================================================================== menu de la course */
 
@@ -228,10 +315,11 @@ static void omt_menu_(void) {
 }
 
 const GameFn game_omt_de_sbc1_f[] = {
-    { 0x8007349C, 370, 0x67A145D0, omt_menu_,              "omt_menu",              OUT_V0, 2777 },
-    { 0x80075B84,  18, 0xA2D879DF, omt_free_bufs_b,  "omt_free_bufs_b", 0,      113 },
-    { 0x8008FC90,  92, 0x4F53F53F, omt_text_sprt_,      "omt_text_sprt",      OUT_V0, 407 },
+    { 0x8007349C, 370, 0x67A145D0, omt_menu_,              "omt_menu",              OUT_V0, 2781 },
+    { 0x80075B84,  18, 0xA2D879DF, omt_free_bufs_b,  "omt_free_bufs_b", 0,      120 },
+    { 0x8008FC90,  92, 0x4F53F53F, omt_text_sprt_,      "omt_text_sprt",      OUT_V0, 406 },
     { 0x8008FE94,  83, 0x7FB31978, omt_print_,          "omt_print",          0,      594 },
     { 0x80090C64,  33, 0x96704BC7, omt_add_sprt_,    "omt_add_sprt",    0,      33 },
     { 0x80090CE8,  28, 0x7EA66516, omt_add_mode_,    "omt_add_mode",    0,      28 },
+    { 0x80091BAC, 275, 0xA2190CB9, omt_anim_command_undo_, "omt_anim_command_undo", OUT_V0, 288 },
     { 0 } };
