@@ -50,6 +50,9 @@
  *   --ecran F:fichier    capture de ce que montre la fenêtre (960 x 720 : jauge, bandeau) à l'image F
  *   --client LxH         en fenêtre : taille imposée de la zone d'affichage (mesures) ; PERF=1 (environnement) : temps
  *                        par étape du fil principal et du présentateur sur la sortie d'erreur toutes les 250 images
+ *   --record F-G:dossier[:LxH]  enregistre les images F à G : video.rgb (rgb24, 60 i/s, toile 1920 x 1080 par défaut,
+ *                        4:3 au milieu ou 16:9 plein cadre selon la scène, images interpolées avec --interp) + audio.wav
+ *                        (mixage final) + info.txt ; montage : tools/promo.py (record.c)
  */
 #include <setjmp.h>
 #include "psx.h"
@@ -57,6 +60,7 @@
 #include "ciel.h"
 #include "fx.h"
 #include "apercu.h"
+#include "record.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -260,6 +264,7 @@ static void grab_at(double t, double force_alpha) {
     grab();
 }
 static void save_png(const char *path) { save_png_buf(path, fb, fb_w, fb_h); }
+static const u32 *rec_grab(double t, int *w, int *h) { grab_at(t, -1); *w = fb_w; *h = fb_h; return fb; }   /* --record */
 
 /* ------------------------------------------------------------------ fenêtre */
 #ifdef _WIN32
@@ -1013,7 +1018,11 @@ static void hl_vblank(void) {
     remix_hide_tick();
     int f = hl_f;
     if (f > headless) return;
-    { s16 tmp[4096 * 2]; int n = spu_out_pull(tmp, 4096); if (hl_wf && n) { fwrite(tmp, 4, (size_t)n, hl_wf); hl_wav_n += (u32)n; } }
+    { s16 tmp[4096 * 2]; int n = spu_out_pull(tmp, 4096); if (hl_wf && n) { fwrite(tmp, 4, (size_t)n, hl_wf); hl_wav_n += (u32)n; }
+#ifdef _WIN32
+      if (record_wants(f)) { scene_tick(); record_vblank(f, scene_wide(), rec_grab, tmp, n); }   /* --record : image + son, 16:9 comme la fenêtre */
+#endif
+    }
     for (int i = 0; i < npoke; i++) if (pokes[i].f == f) *(u16 *)(P->ram + (pokes[i].a & 0x1ffffe)) = (u16)pokes[i].v;
     for (int i = 0; i < nshots; i++) if (shots[i].frame == f) { grab(); save_png(shots[i].path); }
     etat_pending_tick(st_save_f >= 0 && !st_saved && f >= st_save_f);
@@ -1098,6 +1107,7 @@ int main(int argc, char **argv) {
         }
 #endif
         else if (!strcmp(argv[i], "--headless") && i + 1 < argc) headless = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--record") && i + 1 < argc) { if (!record_parse(argv[++i])) fprintf(stderr, "--record : attendu F-G:dossier[:LxH]\n"); }
 #ifdef _WIN32
         else if (!strcmp(argv[i], "--client") && i + 1 < argc) { if (sscanf(argv[++i], "%dx%d", &cli_w, &cli_h) != 2) cli_w = cli_h = 0; }   /* test : zone d'affichage imposée */
         else if (!strcmp(argv[i], "--fenetre-test") && i + 1 < argc) { char *t = argv[++i], *c = strchr(t, ':'); wt_n = atoi(t);
@@ -1278,6 +1288,7 @@ int main(int argc, char **argv) {
             }
         } }
         hl_jb_on = 0;
+        record_close();                                           /* --record arrêté par la fin du test */
 #ifdef _WIN32
         if (mshot) { grab(); menu_shot(mshot, mtab); }
 #endif

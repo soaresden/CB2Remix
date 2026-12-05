@@ -360,4 +360,7 @@ Tests sans fenêtre : `cb2native.exe --headless 3000 --press 2200-2206:START --s
 rapide et reprend à son image (`--hash` : même empreinte que la partie continue) ; `--passer-intro`, `--jauge`,
 `--trace-jauge` (état du saut et charges du rider à chaque image), `--ecran F:img.png` capture la fenêtre entière,
 jauge comprise ; en test en fenêtre, `--savestate F:etat` fait comme F5 à l'image F et `--loadstate etat` comme F9 à
-l'image 2).
+l'image 2). `--record F-G:dossier[:LxH]` enregistre les images F à G (`video.rgb` rgb24 à 60 i/s sur une toile 1920 x 1080,
+4:3 au milieu ou 16:9 plein cadre selon la scène, images intermédiaires avec `--interp`) et le mixage final du son
+(`audio.wav`) ; `src/record.c`. La vidéo promo du site se monte d'une commande avec `tools/promo.py` (ffmpeg : séquences
+scriptées, cartons, comparaison avant / après, logo final).
