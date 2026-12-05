@@ -37,6 +37,7 @@
       if (!d.files['/DATA/CHR/FR/1P/FRM1.PMD']) throw new Error(t('notCB2'));
       S.disc = d; S.file = f; if (window.CB2Music) CB2Music.setDisc(d, f.name); S.slots = {}; S.models = {}; S.cur = null; S.hist = []; S.patchedName = null;
       log(t('discOK', d.kind.toUpperCase(), Object.keys(d.files).length));
+      if (d.kind === 'iso') log(t('isoNote'));
       // Remix extras (competition textures of Gray / Snowman)
       S.state = 'other'; S.cfgOnDisc = null;
       try {
@@ -371,7 +372,7 @@
       const r = await d.build(sec, L);
       const blob = new Blob(r.parts.map((p) => (p instanceof Uint8Array ? p : S.file.slice(p.a, p.b))));
       const base = S.file.name.replace(/\.(chd|bin|img|iso)$/i, '');
-      const name = d.kind === 'bin' ? S.file.name : base + (withRemix ? ' (Remix v' + window.REMIX_MODS.version + ')' : '') + t('skinsSuffix') + '.chd';
+      const name = d.kind === 'bin' ? S.file.name : base + (withRemix ? ' (Remix v' + window.REMIX_MODS.version + ')' : '') + t('skinsSuffix') + (d.kind === 'iso' ? '.iso' : '.chd');
       dl(blob, name); L(t('downloading', name, (blob.size / 1048576).toFixed(0)));
     } catch (e) { L(t('error', e.message)); console.error(e); }
   };
@@ -658,8 +659,8 @@
       st(t('assembling'));
       const r = withUS ? await d.composeSoundtrack(S.us, mods, US_MUSIC, (x) => st(t('assembling') + ' ' + x)) : await d.build(mods, (x) => st(t('assembling') + ' ' + x));
       const blob = new Blob(r.parts.map((p) => (p instanceof Uint8Array ? p : (p.f ? S.usFile : S.file).slice(p.a, p.b))));
-      const base = S.file.name.replace(/\.chd$/i, '').replace(/ \(Remix[^)]*\)$/, '');
-      const name = d.kind === 'bin' ? S.file.name : base + (isUS ? ' (Remix US v' + window.REMIX_MODS.version + ').chd' : ' (Remix v' + window.REMIX_MODS.version + ').chd');
+      const base = S.file.name.replace(/\.(chd|iso)$/i, '').replace(/ \(Remix[^)]*\)$/, ''), ext = d.kind === 'iso' ? '.iso' : '.chd';
+      const name = d.kind === 'bin' ? S.file.name : base + (isUS ? ' (Remix US v' + window.REMIX_MODS.version + ')' + ext : ' (Remix v' + window.REMIX_MODS.version + ')' + ext);
       dl(blob, name); S.patchedName = name; st(t('patchDone', name) + (isUS ? '' : '\n' + t('cfgCode') + ' : ' + code));
     } catch (e) { st(e.code === 'source' ? t('patchSource') : t('error', e.message)); console.error(e); }
     S.patching = false; $('#patchGo').disabled = false;

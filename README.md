@@ -35,6 +35,13 @@ python3 make_remix.py "Cool Boarders 2 (Europe).chd"
 Résultat : `build/Cool Boarders 2 Remix (Europe).chd`. Pas besoin de chdman : le CHD est lu et réécrit en Python, seuls les
 blocs modifiés sont réécrits et le reste garde la compression d'origine.
 
+Formats acceptés partout (site, patcheur Batocera / PC, `make_remix.py`, portage natif), version européenne et
+américaine : `.chd` ; BIN/CUE à un `.bin` ou à un `.bin` par piste (Redump : donner le `.cue` ; sur le site, choisir le
+« (Track 01).bin ») ; `.bin` seul ; `.iso`. Le résultat garde le format de la source (`.chd`, `.cue` + `.bin`, un par
+piste si la source en a plusieurs, ou `.iso`). Un `.iso` n'a que la piste de données : **pas de musique** (les musiques
+sont les pistes audio du CD) et films sans son (secteurs XA tronqués) ; le jeu se joue quand même. Les musiques de
+l'autre version (`--us-music`, `--pal-music`, site) demandent les deux jeux en `.chd`.
+
 Avec `--release`, la commande produit aussi tout ce qu'on distribue :
 
 | Fichier (`build/`) | Usage |

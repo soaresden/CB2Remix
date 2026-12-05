@@ -10,9 +10,12 @@
     python3 make_remix.py original.chd --config CB2-05G0-0008-KG       -> only the mods of a configuration code (site)
                                                                         and patches.js for the web site
 
-Input: CHD (v5, cdlz/cdzl) or BIN (MODE2/2352, single file) of Cool Boarders 2 PAL (SCES-00992), unmodified.
+Input: Cool Boarders 2 PAL (SCES-00992) or USA (SCUS-94358), unmodified, as CHD (v5), BIN/CUE (one .bin or one .bin
+per track: give the .cue), a lone .bin (MODE2/2352) or an .iso (2048 bytes per sector: no music, an .iso has no CD
+audio tracks). The output has the format of the source (.chd, .cue + .bin(s), .iso; cb2disc.write_output).
 Steps: extract the data track and its files into work/, run the Remix build (remix/remix.py), then write the result
 (only the changed sectors are rewritten; a CHD output keeps the original's compression for everything else).
+The music of the other version (--us-music / --pal-music) needs both discs as CHD.
 """
 import argparse, base64, gzip, os, struct, sys, time, zlib
 ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -26,9 +29,7 @@ def log(*a): print(*a, flush=True)
 
 def extract(disc, fs_dir, track_bin):
     """all ISO9660 files -> fs_dir, data track (as stored, MODE2/2352) -> track_bin; returns the sector count"""
-    n = struct.unpack_from('<I', disc.user(16), 80)[0]          # volume space size (BIN source)
-    if disc.kind == 'chd':                                      # CHD: length of track 1 from the track list
-        n = next(int(cb2disc.cht2(dt)['FRAMES']) for tg, _, dt in cb2disc.read_meta(disc.img) if tg in (b'CHT2', b'CHTR'))
+    n = disc.data_frames()                                      # length of track 1 (CHD track list, .cue, *.DA files)
     for p, (lba, size, is_dir) in sorted(disc.files.items()):
         dst = os.path.join(fs_dir, p.lstrip('/'))
         if is_dir: os.makedirs(dst, exist_ok=True); continue
@@ -57,7 +58,7 @@ def main_usa(a, disc, t0):
     the music of the European disc (cb2disc.compose_soundtrack the other way, mapping CB2_PAL_MUSIC)"""
     import gzip
     if a.us_music or a.config or a.release: sys.exit('--us-music, --config et --release sont pour le disque européen.')
-    ext = '.chd' if disc.kind == 'chd' else '.bin'
+    ext = cb2disc.output_ext(disc)
     out = a.output or os.path.join(ROOT, 'build', 'Cool Boarders 2 Remix (USA)' + ext)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     log('1/2 Patch du Remix américain (remix/cb2remix_usa.delta.gz) ...')
@@ -66,23 +67,29 @@ def main_usa(a, disc, t0):
     except cb2disc.SourceError as e: sys.exit("Ce disque n'est pas Cool Boarders 2 (USA) d'origine : %s" % e)
     log('   %d secteurs modifiés' % len(mods))
     log('2/2 Écriture de %s ...' % out)
-    tmp = out + '.part'
     if a.pal_music:
         if disc.kind != 'chd': sys.exit('Les musiques européennes demandent un jeu américain en .chd.')
         eu = cb2disc.Disc(a.pal_music)
         if '/SCES_009.92' not in eu.files: sys.exit("%s n'est pas Cool Boarders 2 (Europe) (SCES-00992)." % a.pal_music)
+        if eu.kind != 'chd': sys.exit('Les musiques européennes demandent le jeu européen en .chd.')
+        tmp = out + '.part'
         cb2disc.compose_soundtrack(disc, eu, mods, tmp, mapping=cb2disc.CB2_PAL_MUSIC, log=lambda m: log('   ' + m))
+        os.replace(tmp, out)
     else:
-        cb2disc.write_patched(disc, mods, tmp, log=lambda m: log('   ' + m))
-    os.replace(tmp, out)
-    if ext == '.bin':
-        open(os.path.splitext(out)[0] + '.cue', 'w').write('FILE "%s" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n' % os.path.basename(out))
+        write(disc, mods, out)
     log('Terminé en %.0f s : %s' % (time.time() - t0, out))
+
+def write(disc, mods, out):
+    """the result in the format of the source (cb2disc.write_output), with a word when the music is missing"""
+    files = cb2disc.write_output(disc, mods, out, log=lambda m: log('   ' + m))
+    if len(files) > 2: log('   %d fichiers (un .bin par piste, comme la source) + %s' % (len(files) - 1, os.path.basename(files[-1])))
+    if disc.kind == 'iso': log("   image .iso : pas de musique (un .iso n'a pas les pistes audio du CD) ni de son dans les films")
+    elif not disc.has_audio(): log('   pas de pistes audio dans la source : pas de musique')
 
 def main():
     ap = argparse.ArgumentParser(description='Construit Cool Boarders 2 Remix à partir de ton disque d\'origine.')
-    ap.add_argument('source', help='CHD ou BIN de Cool Boarders 2 (Europe) [SCES-00992] ou (USA) [SCUS-94358], non modifié')
-    ap.add_argument('-o', '--output', help='fichier de sortie (.chd si la source est un CHD, sinon .bin)')
+    ap.add_argument('source', help='Cool Boarders 2 (Europe) [SCES-00992] ou (USA) [SCUS-94358] non modifié : .chd, .cue (un ou plusieurs .bin), .bin ou .iso')
+    ap.add_argument('-o', '--output', help='fichier de sortie, dans le format de la source (.chd, .cue + .bin, .iso)')
     ap.add_argument('--release', action='store_true', help='produit aussi le patch delta, le patcheur Batocera et patches.js')
     ap.add_argument('--keep', action='store_true', help='garde work/ (fichiers extraits) pour une prochaine fois')
     ap.add_argument('--config', metavar='CODE', help='code de configuration du site (CB2-…) : seulement les mods choisis')
@@ -96,7 +103,7 @@ def main():
     exe = disc.read_file('/SCES_009.92')
     if zlib.crc32(exe) != ORIG_EXE_CRC:
         sys.exit("Ce disque n'est pas Cool Boarders 2 (PAL) d'origine (exécutable différent : déjà patché ?).")
-    ext = '.chd' if disc.kind == 'chd' else '.bin'
+    ext = cb2disc.output_ext(disc)
     out = a.output or os.path.join(ROOT, 'build', 'Cool Boarders 2 Remix (Europe)' + ext)
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     if a.config:                                              # modular build: no extraction needed
@@ -108,10 +115,12 @@ def main():
         mods = modular.apply(disc, modular.load(os.path.join(ROOT, 'remix', 'cb2remix_mods.json.gz')), c['mods'])
         modular.mark(disc, mods, code)
         if not a.output: out = os.path.join(ROOT, 'build', 'Cool Boarders 2 Remix %s (Europe)%s' % (code[4:], ext))
-        tmp = out + '.part'
-        if a.us_music: cb2disc.compose_soundtrack(disc, cb2disc.Disc(a.us_music), mods, tmp, log=lambda m: log('   ' + m))
-        else: cb2disc.write_patched(disc, mods, tmp, log=lambda m: log('   ' + m))
-        os.replace(tmp, out); log('Terminé en %.0f s : %s' % (time.time() - t0, out)); return
+        if a.us_music:
+            us = cb2disc.Disc(a.us_music)
+            if disc.kind != 'chd' or us.kind != 'chd': sys.exit('Les musiques US demandent les deux jeux en .chd.')
+            tmp = out + '.part'; cb2disc.compose_soundtrack(disc, us, mods, tmp, log=lambda m: log('   ' + m)); os.replace(tmp, out)
+        else: write(disc, mods, out)
+        log('Terminé en %.0f s : %s' % (time.time() - t0, out)); return
     fs_dir = os.path.join(WORK, 'fs'); orig_bin = os.path.join(WORK, 'track1_original.bin'); remix_bin = os.path.join(WORK, 'track1_remix.bin')
     os.makedirs(fs_dir, exist_ok=True)
     log('1/3 Extraction du disque dans work/ ...')
@@ -125,18 +134,16 @@ def main():
     mods = changed_sectors(orig_bin, remix_bin, n)
     log('   %d secteurs modifiés' % len(mods))
     log('3/3 Écriture de %s ...' % out)
-    tmp = out + '.part'
     if a.us_music:
         if disc.kind != 'chd': sys.exit('Les musiques US demandent un jeu européen en .chd.')
         us = cb2disc.Disc(a.us_music)
         if '/SCUS_943.58' not in us.files: sys.exit("%s n'est pas Cool Boarders 2 USA (SCUS-94358)." % a.us_music)
+        if us.kind != 'chd': sys.exit('Les musiques US demandent le jeu américain en .chd.')
+        tmp = out + '.part'
         cb2disc.compose_soundtrack(disc, us, mods, tmp, log=lambda m: log('   ' + m))
+        os.replace(tmp, out)
     else:
-        cb2disc.write_patched(disc, mods, tmp, log=lambda m: log('   ' + m))
-    os.replace(tmp, out)
-    if ext == '.bin':
-        open(os.path.splitext(out)[0] + '.cue', 'w').write('FILE "%s" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n' % os.path.basename(out))
-        log('   (attention : une source BIN ne contient que la piste de données si ton .cue a plusieurs fichiers)')
+        write(disc, mods, out)
     if a.release:
         ver = open(os.path.join(ROOT, 'remix', 'VERSION')).read().strip()
         import mkdelta

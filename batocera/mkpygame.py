@@ -31,10 +31,11 @@ with zipfile.ZipFile(pc, 'w', zipfile.ZIP_DEFLATED) as z:
     z.writestr('LANCER.bat', bat)
     z.writestr('LISEZMOI.txt', ('Cool Boarders 2 Remix v%s - patcheur PC\r\n\r\n'
         '1. Installe Python 3 (python.org ; sous Windows coche "Add python.exe to PATH").\r\n'
-        '2. Mets ton Cool Boarders 2 (Europe) d\'origine (.chd, ou .bin + .cue) dans ce dossier.\r\n'
+        '2. Mets ton Cool Boarders 2 (Europe) d\'origine (.chd, .bin + .cue, un .bin par piste accepte, ou .iso) dans ce dossier.\r\n'
         '3. Double-clic sur LANCER.bat (Windows) ou lance : python3 CB2_Remix_Patcher.py\r\n'
         '   Si le jeu n\'est pas dans le dossier, une fenetre te demande de le choisir.\r\n'
-        '4. Le Remix est ecrit a cote : "Cool Boarders 2 Remix v%s (Europe).chd".\r\n'
+        '4. Le Remix est ecrit a cote : "Cool Boarders 2 Remix v%s (Europe).chd" (meme format que ton jeu : .chd,\r\n'
+        '   .cue + .bin, ou .iso ; un .iso n\'a pas de musique : pas de pistes audio).\r\n'
         '   Il marche dans DuckStation / RetroArch sur PC et sur Batocera (meme fichier).\r\n'
         '   Pygame est facultatif (pip install pygame) : sans lui, tout se passe dans la console.\r\n'
         '\r\nSans rien installer : le site https://soaresden.github.io/Cb2Remix/remix/ fait le meme patch dans le navigateur.\r\n') % (ver, ver))

@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 # Cool Boarders 2 Remix v__VER__ : patcheur pour Batocera (systeme "Pygame") et pour PC (Windows, Linux, Mac).
 # Batocera : mets ce fichier dans /userdata/roms/pygame/ puis lance-le depuis le systeme Pygame. Il cherche le
-# Cool Boarders 2 (PAL, SCES-00992) d'origine dans /userdata/roms/psx (.chd ou .bin/.cue).
+# Cool Boarders 2 (PAL, SCES-00992) d'origine dans /userdata/roms/psx (.chd, .bin/.cue a un ou plusieurs .bin, .bin
+# seul ou .iso).
 # PC : avec Python 3 installe, double-clic sur CB2_Remix_Patcher.py (ou LANCER.bat sous Windows). Il cherche le jeu
-# dans le dossier du patcheur ; sinon une fenetre demande de choisir le .chd (ou .bin). pygame est facultatif.
-# Le Remix est ecrit a cote : "Cool Boarders 2 Remix v__VER__ (Europe).chd" (ou .bin + .cue). Rien n'est telecharge.
-# Le meme .chd marche ensuite dans DuckStation / RetroArch sur PC et sur Batocera (ou une PlayStation, grave).
+# dans le dossier du patcheur ; sinon une fenetre demande de choisir le .chd (ou .cue, .bin, .iso). pygame est facultatif.
+# Le Remix est ecrit a cote, dans le format du jeu : "Cool Boarders 2 Remix v__VER__ (Europe).chd" (ou .cue + .bin, un
+# .bin par piste si la source en a plusieurs ; ou .iso, sans musique : un .iso n'a pas les pistes audio). Rien n'est
+# telecharge. Le meme fichier marche ensuite dans DuckStation / RetroArch sur PC et sur Batocera.
 # En ligne de commande : python3 CB2_Remix_Patcher.pygame source.chd destination.chd [usa.chd]
+#   (source .cue / .bin / .iso : destination .cue / .cue / .iso)
 # Si le CHD de Cool Boarders 2 (USA) est aussi dans roms/psx, il propose de mettre ses musiques dans le Remix.
 # Interrupteurs : un ecran liste les mods (croix haut/bas, A = cocher, START = construire). Le code de configuration
 # du site (CB2-XXXX-XXXX) peut etre mis dans cb2remix_code.txt a cote de ce fichier : il sert de reglage de depart.
@@ -77,16 +80,21 @@ def find_sources(log):
                 if root_.count(os.sep) - d.count(os.sep) >= depth: sub[:] = []
                 for fn in sorted(files):
                     p = os.path.join(root_, fn)
-                    if fn.lower().endswith(('.chd', '.bin')) and p not in seen: seen.add(p); yield p
+                    if fn.lower().endswith(('.chd', '.cue', '.bin', '.iso')) and p not in seen: seen.add(p); yield p
     looks = re.compile(r'cool.?boarders.?2|coolboarders2|\bcb2\b|sces.?009.?92|scus.?943.?58', re.I)
     cands = list(names(SEARCH_DIRS, 2))
     first = [p for p in cands if looks.search(os.path.basename(p))]
     rest = [p for p in names(["/userdata/roms/psx"] if BATOCERA else SEARCH_DIRS, 2) if p not in first]
+    opened = set()                       # data track files already seen (a .cue and its "(Track 01).bin")
     for group in (first, rest):
         for p in group:
             try:
+                if p.lower().endswith('.bin') and os.path.getsize(p) < 1 << 24: continue   # audio track, BIOS...
                 disc = Disc(p)
-                if '/SCUS_943.58' in disc.files and disc.kind == 'chd': usa.append((p, disc)); continue
+                key = os.path.normcase(os.path.abspath(disc.img.path))
+                if key in opened: continue
+                opened.add(key)
+                if '/SCUS_943.58' in disc.files: usa.append((p, disc)); continue
                 if '/SCES_009.92' not in disc.files: continue
             except Exception:
                 continue
@@ -107,20 +115,17 @@ def patch(src, dst, log=print, progress=lambda f: None, us=None, cfg=None):
         cfg = cfg or {'mods': [f for f in M['SHOWN'] if f != 'unlock'], 'us_music': us is not None, 'skins': []}
         mods = M['apply'](disc, PKG, cfg['mods'])
         M['mark'](disc, mods, M['encode_config'](cfg['mods'], cfg['us_music'], cfg['skins']))
-    tmp = dst + '.part'
     if us is not None:
+        if disc.kind != 'chd' or us.kind != 'chd': raise ValueError(T("les musiques de l'autre version demandent les deux jeux en .chd", "the other version's music needs both games as .chd"))
         log(T("Musiques de la version americaine...", "USA version music..."))
+        tmp = dst + '.part'
         compose_soundtrack(disc, us, mods, tmp, log=lambda m: None, progress=progress)
-    else:
-        write_patched(disc, mods, tmp, log=log, progress=progress)
-    os.replace(tmp, dst)
-    if disc.kind == 'bin':   # matching .cue next to the new .bin
-        base = os.path.splitext(disc.img.path)[0]
-        for cue in (base + '.cue', base + '.CUE'):
-            if os.path.exists(cue):
-                t = open(cue, encoding='latin1').read().replace(os.path.basename(disc.img.path), os.path.basename(dst))
-                open(os.path.splitext(dst)[0] + '.cue', 'w', encoding='latin1').write(t)
-                break
+        os.replace(tmp, dst)
+    else:                    # same format as the source: .chd, .cue + .bin (one per track if the source has several), .iso
+        dst = os.path.splitext(dst)[0] + output_ext(disc)
+        write_output(disc, mods, dst, log=log, progress=progress)
+        if disc.kind == 'iso': log(T("Image .iso : pas de musique (un .iso n'a pas les pistes audio du CD), films sans son", ".iso image: no music (an .iso has no CD audio tracks), silent movies"))
+        elif not disc.has_audio(): log(T("Pas de pistes audio dans la source : pas de musique", "No audio tracks in the source: no music"))
     return len(mods)
 
 NAMES = {f[0]: (f[1] if FR else f[2]).replace('\u2019', "'") for f in M['FEATURES']}
@@ -194,8 +199,8 @@ def pick_file():
     try:
         import tkinter, tkinter.filedialog
         r = tkinter.Tk(); r.withdraw()
-        p = tkinter.filedialog.askopenfilename(title=T("Choisis Cool Boarders 2 (Europe) d'origine (.chd ou .bin)", "Choose the original Cool Boarders 2 (Europe) (.chd or .bin)"),
-                                               initialdir=HERE, filetypes=[("CHD / BIN", "*.chd *.bin"), ("*", "*")])
+        p = tkinter.filedialog.askopenfilename(title=T("Choisis Cool Boarders 2 (Europe) d'origine (.chd, .cue, .bin ou .iso)", "Choose the original Cool Boarders 2 (Europe) (.chd, .cue, .bin or .iso)"),
+                                               initialdir=HERE, filetypes=[("CHD / CUE / BIN / ISO", "*.chd *.cue *.bin *.iso"), ("*", "*")])
         r.destroy(); return p or None
     except Exception as e:
         _log('tk', e)
@@ -244,25 +249,25 @@ def main():
                 if '/SCES_009.92' in disc.files:
                     if is_remix(disc): done.append(p)
                     else: orig.append((p, disc))
-                elif '/SCUS_943.58' in disc.files and disc.kind == 'chd': usa.append((p, disc))
+                elif '/SCUS_943.58' in disc.files: usa.append((p, disc))
                 else: say(T("Erreur : ce fichier n'est pas Cool Boarders 2", "Error: this file is not Cool Boarders 2"))
             except Exception as e: say(T("Erreur : ", "Error: ") + str(e))
     usa_orig = [(p, d) for p, d in usa if not is_remix(d)]
     if not orig and usa_orig:      # only the USA version: the US Remix
-        s, disc = usa_orig[0]; dst = os.path.join(os.path.dirname(s), "Cool Boarders 2 Remix v" + VERSION + " (USA).chd")
+        s, disc = usa_orig[0]; dst = os.path.join(os.path.dirname(s), "Cool Boarders 2 Remix v" + VERSION + " (USA)" + output_ext(disc))
         say(T("Source (USA) : ", "Source (USA): ") + s); say(T("Creation : ", "Writing: ") + dst)
         say(T("Remix US, 1re version : tout debloque + Hard/Mirror (L1+R1+X)", "US Remix, 1st version: everything unlocked + Hard/Mirror (L1+R1+X)"))
         try:
             n = patch(disc, dst, log=say, progress=lambda x: (state.__setitem__('p', x), pygame and draw()))
-            say((T("OK : termine (%d secteurs modifies). Mets a jour la liste des jeux.", "OK: done (%d sectors changed). Update the game list.") if BATOCERA else T("OK : termine (%d secteurs modifies). Ouvre le nouveau .chd dans ton emulateur (DuckStation, RetroArch...).", "OK: done (%d sectors changed). Open the new .chd in your emulator (DuckStation, RetroArch...).")) % n)
+            say((T("OK : termine (%d secteurs modifies). Mets a jour la liste des jeux.", "OK: done (%d sectors changed). Update the game list.") if BATOCERA else T("OK : termine (%d secteurs modifies). Ouvre le nouveau fichier dans ton emulateur (DuckStation, RetroArch...).", "OK: done (%d sectors changed). Open the new file in your emulator (DuckStation, RetroArch...).")) % n)
         except Exception as e:
             say(T("Erreur : ", "Error: ") + str(e))
     elif not orig:
         if done: say(T("OK : le Remix est deja la : ", "OK: Remix is already there: ") + done[0])
-        elif BATOCERA: say(T("Erreur : Cool Boarders 2 (PAL) d'origine introuvable dans /userdata/roms/psx (.chd ou .bin)", "Error: original Cool Boarders 2 (PAL) not found in /userdata/roms/psx (.chd or .bin)"))
-        else: say(T("Erreur : Cool Boarders 2 (PAL) d'origine introuvable : mets le .chd dans le dossier du patcheur", "Error: original Cool Boarders 2 (PAL) not found: put the .chd in the patcher's folder"))
+        elif BATOCERA: say(T("Erreur : Cool Boarders 2 (PAL) d'origine introuvable dans /userdata/roms/psx (.chd, .cue/.bin ou .iso)", "Error: original Cool Boarders 2 (PAL) not found in /userdata/roms/psx (.chd, .cue/.bin or .iso)"))
+        else: say(T("Erreur : Cool Boarders 2 (PAL) d'origine introuvable : mets le .chd (ou .cue/.bin, .iso) dans le dossier du patcheur", "Error: original Cool Boarders 2 (PAL) not found: put the .chd (or .cue/.bin, .iso) in the patcher's folder"))
     else:
-        s, disc = orig[0]; ext = '.chd' if disc.kind == 'chd' else '.bin'
+        s, disc = orig[0]; ext = output_ext(disc)
         # one job: the original disc becomes the Remix, with every mod; what can be chosen is chosen in the game
         # (REMIX OPTIONS, R1 on the mode select screen). 'unlock' stays out until it is one of those options.
         cfg = {'mods': [f for f in M['SHOWN'] if f != 'unlock'], 'us_music': False, 'skins': []}
@@ -280,7 +285,7 @@ def main():
             if pygame and x - last[0] > 0.01: last[0] = x; draw()
         try:
             n = patch(disc, dst, log=say, progress=prog, us=us, cfg=cfg)
-            say((T("OK : termine (%d secteurs modifies). Mets a jour la liste des jeux.", "OK: done (%d sectors changed). Update the game list.") if BATOCERA else T("OK : termine (%d secteurs modifies). Ouvre le nouveau .chd dans ton emulateur (DuckStation, RetroArch...).", "OK: done (%d sectors changed). Open the new .chd in your emulator (DuckStation, RetroArch...).")) % n)
+            say((T("OK : termine (%d secteurs modifies). Mets a jour la liste des jeux.", "OK: done (%d sectors changed). Update the game list.") if BATOCERA else T("OK : termine (%d secteurs modifies). Ouvre le nouveau fichier dans ton emulateur (DuckStation, RetroArch...).", "OK: done (%d sectors changed). Open the new file in your emulator (DuckStation, RetroArch...).")) % n)
         except Exception as e:
             say(T("Erreur : ", "Error: ") + str(e))
     say(T("Appuie sur un bouton pour quitter.", "Press a button to quit."))
@@ -298,7 +303,7 @@ def main():
 
 if __name__ == '__main__':
     a = sys.argv[1:]
-    if len(a) >= 2 and os.path.isfile(a[0]) and a[0].lower().endswith(('.chd', '.bin')) and a[1].lower().endswith(('.chd', '.bin')):      # source dest [--code CB2-...] [--us usa.chd]  (or the old form: source dest usa.chd)
+    if len(a) >= 2 and os.path.isfile(a[0]) and a[0].lower().endswith(('.chd', '.cue', '.bin', '.iso')) and a[1].lower().endswith(('.chd', '.cue', '.bin', '.iso')):      # source dest [--code CB2-...] [--us usa.chd]  (or the old form: source dest usa.chd)
         code = a[a.index('--code') + 1] if '--code' in a else None
         usp = a[a.index('--us') + 1] if '--us' in a else (a[2] if len(a) == 3 else None)
         cfg = M['decode_config'](code) if code else None
