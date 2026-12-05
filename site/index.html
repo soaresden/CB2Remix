@@ -42,8 +42,22 @@ h1{margin:0 0 14px;font:400 clamp(2rem,5vw,3.3rem)/1.04 var(--display);text-wrap
 .big{font:400 2rem var(--display);color:var(--acc);line-height:1.1}
 .note{border:1px solid var(--line);border-radius:14px;padding:14px 18px;color:var(--mut);margin:0 0 30px}
 footer{color:var(--mut);font-size:.85rem;padding:20px 0 40px;text-align:center}
-.tv{position:relative}
-.slides{position:relative;aspect-ratio:4/3;border-radius:10px;overflow:hidden;background:#000}
+.tv{position:relative;background:none;box-shadow:none;padding:0}
+.crt{position:relative;filter:drop-shadow(0 24px 40px rgba(0,0,0,.55))}
+.tvbody{display:block;width:100%;height:auto}
+/* l'écran : la fenêtre 360 x 270 de la télé (x 80, y 100 dans le viewBox 600 x 480), coins ronds du tube */
+.screen{position:absolute;left:13.33%;top:20.83%;width:60%;height:56.25%;border-radius:9.5%/12.6%;overflow:hidden;background:#05070a}
+.screen .glass{position:absolute;inset:0;pointer-events:none;border-radius:inherit;box-shadow:inset 0 0 28px 8px rgba(0,0,0,.55),inset 0 2px 0 rgba(255,255,255,.08);
+  background:radial-gradient(120% 90% at 18% 8%,rgba(255,255,255,.22),rgba(255,255,255,.05) 38%,transparent 60%)}
+.screen video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:none}
+.screen.playing video{display:block}.screen.playing .slides,.screen.playing .play,.screen.playing .glass{display:none}
+.play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;align-items:center;gap:8px;border:0;border-radius:999px;padding:10px 18px;
+  background:rgba(255,122,26,.92);color:#101b2b;font:800 13px var(--body);white-space:nowrap;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.play span{font-size:15px}.play:hover{background:var(--acc)}
+.screen.ready:not(.playing) .play{display:inline-flex}
+.soon{position:absolute;right:8px;bottom:8px;display:none;font:800 10px var(--body);letter-spacing:.08em;text-transform:uppercase;color:#f4fbff;background:rgba(10,22,38,.75);border-radius:999px;padding:3px 9px}
+.screen.novideo .soon{display:inline-block}
+.slides{position:absolute;inset:0;background:#000}
 .slides img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;image-rendering:pixelated;opacity:0;transition:opacity .8s}
 .slides img.on{opacity:1}
 .dots{display:flex;justify-content:center;gap:6px;margin-top:8px}
@@ -82,14 +96,51 @@ h2.sec{font:400 1.4rem var(--display);margin:34px 0 14px;letter-spacing:.02em} h
           <a class="btn" href="https://github.com/soaresden/Cb2Remix/tree/remix" data-t="b_mods">Branche des mods</a>
         </div>
       </div>
-      <figure class="tv"><div class="slides" id="slides">
-        <img class="on" src="remix/screens/feat_air.png" alt="" data-c="s1">
-        <img src="remix/screens/feat_crew.png" alt="" data-c="s2" loading="lazy">
-        <img src="remix/screens/feat_boost.png" alt="" data-c="s3" loading="lazy">
-        <img src="remix/screens/feat_ws.png" alt="" data-c="s4" loading="lazy">
-        <img src="remix/screens/feat_snowman.png" alt="" data-c="s5" loading="lazy">
-        <img src="remix/screens/mod_options.png" alt="" data-c="s6" loading="lazy">
-      </div><figcaption id="cap"></figcaption><div class="dots" id="dots"></div></figure>
+      <!-- La télé de l'écran des modes du jeu, redessinée en vectoriel ; la bande-annonce (site/promo/) se lit dedans -->
+      <figure class="tv" id="tv">
+        <div class="crt">
+          <svg class="tvbody" viewBox="0 0 600 480" aria-hidden="true">
+            <defs>
+              <linearGradient id="tvShell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e6e9ee"/><stop offset=".55" stop-color="#b8bec8"/><stop offset="1" stop-color="#7d8592"/></linearGradient>
+              <linearGradient id="tvEdge" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#4b525e"/></linearGradient>
+              <radialGradient id="tvKnob" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#5b616c"/><stop offset="1" stop-color="#15181d"/></radialGradient>
+              <radialGradient id="tvBall" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#6c737e"/></radialGradient>
+            </defs>
+            <ellipse cx="300" cy="452" rx="300" ry="20" fill="#f4fbff" opacity=".85"/>
+            <path d="M300 74 254 14M300 74l56-60" stroke="#aeb5bf" stroke-width="4" stroke-linecap="round"/>
+            <circle cx="254" cy="14" r="6" fill="url(#tvBall)"/><circle cx="356" cy="14" r="6" fill="url(#tvBall)"/>
+            <path d="M282 76a18 10 0 0 1 36 0z" fill="#8a919c"/>
+            <rect x="90" y="428" width="60" height="16" rx="5" fill="#2a2e35"/><rect x="420" y="428" width="60" height="16" rx="5" fill="#2a2e35"/>
+            <path d="M532 300c22 6 30 26 44 40s28 10 24 40" fill="none" stroke="#f0c233" stroke-width="5" stroke-linecap="round"/>
+            <path d="M534 322c14 10 18 34 36 44s30 2 28 32" fill="none" stroke="#d6453c" stroke-width="5" stroke-linecap="round"/>
+            <path d="M530 344c10 14 6 38 24 46s24 10 32 30" fill="none" stroke="#3b6fd6" stroke-width="5" stroke-linecap="round"/>
+            <rect x="40" y="72" width="490" height="360" rx="46" fill="url(#tvShell)" stroke="url(#tvEdge)" stroke-width="3"/>
+            <rect x="66" y="88" width="388" height="296" rx="40" fill="#1d2025" stroke="#3a3f47" stroke-width="2"/>
+            <rect x="80" y="100" width="360" height="270" rx="34" fill="#05070a"/>
+            <g>
+              <circle cx="492" cy="144" r="18" fill="url(#tvKnob)" stroke="#2b2f36" stroke-width="2"/><path d="M492 130v10" stroke="#e6e9ee" stroke-width="3" stroke-linecap="round"/>
+              <circle cx="492" cy="200" r="18" fill="url(#tvKnob)" stroke="#2b2f36" stroke-width="2"/><path d="M480 200h10" stroke="#e6e9ee" stroke-width="3" stroke-linecap="round"/>
+              <path d="M474 246h36M474 262h36M474 278h36M474 294h36M474 310h36M474 326h36" stroke="#6f7784" stroke-width="4" stroke-linecap="round"/>
+              <circle cx="492" cy="356" r="5" fill="#ff4a3d"/>
+            </g>
+          </svg>
+          <div class="screen" id="screen">
+            <div class="slides" id="slides">
+              <img class="on" src="remix/screens/feat_air.png" alt="" data-c="s1">
+              <img src="remix/screens/feat_crew.png" alt="" data-c="s2" loading="lazy">
+              <img src="remix/screens/feat_boost.png" alt="" data-c="s3" loading="lazy">
+              <img src="remix/screens/feat_ws.png" alt="" data-c="s4" loading="lazy">
+              <img src="remix/screens/feat_snowman.png" alt="" data-c="s5" loading="lazy">
+              <img src="remix/screens/mod_options.png" alt="" data-c="s6" loading="lazy">
+            </div>
+            <video id="promo" src="promo/cb2remix_promo.mp4" poster="promo/cb2remix_promo.jpg" preload="metadata" playsinline controls></video>
+            <button class="play" id="play" type="button"><span>▶</span> <b data-t="v_play">Lire la bande-annonce</b></button>
+            <span class="soon" data-t="v_soon">bande-annonce à venir</span>
+            <div class="glass"></div>
+          </div>
+        </div>
+        <figcaption id="cap"></figcaption><div class="dots" id="dots"></div>
+      </figure>
     </div>
   </div>
   <svg class="mountains" viewBox="0 0 1440 160" preserveAspectRatio="none" aria-hidden="true"><path fill="#0b1728" d="M0 160V96l120-48 110 58 160-86 140 92 120-54 170 70 150-92 160 84 110-40 100 50v80z"/><path fill="#f4fbff" opacity=".9" d="M390 20l-38 20 22-2 16 12 14-14 24 6zM890 14l-40 24 24-4 18 10 14-14 22 4z"/></svg>
@@ -116,7 +167,7 @@ h2.sec{font:400 1.4rem var(--display);margin:34px 0 14px;letter-spacing:.02em} h
     </section>
     <section class="card">
       <h2 data-t="r_t">Le Remix</h2>
-      <div class="big">v91</div>
+      <div class="big">v92</div>
       <p data-t="r_p">Le patch de mods, appliqué à ton disque dans le navigateur, sur Batocera ou sur PC.</p>
       <ul><li data-t="r_1">Riders cachés jouables, tenues, planches MAX</li>
           <li data-t="r_2">Contrôle en l'air, compteur de vitesse, vues de caméra</li>
@@ -155,6 +206,7 @@ h2.sec{font:400 1.4rem var(--display);margin:34px 0 14px;letter-spacing:.02em} h
 <script>
 const T={en:{kicker:'PlayStation · PAL SCES-00992 · US SCUS-94358 in progress',
 s1:'Air control in a race',s2:'Jicchi, Nick and Kelly, finally playable',s3:'SSX style boost',s4:'16:9 widescreen',s5:'Boss, Gray and Snowman in the championship',s6:'Your Remix, set in the game',
+v_play:'Play the trailer',v_soon:'trailer coming soon',v_cap:'The trailer: PC port, 16:9, 60 fps, and the Remix mods',
 k_h:'The PC port, <span>hands on</span>',k1_t:'Built-in menu',k1_p:'Remix mods, resolution, 16:9, sound. On a pad: L3 + R3.',
 k2_t:'Old / new',k2_p:'Original or redrawn graphics, mid-race. On a pad: click the right stick alone.',
 k3_t:'Fullscreen',k3_p:'Or F11. The window keeps the chosen shape (4:3 or 16:9).',k5_t:'Quick save',k5_p:'Save and reload anywhere. On a pad: right stick pressed + LB / RB.',k4_t:'Fast forward',k4_p:'Hold it to skip loads and waits.',
@@ -183,9 +235,15 @@ foot:'Fan project, not affiliated with UEP Systems or Sony. Cool Boarders is a t
 const FR={};document.querySelectorAll('[data-t]').forEach(e=>FR[e.dataset.t]=e.innerHTML);T.fr=FR;
 function lang(l){document.documentElement.lang=l;document.querySelectorAll('[data-t]').forEach(e=>{const v=T[l][e.dataset.t];if(v!=null)e.innerHTML=v});
 document.querySelectorAll('.lang button').forEach(b=>b.classList.toggle('on',b.dataset.l==l));try{localStorage.cb2lang=l}catch(e){}LG=l;cap()}
-const CFR={s1:"Le contrôle en l'air, en course",s2:'Jicchi, Nick et Kelly enfin jouables',s3:'SSX Style Boost',s4:"L'écran large 16:9",s5:'Boss, Gray et Snowman en championnat',s6:'Ton Remix, réglé dans le jeu'};
+const CFR={s1:"Le contrôle en l'air, en course",s2:'Jicchi, Nick et Kelly enfin jouables',s3:'SSX Style Boost',s4:"L'écran large 16:9",s5:'Boss, Gray et Snowman en championnat',s6:'Ton Remix, réglé dans le jeu',
+v_cap:'La bande-annonce : portage PC, 16:9, 60 images/s et les mods du Remix'};
 let LG='fr',SI=0;const SL=[...document.querySelectorAll('#slides img')],DT=document.getElementById('dots');
-function cap(){const k=SL[SI].dataset.c;document.getElementById('cap').textContent=(LG=='en'?T.en:CFR)[k]}
+const SC=document.getElementById('screen'),PV=document.getElementById('promo');
+function cap(){const k=SC.classList.contains('playing')?'v_cap':SL[SI].dataset.c;document.getElementById('cap').textContent=(LG=='en'?T.en:CFR)[k]}
+/* la bande-annonce dans la télé : bouton quand le mp4 est là (métadonnées lues), « à venir » sinon ; le diaporama reprend à la fin */
+PV.addEventListener('loadedmetadata',()=>SC.classList.add('ready'));PV.addEventListener('error',()=>SC.classList.add('novideo'));
+document.getElementById('play').onclick=()=>{SC.classList.add('playing');cap();PV.play()};
+PV.addEventListener('ended',()=>{SC.classList.remove('playing');cap()});
 function go(i){SL[SI].classList.remove('on');DT.children[SI].classList.remove('on');SI=(i+SL.length)%SL.length;SL[SI].classList.add('on');DT.children[SI].classList.add('on');cap()}
 SL.forEach((_,i)=>{const b=document.createElement('button');b.setAttribute('aria-label',String(i+1));b.onclick=()=>{go(i);clearInterval(TM);TM=setInterval(()=>go(SI+1),4500)};DT.appendChild(b)});
 DT.children[0].classList.add('on');cap();let TM=setInterval(()=>go(SI+1),4500);

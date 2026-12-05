@@ -51,7 +51,7 @@ static u16 *wbg; static u64 bg_hash; static int bg_rows, bg_cols;   /* fond + ma
 static Prim *wk; static int wk_cap;                  /* copie de travail des primitives (plus les carreaux ajoutés) */
 static int *cls, *uf, *grp; static u64 *tk; static int meta_cap;
 static u32 c15[32768];
-static u32 c_flips = ~0u; static int c_key, c_valid;
+static u32 c_flips = ~0u; static int c_key, c_valid; static const u32 *c_fb;   /* image gardée : quelle image du jeu, quels réglages, quel tampon */
 static int cost10; static double ph[6];           /* mise au point : temps par phase */
 
 void large_invalidate(void) { c_valid = 0; }
@@ -441,7 +441,7 @@ int large_grab(u32 *fb, int *fbw, int *fbh, size_t fb_max) {
     int Wd = w + 2 * M;
     if ((size_t)Wd * S * h * S > fb_max || Wd * S > 1024 * S) return 0;
     int key = (int)((u32)(S | large_ecart << 3 | gpu_hd2d << 5 | gpu_hdtex << 6) * 2654435761u ^ (u32)w * 40503u ^ (u32)h * 2246822519u ^ (u32)M * 3266489917u);
-    if (c_valid && c_flips == gpu_flips && c_key == key && *fbw == Wd * S && *fbh == h * S) return 1;   /* fb l'a déjà */
+    if (c_valid && c_fb == fb && c_flips == gpu_flips && c_key == key && *fbw == Wd * S && *fbh == h * S) return 1;   /* fb l'a déjà */
     double t0 = now_ms();
     if (!wb || wb_S != S) { free(wb); wb = malloc((size_t)1024 * S * 512 * S * 2); wb_S = wb ? S : 0; if (!wb) return 0; }
     if (!c15[0x7fff]) for (u32 c = 0; c < 32768; c++) c15[c] = (c & 31) << 19 | ((c >> 5) & 31) << 11 | ((c >> 10) & 31) << 3;
@@ -455,7 +455,7 @@ int large_grab(u32 *fb, int *fbw, int *fbh, size_t fb_max) {
     gpu_parallel(convert_part);
     ph[4] += now_ms() - t1;
     *fbw = Wd * S; *fbh = h * S;
-    c_valid = prims; c_flips = gpu_flips; c_key = key;
+    c_valid = prims; c_flips = gpu_flips; c_key = key; c_fb = fb;
     cost10 = (int)((now_ms() - t0) * 10 + 0.5);
     static int dbg = -1, nc; static double tc; if (dbg < 0) dbg = getenv("LARGE_DEBUG") != 0;
     if (dbg && (tc += cost10 / 10.0, ++nc % 100 == 0)) fprintf(stderr, "large : %d images recomposées, %.2f ms en moyenne (x%d, %d x %d) ; par phase : vide %.2f fond %.2f marges %.2f éléments %.2f conversion %.2f (empreinte %.2f)\n", nc, tc / nc, S, Wd, h, ph[0] / nc, ph[1] / nc, ph[2] / nc, ph[3] / nc, ph[4] / nc, ph[5] / nc);

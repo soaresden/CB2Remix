@@ -25,15 +25,20 @@
  *                        capture ce que montrerait la fenêtre r VBlank avant la fin de l'image F
  *   --no-perspective     textures plaquées sans perspective, comme la console
  *   --hdtex / --no-hdtex textures lissées en x2..x4 (essai) / d'origine
+ *   --arbres / --no-arbres arbres redessinés en x2..x4 (sapins, haies ; en test : coupés sauf --arbres)
  *   --no-textes          textes du jeu d'origine (sinon redessinés en vectoriel en x2..x4)
  *   --no-ciel            fond des courses d'origine (sinon panorama redessiné en x2..x4, ciel.c)
  *   --dump-2d F:fichier  outil : éléments 2D texturés de l'image F et mémoire vidéo (pour tools/hd2d.py)
+ *   --dump-3d F:fichier  outil : pareil, triangles du décor 3D compris (kind 3 ; pour tools/arbres.py)
  *   --no-subpixel        sommets entiers comme la console (sinon positions exactes du GTE)
  *   --poke F:ADR:VAL     écrit le mot de 16 bits VAL (hexadécimal) à l'adresse ADR de la RAM à l'image F (essais :
  *                        parcours débloqués…)
  *   --neige / --eclairage   effets en x2..x4 : neige poudreuse, éclairage réaliste (sinon cb2native.ini ; coupés en test)
  *   --scale N            résolution interne x1..x4 (sinon cb2native.ini ; x1 en test)
  *   --shot F:fichier     capture PNG à l'image F (répétable, mode headless)
+ *   --menu-shot T img    à la fin : la fenêtre (960 x 720) avec le menu ouvert sur l'onglet T ; --menu-ligne N : ligne
+ *                        choisie (aperçu « sans / avec » de l'onglet AFFICHAGE), --menu-taille LxH : taille de la fenêtre,
+ *                        --format N : format de l'image (1 : 4:3, 2 : 16:9)
  *   --press F-G:BOUTONS  boutons tenus des images F à G (ex. 300-310:START ; noms : CROSS CIRCLE SQUARE TRIANGLE
  *                        START SELECT UP DOWN LEFT RIGHT L1 R1 L2 R2, séparés par +)
  *   --fenetre-test N:dossier:pas   en fenêtre : boutons de --press/--hasard, image affichée enregistrée toutes les
@@ -48,6 +53,11 @@
  *   --16-9               format 16:9 forcé (comme le menu AFFICHAGE) ; --no-large : écrans 2D en 4:3 à bandes noires
  *                        (sinon recomposés à la largeur de l'écran, large.c) ; --ecart N : éléments 0 en place,
  *                        1 collés aux bords suivis (défaut), 2 écartés proportionnellement
+ *   --client LxH         en fenêtre : taille imposée de la zone d'affichage (mesures) ; PERF=1 (environnement) : temps
+ *                        par étape du fil principal et du présentateur sur la sortie d'erreur toutes les 250 images
+ *   --record F-G:dossier[:LxH]  enregistre les images F à G : video.rgb (rgb24, 60 i/s, toile 1920 x 1080 par défaut,
+ *                        4:3 au milieu ou 16:9 plein cadre selon la scène, images interpolées avec --interp) + audio.wav
+ *                        (mixage final) + info.txt ; montage : tools/promo.py (record.c)
  */
 #include <setjmp.h>
 #include "psx.h"
@@ -55,6 +65,8 @@
 #include "ciel.h"
 #include "fx.h"
 #include "large.h"
+#include "apercu.h"
+#include "record.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -157,7 +169,7 @@ static void run_frame(void) {
 
 /* ------------------------------------------------------------------ image affichée -> pixels 32 bits */
 #define FB_MAX (2560 * 2304)          /* 640 x 576 en x4 */
-static u32 fb[FB_MAX]; static int fb_w, fb_h;
+static u32 fb_bufs[2][FB_MAX]; static u32 *fb = fb_bufs[0]; static int fb_w, fb_h;   /* deux images : l'une se remplit pendant que l'autre est montrée (présentateur) */
 static int fb_wide;                   /* fb est un écran 2D recomposé en 16:9 (large.c) */
 static int classic;                   /* graphismes d'origine (F2) */
 #ifdef _WIN32
@@ -168,24 +180,40 @@ static int large_want(void) { return large_on && !classic && want_wide() && !sce
 
 /* image 15 bits d'une mémoire vidéo à l'échelle S (coin x, y et taille w, h en pixels d'origine) */
 static u32 c15[32768];                /* couleur 15 bits -> 32 bits */
+/* mesure (PERF=1, fenêtre) : ms cumulées par étape, résumé sur la sortie d'erreur toutes les 250 images */
+static int perf_on; static double pf[12]; static int pf_n, pf_shown; static double pf_out, pf_t0;
+extern double gpu_perf[8]; extern int gpu_perf_on;
+#ifdef _WIN32
+static double now_ms(void) { static LARGE_INTEGER f; LARGE_INTEGER t; if (!f.QuadPart) QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t); return (double)t.QuadPart * 1000.0 / (double)f.QuadPart; }
+#else
+static double now_ms(void) { return 0; }
+#endif
+static struct { const u16 *buf; int st, S, X, Y, W, H; } cv;   /* conversion 15 -> 32 bits, par bandes de lignes sur tous les cœurs */
+static void conv_part(int t, int N) {
+    for (int j = t; j < cv.H; j += N) {
+        const u16 *row = cv.buf + (size_t)((cv.Y + j) % (512 * cv.S)) * cv.st;
+        u32 *o = fb + (size_t)j * cv.W;
+        if (cv.X + cv.W <= cv.st) { const u16 *r = row + cv.X; for (int i = 0; i < cv.W; i++) o[i] = c15[r[i] & 0x7fff]; }
+        else for (int i = 0; i < cv.W; i++) o[i] = c15[row[(cv.X + i) % cv.st] & 0x7fff];
+    }
+}
 static void grab_from(const u16 *buf, int S, int x, int y, int w, int h) {
     if (!c15[0x7fff]) for (u32 c = 0; c < 32768; c++) c15[c] = (c & 31) << 19 | ((c >> 5) & 31) << 11 | ((c >> 10) & 31) << 3;
     int st = 1024 * S, W = w * S, H = h * S, X = x * S, Y = y * S;
+    double t0 = perf_on ? now_ms() : 0;
     fb_w = W; fb_h = H;
-    for (int j = 0; j < H; j++) {
-        const u16 *row = buf + (size_t)((Y + j) % (512 * S)) * st;
-        u32 *o = fb + (size_t)j * W;
-        if (X + W <= st) { const u16 *r = row + X; for (int i = 0; i < W; i++) o[i] = c15[r[i] & 0x7fff]; }
-        else for (int i = 0; i < W; i++) o[i] = c15[row[(X + i) % st] & 0x7fff];
-    }
+    cv.buf = buf; cv.st = st; cv.S = S; cv.X = X; cv.Y = Y; cv.W = W; cv.H = H;
+    gpu_parallel(conv_part);
+    if (perf_on) { double t1 = now_ms(); pf[2] += t1 - t0; t0 = t1; }
     fx_post(fb, buf, S, X, Y, W, H);                   /* neige poudreuse, éclairage (fx.c) */
+    if (perf_on) pf[3] += now_ms() - t0;
 }
 
 static void grab(void) {
     int x, y, w, h, is24; gpu_display_rect(&x, &y, &w, &h, &is24);
     if (w <= 0) { fb_w = 320; fb_h = 240; memset(fb, 0, sizeof(u32) * fb_w * fb_h); return; }
     if (h > 576) h = 576;
-    gpu_flush();
+    gpu_hv_refresh(); gpu_flush();              /* mode fluide : l'image agrandie n'est dessinée qu'au besoin (gpu.c, rec_flip) */
 #ifdef _WIN32
     if (large_want() && large_grab(fb, &fb_w, &fb_h, FB_MAX)) { fb_wide = 1; return; }   /* écran 2D recomposé en 16:9 */
 #endif
@@ -248,11 +276,15 @@ static void grab_at(double t, double force_alpha) {
         double a = st == 2 ? 1 : force_alpha >= 0 ? force_alpha : (t - shown) / dt;
         int dx, dy;
         if (h > 576) h = 576;
-        if (gpu_interp_render(a, &dx, &dy)) { fb_wide = 0; large_invalidate(); grab_from(gpu_ivram, gpu_scale, dx, dy, w, h); return; }
+        double t0 = perf_on ? now_ms() : 0;
+        int ok = gpu_interp_render(a, &dx, &dy);
+        if (perf_on) pf[1] += now_ms() - t0;
+        if (ok) { fb_wide = 0; large_invalidate(); grab_from(gpu_ivram, gpu_scale, dx, dy, w, h); return; }
     }
     grab();
 }
 static void save_png(const char *path) { save_png_buf(path, fb, fb_w, fb_h); }
+static const u32 *rec_grab(double t, int *w, int *h) { grab_at(t, -1); *w = fb_w; *h = fb_h; return fb; }   /* --record */
 
 /* ------------------------------------------------------------------ fenêtre */
 #ifdef _WIN32
@@ -268,7 +300,7 @@ static const struct { int vk; u16 b; } keymap[] = {
 
 /* ------------------------------------------------------------------ fenêtre : taille, plein écran */
 static WINDOWPLACEMENT wp_saved = { sizeof(WINDOWPLACEMENT) };
-static int is_full, win_wide;
+static int is_full, win_wide, cli_w, cli_h;   /* --client WxH (test) : taille imposée de la zone d'affichage */
 /* image 16:9 : format choisi dans le menu, ou option WIDESCREEN du Remix (mode auto) */
 static int want_wide(void) { return cfg.aspect == 2 || (cfg.aspect == 0 && remix_widescreen()); }
 /* Seules les images 3D sont rendues en 16:9 par le jeu (matrice de vue) : les écrans 2D (chargements, vidéos, écran
@@ -309,13 +341,15 @@ static void apply_window(void) {
     win_wide = want_wide();
     if (!is_full) {   /* fenêtre au format de l'image : 4:3, ou 16:9 (même hauteur, plus large) */
         int h = 480 + cfg.scale * 240, w = win_wide ? h * 16 / 9 : h * 4 / 3;
+        if (cli_w > 0 && cli_h > 0) { w = cli_w; h = cli_h; }
         RECT r = { 0, 0, w, h }; AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
         RECT cur; GetClientRect(wnd, &cur);
         if (cur.right != w || cur.bottom != h) SetWindowPos(wnd, 0, 0, 0, r.right - r.left, r.bottom - r.top, SWP_NOMOVE | SWP_NOZORDER);
     }
 }
 
-static void menu_key(int k) { if (menu_input(k)) apply_window(); }
+static void aq_reset(void);
+static void menu_key(int k) { if (menu_input(k)) { apply_window(); aq_reset(); } }
 
 static void classic_toggle(void);
 static int etat_req;                          /* sauvegarde rapide demandée : 1 sauver, 2 recharger (faite par etat_do) */
@@ -557,27 +591,45 @@ static void draw_menu(HDC dc, int cw, int ch) {
         x += sz.cx + lh;
     }
     MenuLine L[16]; int n = menu_lines(L);
+    int fh = lh * 3 / 5;                                /* police du pied */
+    /* onglet AFFICHAGE : aperçu « sans / avec » de la ligne choisie (apercu.c), dans la place laissée à droite des lignes */
+    int vx = px + pw - lh, apercu = menu_tab == 6, ax0 = 0, ax1 = 0;
+    if (apercu) {
+        int maxw = 0; for (int i = 0; i < n; i++) { int w = txt_w(dc, L[i].label) + txt_w(dc, L[i].value); if (w > maxw) maxw = w; }
+        int colw = pw - 2 * lh - maxw - lh; if (colw > pw / 2) colw = pw / 2;
+        if (colw < pw / 5) apercu = 0; else { ax1 = px + pw - lh; ax0 = ax1 - colw; vx = ax0 - lh / 2; }
+    }
     y = py + lh * 3 + lh / 3;
-    for (int i = 0; i < n; i++, y += lh) {
+    int ytop = y;
+    int ybas = py + ph - lh / 3 - fh * 2 - fh / 2 - lh / 3 - (menu_auto_status[0] ? fh * 2 : 0);   /* haut du pied du menu */
+    int ls = n > 0 && (ybas - ytop) / n < lh ? (ybas - ytop) / n : lh;    /* interligne : les lignes tiennent toujours au-dessus du pied */
+    for (int i = 0; i < n; i++, y += ls) {
         int sel = i == menu_cursor;
-        if (sel) { RECT r = { px + lh / 2, y - 2, px + pw - lh / 2, y + lh - 4 }; HBRUSH b = CreateSolidBrush(RGB(50, 56, 90)); FillRect(dc, &r, b); DeleteObject(b); }
+        if (sel) { RECT r = { px + lh / 2, y - 2, vx + lh / 2, y + ls - 4 }; HBRUSH b = CreateSolidBrush(RGB(50, 56, 90)); FillRect(dc, &r, b); DeleteObject(b); }
         SetTextColor(dc, sel ? RGB(255, 255, 255) : RGB(200, 205, 220));
         txt(dc, px + lh, y, L[i].label);
         int on = !strcmp(L[i].value, "ON");
         SetTextColor(dc, on ? RGB(90, 230, 120) : !strcmp(L[i].value, "OFF") ? RGB(240, 90, 80) : RGB(240, 200, 40));
-        txt(dc, px + pw - lh - txt_w(dc, L[i].value), y, L[i].value);
+        txt(dc, vx - txt_w(dc, L[i].value), y, L[i].value);
+    }
+    if (apercu) {
+        apercu_maj(menu_cursor, want_wide(), race_now());
+        apercu_dessine(dc, ax0, ytop, ax1, py + ph - lh / 3 - fh * 2 - fh / 2 - lh / 2 - (menu_auto_status[0] ? fh * 2 : 0), font_txt, font_small, cfg.smooth);   /* au-dessus de la ligne de la qualité automatique */
     }
     SelectObject(dc, font_small); SetTextColor(dc, RGB(130, 140, 170));
     const char *h1 = menu_tab < 6 ? "Effet à la scène suivante (16:9 et chocs : tout de suite). Sauvé avec la carte mémoire."
                    : menu_tab == 8 ? "F5 (R3 + LB) : sauvegarde rapide    Maj+F5, F9 (R3 + RB) : la recharger    (carte mémoire non comprise)"
                                   : "F2 (stick droit) : graphismes d'origine / nouveaux    Alt+Entrée, F11 : plein écran    Tab : accéléré";
     const char *h2 = "Haut/Bas : choisir    Gauche/Droite, Entrée (A) : changer    Q/E (LB/RB) : onglet    Échap, F1 (L3+R3) : fermer";
-    int fh = lh * 3 / 5;
+    if (menu_auto_status[0]) {                    /* qualité automatique : ce qui est baissé en ce moment */
+        char a[200]; snprintf(a, sizeof a, "Réglage automatique en cours : %s   (CONFORT : Qualité automatique)", menu_auto_status);
+        SetTextColor(dc, RGB(240, 200, 40)); txt(dc, px + lh, py + ph - lh / 3 - fh * 4, a); SetTextColor(dc, RGB(130, 140, 170));
+    }
     txt(dc, px + lh, py + ph - lh / 3 - fh * 2 - fh / 2, h1);
     txt(dc, px + lh, py + ph - lh / 3 - fh, h2);
 }
 
-static void render(HDC dc, int cw, int ch) {
+static void render(HDC dc, int cw, int ch, const u32 *img, int iw, int ih) {
     if (!bdc || bw != cw || bh != ch) {
         if (bdc) { DeleteObject(bbm); DeleteDC(bdc); }
         bdc = CreateCompatibleDC(dc); bbm = CreateCompatibleBitmap(dc, cw, ch); SelectObject(bdc, bbm); bw = cw; bh = ch;
@@ -593,50 +645,149 @@ static void render(HDC dc, int cw, int ch) {
     int an = wide ? 16 : 4, ad = wide ? 9 : 3;
     int dw = cw, dh = cw * ad / an; if (dh > ch) { dh = ch; dw = ch * an / ad; }
     int dx = (cw - dw) / 2, dy = (ch - dh) / 2;
-    const u32 *src = fb;
-    if (menu_open) { for (int i = 0; i < fb_w * fb_h; i++) dim[i] = (fb[i] >> 2) & 0x3f3f3f; src = dim; }
+    const u32 *src = img;
+    if (menu_open) { for (int i = 0; i < iw * ih; i++) dim[i] = (img[i] >> 2) & 0x3f3f3f; src = dim; }
     BITMAPINFO bi; memset(&bi, 0, sizeof bi);
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = fb_w; bi.bmiHeader.biHeight = -fb_h;
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = iw; bi.bmiHeader.biHeight = -ih;
     bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
     SetStretchBltMode(bdc, cfg.smooth ? HALFTONE : COLORONCOLOR); SetBrushOrgEx(bdc, 0, 0, 0);
-    StretchDIBits(bdc, dx, dy, dw, dh, 0, 0, fb_w, fb_h, src, &bi, DIB_RGB_COLORS, SRCCOPY);
+    StretchDIBits(bdc, dx, dy, dw, dh, 0, 0, iw, ih, src, &bi, DIB_RGB_COLORS, SRCCOPY);
     if (menu_open) draw_menu(bdc, cw, ch);
     else { draw_jauge(bdc, dx, dy, dw, dh); draw_notice(bdc, cw, ch); }
 }
 
-static void present(void) {
+/* ------------------------------------------------------------------ présentation sur un fil à part
+ * Étirement, copie dans la fenêtre et attente du rafraîchissement (DwmFlush) prenaient 5 à 6 ms par image au fil
+ * principal, qui fait aussi l'émulation et le dessin. Deux images : le fil principal remplit l'une (fb) pendant que le
+ * présentateur montre l'autre ; present() attend seulement que l'image précédente soit montrée (rythme de l'écran). */
+typedef HRESULT (WINAPI *DwmFlushFn)(void);
+static DwmFlushFn w_dwm_flush;                /* attente du prochain rafraîchissement de l'écran (composition de Windows) */
+static HANDLE pr_ready, pr_idle; static int pr_on;
+static FILE *wlog; static int w_smooth;      /* journal (wl_open) ; mode fluide en cours (win_poll) */
+static struct { const u32 *img; int w, h; } pr_job;
+static double aq_wait;                        /* qualité automatique : ms d'attente (pas de travail) du fil principal */
+static void present_now(const u32 *img, int w, int h) {
     RECT rc; GetClientRect(wnd, &rc);
     int cw = rc.right, ch = rc.bottom; if (cw <= 0 || ch <= 0) return;
+    double t0 = perf_on ? now_ms() : 0;
     HDC dc = GetDC(wnd);
-    render(dc, cw, ch);
+    render(dc, cw, ch, img, w, h);
+    if (perf_on) { double t1 = now_ms(); pf[4] += t1 - t0; t0 = t1; }
     BitBlt(dc, 0, 0, cw, ch, bdc, 0, 0, SRCCOPY);
     ReleaseDC(wnd, dc);
+    if (perf_on) { double t1 = now_ms(); pf[5] += t1 - t0; t0 = t1; }
+    if (w_dwm_flush && FAILED(w_dwm_flush())) Sleep(4);   /* pas plus vite que l'écran */
+    if (perf_on) pf[9] += now_ms() - t0;
+}
+static DWORD WINAPI presenter(LPVOID a) {
+    (void)a;
+    for (;;) { WaitForSingleObject(pr_ready, INFINITE); present_now(pr_job.img, pr_job.w, pr_job.h); SetEvent(pr_idle); }
+    return 0;
+}
+static void present(void) {
+    if (!pr_on) { present_now(fb, fb_w, fb_h); return; }
+    double t0 = now_ms();
+    WaitForSingleObject(pr_idle, INFINITE);   /* l'image précédente est montrée (une image d'avance au plus) */
+    double t1 = now_ms(); aq_wait += t1 - t0; if (perf_on) pf[6] += t1 - t0;
+    pr_job.img = fb; pr_job.w = fb_w; pr_job.h = fb_h;
+    fb = fb == fb_bufs[0] ? fb_bufs[1] : fb_bufs[0];   /* le fil principal remplit l'autre image */
+    SetEvent(pr_ready);
+}
+/* ------------------------------------------------------------------ qualité automatique (CONFORT, qualite_auto=1)
+ * Budget du fil principal : 16,7 ms par image affichée (émulation comprise) en mode fluide, 90 % d'un VBlank (18 ms en
+ * PAL) sinon. Au-dessus pendant 2 s : un cran de moins, dans l'ordre images intermédiaires, éclairage, neige, rendu
+ * x4 -> x3 (seuls les réglages activés comptent). Nettement en dessous (moitié du budget) pendant 5 s : un cran de
+ * plus, après un délai de 10 s qui double à chaque rechute (au plus 5 min) et revient à 10 s quand un cran rétabli
+ * tient 30 s. Chaque changement est noté dans le journal et montré en bas du menu F1. Les réglages du joueur (menu,
+ * .ini) ne sont pas modifiés. */
+enum { AQ_INTERP = 1, AQ_LIGHT = 2, AQ_SNOW = 4, AQ_RES = 8 };
+static int aq_mask;                           /* crans appliqués */
+static double aq_t0, aq_bad, aq_good, aq_up_t, aq_cool = 10000, aq_cool_until; static int aq_units;
+static const char *aq_name(int b) { return b == AQ_INTERP ? "images intermédiaires coupées" : b == AQ_LIGHT ? "éclairage coupé" : b == AQ_SNOW ? "neige coupée" : "rendu x3"; }
+static int aq_next(int down) {                /* cran suivant à appliquer (down) ou le dernier appliqué, 0 si aucun */
+    static const int order[4] = { AQ_INTERP, AQ_LIGHT, AQ_SNOW, AQ_RES };
+    int avail = (cfg.interp ? AQ_INTERP : 0) | (cfg.light ? AQ_LIGHT : 0) | (cfg.snow ? AQ_SNOW : 0) | (cfg.res == 3 ? AQ_RES : 0);
+    if (down) { for (int i = 0; i < 4; i++) if ((avail & order[i]) && !(aq_mask & order[i])) return order[i]; }
+    else for (int i = 3; i >= 0; i--) if (aq_mask & order[i]) return order[i];
+    return 0;
+}
+static void aq_status(void) {
+    menu_auto_status[0] = 0;
+    for (int b = 1; b <= 8; b <<= 1) if (aq_mask & b) { size_t l = strlen(menu_auto_status); snprintf(menu_auto_status + l, sizeof menu_auto_status - l, "%s%s", l ? ", " : "", aq_name(b)); }
+}
+static void aq_reset(void) { aq_mask = 0; aq_wait = 0; aq_units = 0; aq_t0 = 0; aq_bad = aq_good = aq_up_t = 0; aq_cool = 10000; aq_cool_until = 0; aq_status(); }
+static void aq_change(int b, int down, double busy, double budget) {
+    if (down) aq_mask |= b; else aq_mask &= ~b;
+    aq_status();
+    if (wlog) { fprintf(wlog, "image %u : réglage automatique : %s%s (%.1f ms de travail par image, budget %.1f ms)\n", P->frames, aq_name(b), down ? "" : " -> rétabli", busy, budget); fflush(wlog); }
+    if (perf_on) fprintf(stderr, "perf image %u : réglage automatique : %s%s (%.1f ms, budget %.1f)\n", P->frames, aq_name(b), down ? "" : " -> rétabli", busy, budget);
+}
+static void aq_tick(void) {                   /* une fois par image affichée (fluide) ou par VBlank (sinon) */
+    double now = now_ms();
+    if (!aq_t0) { aq_t0 = now; aq_wait = 0; aq_units = 0; return; }
+    aq_units++;
+    if (now - aq_t0 < 1000) return;           /* bilan chaque seconde */
+    double busy = (now - aq_t0 - aq_wait) / aq_units, budget = w_smooth ? 16.7 : 900.0 / hw_hz;
+    aq_t0 = now; aq_wait = 0; aq_units = 0;
+    if (!cfg.autoq || classic) { aq_bad = aq_good = 0; return; }
+    if (aq_up_t && now - aq_up_t > 30000) { aq_cool = 10000; aq_up_t = 0; }
+    if (busy > budget) {
+        aq_good = 0; if (!aq_bad) aq_bad = now;
+        if (now - aq_bad >= 2000) {
+            int b = aq_next(1);
+            if (b) { aq_change(b, 1, busy, budget); if (aq_up_t && now - aq_up_t < 10000) aq_cool = aq_cool < 300000 ? aq_cool * 2 : 300000; aq_cool_until = now + aq_cool; aq_up_t = 0; }
+            aq_bad = 0;
+        }
+    } else {
+        aq_bad = 0;
+        if (busy < budget * 0.5 && aq_mask) {
+            if (!aq_good) aq_good = now;
+            if (now - aq_good >= 5000 && now >= aq_cool_until) { aq_change(aq_next(0), 0, busy, budget); aq_up_t = now; aq_good = 0; }
+        } else aq_good = 0;
+    }
+}
+/* PERF=1 : résumé des temps (ms) par VBlank et par image affichée depuis le dernier résumé */
+static void perf_report(void) {
+    if (!perf_on || !pf_n) return;
+    double n = pf_n, m = pf_shown ? pf_shown : 1;
+    double el = now_ms() - pf_t0; pf_t0 += el;
+    fprintf(stderr, "perf image %u : %d VBlank, %d affichées en %.0f ms (%.1f/s) | fil principal, par VBlank : émulation %.2f (dont image agrandie : hd %.2f, dessin %.2f) "
+            "| par image affichée : interp prép %.2f, fond %.2f, hd %.2f, dessin %.2f (%.0f prim.), conversion %.2f, fx %.2f, grab %.2f, attente %.2f = travail %.2f ms "
+            "| présentateur : étirement %.2f, blit %.2f, vsync %.2f%s%s\n", P->frames, pf_n, pf_shown, el, pf_shown * 1000.0 / (el > 0 ? el : 1),
+            pf[0] / n, gpu_perf[0] / n, gpu_perf[1] / n, gpu_perf[2] / m, gpu_perf[3] / m, gpu_perf[4] / m, gpu_perf[5] / m, gpu_perf[6] / m,
+            pf[2] / m, pf[3] / m, pf[7] / m, pf[6] / m, (pf[1] + pf[2] + pf[3] + pf[7]) / m,
+            pf[4] / m, pf[5] / m, pf[9] / m, menu_auto_status[0] ? " | auto : " : "", menu_auto_status);
+    fflush(stderr);
+    memset(pf, 0, sizeof pf); memset(gpu_perf, 0, sizeof gpu_perf); pf_n = pf_shown = 0;
 }
 
-/* test : ce que montrerait la fenêtre (960 x 720), avec le menu ouvert sur l'onglet tab (tab < 0 : sans menu, jauge
- * et bandeau compris), en PNG */
+/* test : ce que montrerait la fenêtre (960 x 720, ou --menu-taille), avec le menu ouvert sur l'onglet tab, ligne
+ * ms_ligne (tab < 0 : sans menu, jauge et bandeau compris), en PNG */
+static int ms_ligne = 1, ms_w = 960, ms_h = 720;
 static void menu_shot(const char *path, int tab) {
     HDC sc = GetDC(0);
-    if (tab >= 0) { menu_open = 1; menu_tab = tab; menu_cursor = 1; }
-    render(sc, 960, 720);
-    static u32 px[960 * 720];
+    if (tab >= 0) { menu_open = 1; menu_tab = tab; menu_cursor = ms_ligne; }
+    render(sc, ms_w, ms_h, fb, fb_w, fb_h);
+    if (tab >= 0 && menu_tab == 6 && getenv("APERCU_BENCH")) {   /* coût de l'aperçu une fois les caches chauds (2e calcul) */
+        fprintf(stderr, "aperçu du menu (1er calcul) : %.1f ms\n", apercu_ms()); apercu_oublie(); render(sc, ms_w, ms_h, fb, fb_w, fb_h);
+    }
+    u32 *px = malloc((size_t)ms_w * ms_h * 4);
     BITMAPINFO bi; memset(&bi, 0, sizeof bi);
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = 960; bi.bmiHeader.biHeight = -720;
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = ms_w; bi.bmiHeader.biHeight = -ms_h;
     bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
-    GetDIBits(bdc, bbm, 0, 720, px, &bi, DIB_RGB_COLORS);
+    if (px) GetDIBits(bdc, bbm, 0, ms_h, px, &bi, DIB_RGB_COLORS);
     ReleaseDC(0, sc);
-    save_png_buf(path, px, 960, 720);
+    if (px) save_png_buf(path, px, ms_w, ms_h);
+    free(px);
+    if (tab >= 0 && menu_tab == 6) fprintf(stderr, "aperçu du menu : %.1f ms\n", apercu_ms());
     menu_open = 0;
 }
 
 /* Fenêtre, une image (un VBlank) : win_vblank() est appelé après chaque VBlank du jeu, par la boucle de run_window()
  * ou, quand une fonction lisible appelle du code d'origine qui attend un VBlank, depuis cet appel (game_vblank_hook) :
  * le son, l'affichage, la manette et la cadence suivent les VBlank du jeu, même au milieu d'une fonction lisible. */
-typedef HRESULT (WINAPI *DwmFlushFn)(void);
-static DwmFlushFn w_dwm_flush;                /* attente du prochain rafraîchissement de l'écran (composition de Windows) */
 static LARGE_INTEGER w_freq, w_t0;
 static u64 w_frame;                           /* VBlank émulés depuis w_t0 */
-static int w_smooth;
 /* test en fenêtre (--fenetre-test N:dossier:pas) : boutons programmés (--press, --hasard), image affichée enregistrée
  * toutes les « pas » images dans dossier/f_IMAGE.png, sortie à l'image N (réglages : cb2native.ini à côté de l'exe) */
 static int wt_n, wt_step = 25, wt_f, wt_saved; static char wt_dir[260]; static u16 wt_pad;
@@ -646,18 +797,20 @@ static void win_poll(void) {                  /* messages, manette, réglages du
     MSG m; while (PeekMessage(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessage(&m); }
     u16 xb = pad_xinput();
     pad_buttons = menu_open ? 0 : (key_buttons | xb | wt_pad);
-    int res = classic ? 1 : cfg.res + 1;
-    if (gpu_scale != res) { gpu_set_scale(res); grab(); }   /* changé dans le menu ou par F2 */
+    int res = classic ? 1 : cfg.res + 1; if ((aq_mask & AQ_RES) && res == 4) res = 3;   /* qualité automatique : x4 -> x3 */
+    if (gpu_scale != res) { gpu_set_scale(res); grab(); }   /* changé dans le menu, par F2 ou la qualité automatique */
+    int interp = cfg.interp && !(aq_mask & AQ_INTERP);
     gpu_subpixel = cfg.subpix && !classic; gpu_perspective = cfg.persp && !classic;
-    /* images enregistrées : pour les images fluides, et pour recomposer les écrans 2D en 16:9 (hors course) */
-    gpu_interp = cfg.interp || (large_on && !classic && want_wide() && !w3_race);
+    /* images enregistrées : pour les images fluides, et pour recomposer les écrans 2D en 16:9 (hors course, large.c) */
+    gpu_interp = interp || (large_on && !classic && want_wide() && !w3_race);
     gpu_hdtex = cfg.hdtex && !classic; gpu_hd2d = cfg.hd2d && !classic; ciel_on = ciel_cfg && !classic;
-    fx_snow = cfg.snow && !classic; fx_light = cfg.light && !classic;
+    fx_snow = cfg.snow && !classic && !(aq_mask & AQ_SNOW); fx_light = cfg.light && !classic && !(aq_mask & AQ_LIGHT);
+    { extern int gpu_arbres; gpu_arbres = cfg.arbres && !classic; }
     if (want_wide() != win_wide) apply_window();   /* option 16:9 changée (menu ou écran REMIX du jeu) : la fenêtre suit */
     /* images fluides : l'émulation garde sa cadence (50 VBlank par seconde), l'affichage suit l'écran
      * (60 Hz ou plus) et redessine la dernière image du jeu à l'instant voulu, sommets interpolés */
     if (intro_ff && P->frames > 3000) intro_ff = 0;
-    int smooth = cfg.interp && !turbo && !intro_ff && !menu_open && w_dwm_flush;
+    int smooth = interp && !turbo && !intro_ff && !menu_open && w_dwm_flush;
     if (smooth != w_smooth) { QueryPerformanceCounter(&w_t0); w_frame = 0; w_smooth = smooth; }
     if (!smooth) gpu_interp_display = 0;
 }
@@ -671,7 +824,7 @@ static void wt_dump(void) {
 /* Journal de la fenêtre (cb2native.log à côté de l'exe, refait à chaque lancement) : cadence toutes les 5 s, saccades
  * (plus de 100 ms entre deux images du jeu), et blocages vus par une surveillance à part (plus de 2 s sans image :
  * adresse du processeur émulé, fonction lisible en cours). */
-static FILE *wlog; static volatile LONG64 wl_last;     /* instant de la dernière image (compteur de performance) */
+static volatile LONG64 wl_last;               /* instant de la dernière image (compteur de performance) */
 static double wl_show; static int wl_n, wl_shown; static double wl_worst; static u32 wl_worst_f; static LONG64 wl_t5;
 extern const char *volatile game_cur;
 static double wl_ms(LONG64 a, LONG64 b) { return (double)(b - a) * 1000.0 / w_freq.QuadPart; }
@@ -730,49 +883,63 @@ static void wl_open(const char *dir, const char *disc) {
     CreateThread(0, 0, wl_watch, 0, 0, 0);
 }
 
+/* quitter (croix de la fenêtre, Alt+F4) : tout de suite, d'où qu'on soit. La boucle de main() ne reprend pas la main
+ * tant qu'une fonction lisible du jeu tourne dans sa propre boucle d'attente (game_vblank_hook) : attendre son retour
+ * pouvait durer toujours (écran titre, menus) et la fenêtre ne se fermait pas. */
+static void quit_now(void) {
+    settings_save();
+    if (wo) { waveOutReset(wo); waveOutClose(wo); }
+    timeEndPeriod(1);
+    ExitProcess(0);
+}
 static void win_vblank(void) {
+    remix_hide_tick();
     LARGE_INTEGER now;
+    if (perf_on) { double t = now_ms(); if (!pf_t0) pf_t0 = t; if (pf_out) pf[0] += t - pf_out; pf_n++; if (pf_n >= 250) perf_report(); }
     wl_note(); scene_tick(); jauge_tick(); etat_pending_tick(etat_req || menu_action);
     audio_feed();
     w_frame++;
     if (wt_n) {
-        wt_f++; wt_pad = script_pad(wt_f); if (wt_f > wt_n) ExitProcess(0);
+        wt_f++; wt_pad = script_pad(wt_f); if (wt_f > wt_n) { perf_report(); ExitProcess(0); }
         /* test en fenêtre : --savestate F:fichier comme F5 à l'image F, --loadstate fichier comme F9 à l'image 2 */
         if (wt_f == st_save_f) { snprintf(etat_path, sizeof etat_path, "%s", st_save_path); etat_req = 1; }
         if (wt_f == 2 && st_load_path) { snprintf(etat_path, sizeof etat_path, "%s", st_load_path); etat_req = 2; }
     }
     for (;;) {
         win_poll();
-        if (!running) return;
-        if (menu_open) {                          /* menu ouvert : le jeu attend */
-            present();
+        if (!running) quit_now();
+        if (menu_open) {                          /* menu ouvert : le jeu attend ; l'image réelle (réglages changés) sous le menu */
+            grab(); present();
             Sleep(20);
-            QueryPerformanceCounter(&w_t0); w_frame = 0;
+            QueryPerformanceCounter(&w_t0); w_frame = 0; aq_t0 = 0;
             continue;
         }
         if (w_smooth) {
             QueryPerformanceCounter(&now);
             double want = (double)(now.QuadPart - w_t0.QuadPart) / w_freq.QuadPart * hw_hz;   /* VBlank voulus depuis t0 */
             if (want - w_frame > 12) { w_t0 = now; w_frame = 0; want = 0; }                 /* trop de retard : on repart */
-            if ((double)w_frame < want) return;                                             /* en retard : émuler encore */
+            if ((double)w_frame < want) { if (perf_on) pf_out = now_ms(); return; }           /* en retard : émuler encore */
             grab_at(P->frames - ((double)w_frame - want), -1);
-            present(); wt_dump();
+            wt_dump(); present();                 /* le présentateur montre l'image au prochain rafraîchissement */
             { LARGE_INTEGER t2; QueryPerformanceCounter(&t2); wl_show += wl_ms(now.QuadPart, t2.QuadPart); wl_shown++; }
-            if (FAILED(w_dwm_flush())) Sleep(4);
+            if (perf_on) pf_shown++;
             gpu_interp_display = 1;
+            aq_tick();
             continue;
         }
-        { LARGE_INTEGER t1, t2; QueryPerformanceCounter(&t1); grab(); present(); QueryPerformanceCounter(&t2);
+        { LARGE_INTEGER t1, t2; QueryPerformanceCounter(&t1); double tg = perf_on ? now_ms() : 0; grab(); if (perf_on) { pf[7] += now_ms() - tg; pf_shown++; } wt_dump(); present(); QueryPerformanceCounter(&t2);
           wl_show += wl_ms(t1.QuadPart, t2.QuadPart); wl_shown++; }
-        wt_dump();
-        if (turbo || intro_ff) { QueryPerformanceCounter(&w_t0); w_frame = 0; return; }
+        if (turbo || intro_ff) { QueryPerformanceCounter(&w_t0); w_frame = 0; aq_t0 = 0; if (perf_on) pf_out = now_ms(); return; }
         /* cadence : 50 images par seconde (PAL), 60 (NTSC) */
+        double tw = now_ms();
         for (;;) {
             QueryPerformanceCounter(&now);
             double el = (double)(now.QuadPart - w_t0.QuadPart) / w_freq.QuadPart, want = w_frame / (double)hw_hz;
             if (el >= want) { if (el - want > 0.25) { w_t0 = now; w_frame = 0; } break; }
             if (want - el > 0.002) Sleep(1);
         }
+        { double t = now_ms(); aq_wait += t - tw; if (perf_on) { pf[6] += t - tw; pf_out = t; } }
+        aq_tick();
         return;
     }
 }
@@ -802,6 +969,11 @@ static void etat_do(void) {
 
 static int run_window(void) {
     HINSTANCE hi = GetModuleHandle(0);
+    { /* pixels réels de l'écran (sans ce réglage, Windows dessine la fenêtre en petit et l'agrandit lui-même, flou,
+         quand l'écran est réglé à 125 % ou plus) */
+        HMODULE u = GetModuleHandleA("user32.dll"); BOOL (WINAPI *dpi)(void) = u ? (BOOL (WINAPI *)(void))(void *)GetProcAddress(u, "SetProcessDPIAware") : 0;
+        if (dpi) dpi();
+    }
     WNDCLASS wc; memset(&wc, 0, sizeof wc);
     wc.lpfnWndProc = wndproc; wc.hInstance = hi; wc.lpszClassName = "CB2Native"; wc.hCursor = LoadCursor(0, IDC_ARROW);
     wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
@@ -817,12 +989,13 @@ static int run_window(void) {
     QueryPerformanceFrequency(&w_freq); QueryPerformanceCounter(&w_t0);
     HMODULE dwm = LoadLibraryA("dwmapi.dll");
     w_dwm_flush = dwm ? (DwmFlushFn)(void *)GetProcAddress(dwm, "DwmFlush") : 0;
+    pr_ready = CreateEvent(0, FALSE, FALSE, 0); pr_idle = CreateEvent(0, FALSE, TRUE, 0);
+    pr_on = pr_ready && pr_idle && CreateThread(0, 0, presenter, 0, 0, 0) != 0;
+    aq_status();
     win_poll();
     game_vblank_hook = win_vblank;
     while (running) { run_frame(); win_vblank(); etat_do(); }
-    settings_save();
-    if (wo) { waveOutReset(wo); waveOutClose(wo); }
-    timeEndPeriod(1);
+    quit_now();
     return 0;
 }
 #endif
@@ -866,9 +1039,14 @@ static void hl_pad(int f) {                                   /* boutons de l'im
  * par game_vblank_hook sans rendre la main à la boucle ; à la dernière image, on en sort par longjmp. */
 static jmp_buf hl_jb; static int hl_jb_on;
 static void hl_vblank(void) {
+    remix_hide_tick();
     int f = hl_f;
     if (f > headless) return;
-    { s16 tmp[4096 * 2]; int n = spu_out_pull(tmp, 4096); if (hl_wf && n) { fwrite(tmp, 4, (size_t)n, hl_wf); hl_wav_n += (u32)n; } }
+    { s16 tmp[4096 * 2]; int n = spu_out_pull(tmp, 4096); if (hl_wf && n) { fwrite(tmp, 4, (size_t)n, hl_wf); hl_wav_n += (u32)n; }
+#ifdef _WIN32
+      if (record_wants(f)) { scene_tick(); record_vblank(f, scene_wide(), rec_grab, tmp, n); }   /* --record : image + son, 16:9 comme la fenêtre */
+#endif
+    }
     for (int i = 0; i < npoke; i++) if (pokes[i].f == f) *(u16 *)(P->ram + (pokes[i].a & 0x1ffffe)) = (u16)pokes[i].v;
 #ifdef _WIN32
     if (cfg.aspect == 2) scene_tick();                        /* --16-9 : course (image 3D) ou écran 2D */
@@ -876,7 +1054,7 @@ static void hl_vblank(void) {
     for (int i = 0; i < nshots; i++) if (shots[i].frame == f) { grab(); save_png(shots[i].path); }
     etat_pending_tick(st_save_f >= 0 && !st_saved && f >= st_save_f);
 #ifdef _WIN32
-    jauge_tick();
+    jauge_tick(); scene_tick();
     for (int i = 0; i < neshots; i++) if (eshots[i].frame == f) { grab(); menu_shot(eshots[i].path, -1); }
 #endif
     for (int i = 0; i < nd2; i++) if (d2f[i].frame == f) { void gpu_dump2d(const char *); gpu_dump2d(d2f[i].path); }
@@ -927,8 +1105,8 @@ static void hl_vblank(void) {
 int main(int argc, char **argv) {
     P = &machine;
     const char *collectf = 0, *gendir = 0, *proff = 0, *coverf = 0;
-    const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, fx_on = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0;
-    int skip_opt = 0, jauge_opt = 0, wide_opt = 0; (void)jauge_opt;
+    const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, fx_on = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0, arbres_opt = 0;
+    int skip_opt = 0, jauge_opt = 0, format_opt = -1, wide_opt = 0; (void)jauge_opt;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bios") && i + 1 < argc) bios = argv[++i];
         else if (!strcmp(argv[i], "--logo")) fastboot = 0;
@@ -937,6 +1115,11 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--card") && i + 1 < argc) cardf = argv[++i];
         else if (!strcmp(argv[i], "--musiques-de") && i + 1 < argc) music_cli = argv[++i];
         else if (!strcmp(argv[i], "--menu-shot") && i + 2 < argc) { mtab = atoi(argv[++i]); mshot = argv[++i]; }
+#ifdef _WIN32
+        else if (!strcmp(argv[i], "--menu-ligne") && i + 1 < argc) ms_ligne = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--menu-taille") && i + 1 < argc) { if (sscanf(argv[++i], "%dx%d", &ms_w, &ms_h) != 2 || ms_w < 320 || ms_h < 240) { ms_w = 960; ms_h = 720; } }
+#endif
+        else if (!strcmp(argv[i], "--format") && i + 1 < argc) { int v = atoi(argv[++i]); format_opt = v >= 0 && v < 3 ? v : 0; }
         else if (!strcmp(argv[i], "--menu-key") && i + 1 < argc && nmk < 16) { if (sscanf(argv[++i], "%d:%d:%d", &mk_f[nmk], &mk_t[nmk], &mk_c[nmk]) == 3) nmk++; }
         else if (!strcmp(argv[i], "--no-cd-audio")) { extern int spu_no_cd; spu_no_cd = 1; }
         else if (!strcmp(argv[i], "--savestate") && i + 1 < argc) { char *s = argv[++i], *c = strchr(s, ':'); if (c) { st_save_f = atoi(s); snprintf(st_save_path, sizeof st_save_path, "%s", c + 1); } }
@@ -954,7 +1137,9 @@ int main(int argc, char **argv) {
         }
 #endif
         else if (!strcmp(argv[i], "--headless") && i + 1 < argc) headless = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--record") && i + 1 < argc) { if (!record_parse(argv[++i])) fprintf(stderr, "--record : attendu F-G:dossier[:LxH]\n"); }
 #ifdef _WIN32
+        else if (!strcmp(argv[i], "--client") && i + 1 < argc) { if (sscanf(argv[++i], "%dx%d", &cli_w, &cli_h) != 2) cli_w = cli_h = 0; }   /* test : zone d'affichage imposée */
         else if (!strcmp(argv[i], "--fenetre-test") && i + 1 < argc) { char *t = argv[++i], *c = strchr(t, ':'); wt_n = atoi(t);
             if (c) { snprintf(wt_dir, sizeof wt_dir, "%s", c + 1); char *e = strrchr(wt_dir, ':'); if (e && e > wt_dir + 2) { *e = 0; wt_step = atoi(e + 1); } } }
 #endif
@@ -964,6 +1149,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--no-perspective")) nopersp = 1;
         else if (!strcmp(argv[i], "--no-hdtex")) nohd = 1;
         else if (!strcmp(argv[i], "--hdtex")) cfg.hdtex = 1;
+        else if (!strcmp(argv[i], "--arbres")) arbres_opt = 1;
+        else if (!strcmp(argv[i], "--no-arbres")) arbres_opt = -1;
         else if (!strcmp(argv[i], "--no-textes")) nohd2d = 1;
         else if (!strcmp(argv[i], "--no-ciel")) ciel_sync = -1;
         else if (!strcmp(argv[i], "--poke") && i + 1 < argc && npoke < 32) {
@@ -993,9 +1180,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc && nshots < 256) {
             char *s = argv[++i], *c = strchr(s, ':'); if (!c) continue;
             shots[nshots].frame = atoi(s); snprintf(shots[nshots].path, 260, "%s", c + 1); nshots++;
-        } else if (!strcmp(argv[i], "--dump-2d") && i + 1 < argc && nd2 < 64) {      /* outil : éléments 2D texturés + mémoire vidéo */
+        } else if ((!strcmp(argv[i], "--dump-2d") || !strcmp(argv[i], "--dump-3d")) && i + 1 < argc && nd2 < 64) {      /* outil : éléments 2D texturés (+ 3D) + mémoire vidéo */
             char *s = argv[++i], *c = strchr(s, ':'); if (!c) continue;
-            extern int gpu_d2on; gpu_d2on = 1; d2f[nd2].frame = atoi(s); snprintf(d2f[nd2].path, 260, "%s", c + 1); nd2++;
+            extern int gpu_d2on; if (gpu_d2on < 1 + (argv[i - 1][7] == '3')) gpu_d2on = 1 + (argv[i - 1][7] == '3'); d2f[nd2].frame = atoi(s); snprintf(d2f[nd2].path, 260, "%s", c + 1); nd2++;
         } else if (!strcmp(argv[i], "--hasard") && i + 1 < argc) {
             char *s = argv[++i], *c = strchr(s, ':'), *d = strchr(s, '-');
             hz_from = atoi(s); hz_to = d ? atoi(d + 1) : hz_from; if (c) hz_seed = (u32)strtoul(c + 1, 0, 10);
@@ -1094,12 +1281,17 @@ int main(int argc, char **argv) {
     gpu_hdtex = cfg.hdtex;
     if (nohd2d) cfg.hd2d = 0;
     gpu_hd2d = cfg.hd2d;
+    if (headless >= 0) cfg.arbres = 0;
+    if (arbres_opt) cfg.arbres = arbres_opt > 0;
+    { extern int gpu_arbres; gpu_arbres = cfg.arbres; }
     if (headless >= 0) { cfg.snow = fx_on & 1; cfg.light = fx_on >> 1 & 1; }
     fx_snow = cfg.snow; fx_light = cfg.light;
     if (headless >= 0) cfg.interp = interp_opt;
     if (ciel_sync < 0) ciel_cfg = 0;          /* --no-ciel */
     ciel_on = ciel_cfg; ciel_sync = headless >= 0;
     gpu_interp = cfg.interp;
+    if (format_opt >= 0) cfg.aspect = format_opt;
+    gpu_record = headless < 0 || mshot != 0;          /* dernière image gardée pour l'aperçu du menu (apercu.c) */
     if (skip_opt) cfg.skip_intro = 1;
     if (wide_opt) cfg.aspect = 2;
     if (headless >= 0 && large_on && cfg.aspect == 2) gpu_interp = 1;   /* images enregistrées : nécessaires à la recomposition */
@@ -1133,6 +1325,7 @@ int main(int argc, char **argv) {
             }
         } }
         hl_jb_on = 0;
+        record_close();                                           /* --record arrêté par la fin du test */
 #ifdef _WIN32
         if (mshot) { grab(); menu_shot(mshot, mtab); }
 #endif
@@ -1157,6 +1350,7 @@ int main(int argc, char **argv) {
         if (!collectf) { collectf = cbf; rc_collect_load(cbf); }
         snprintf(etat_path, sizeof etat_path, "%scb2native_rapide.etat", dir);
         wl_open(dir, cue);
+        { const char *e = getenv("PERF"); perf_on = gpu_perf_on = e && *e && *e != '0'; }
         if (cd_disc_info()[0]) {                                /* format sans musique ni son des films : bandeau 10 s */
             notice(cd_disc_info()); notice_ms = 10000;
             if (cd_music_ready()) { size_t l = strlen(notice_txt); snprintf(notice_txt + l, sizeof notice_txt - l, " (musiques de l'autre version)"); }
