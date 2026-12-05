@@ -25,6 +25,9 @@
 #   EDIT/EDIT.FBD (board editor): Circle x 332, Cross x 336, y 160 (page 320,0, u 48 / 64, v 160); palettes 848 / 864,
 #     460.
 #   + the title screen's "Press X Button or Start Button" (v90): blue Cross button and START button, see title_ops.
+#   + v91: every other "press a button" prompt of the game: the pink PRESS START sprite (Competition's stage screen and
+#     results) becomes a START button, and the demo's "Press X Button or Start Button" shows a Cross and a START button
+#     (see start_ops, demo_ops).
 # Each original cell and palette is checked (crc32) before it is replaced; the palettes are only used by these signs
 # (checked in the code that draws them). No pixel or colour of the game is stored: the operations hold the new pixels
 # and colours only.
@@ -208,7 +211,7 @@ def ops(disc):
             hp = hint_palette()
             out.append(['bs', f, F.off(HINT_CLUT[0] + 9, HINT_CLUT[1]), [[1, struct.pack('<3H', *hp[:3]).hex()]]])
             out.append(['bs', f, F.off(HINT_CLUT[0] + 13, HINT_CLUT[1]), [[1, struct.pack('<3H', *hp[3:]).hex()]]])
-    return out + title_ops(disc)
+    return out + title_ops(disc) + start_ops(disc) + demo_ops(disc)
 
 
 # ---- title screen (v90): "Press X Button or Start Button" -> "Press [blue X button] Button or [START button] Button"
@@ -335,6 +338,141 @@ def title_ops(disc):
     assert pal[15] == 0 and all(((c & 31) == ((c >> 5) & 31) == ((c >> 10) & 31)) for c in pal[:15]), 'palette de la police'
     g = pill_cells(pal)
     for r in range(12): out.append(['bs', f, F.off(PILL_X, PILL_Y + r), [[1, pack4(g[r]).hex()]]])
+    return out
+
+# ---- v91: the game's other "press a button" prompts (found in every string of the executable and overlays, every
+# image of the menus and races, and by playing: the title's line is v90, "Hit any Button." / "Push Any Button" ask for
+# no particular button and stay)
+#   - the pink PRESS START sprite (80 x 16, 4-bit, palette 864,465): Competition's stage screen ("TOUR COMPETITION /
+#     ROUND n / 1st STAGE ...", the loading screen func_80014450 of the exe: record 0x800101B0, page 320,0, u 0x80 v
+#     0x98, drawn at 0xE0, 0x40, its brightness pulsing 0x40..0x81; cell in EFCT_S1.FBD at 352,152) and the stage
+#     results (records of SBC1 0x8008C072, SBC2 0x8008E684, OMT 0x80093A4A, COMB 0x80099CA2: page 384,256, u 0x58 v
+#     0xA0; cell in the race effects EFCT_BP/FR/HP/SBC/TM.FBD at 406,416). The palette is in the effects' palette
+#     block (EFCT_SBC is loaded with EFCT_S1 for the stage screen) and only these records use it (searched in every
+#     file: MAIN_SEL's 0x7476 records use MAIN_SEL.FBD's own palette): it becomes a grey ramp, and both cells a big
+#     START button (64 x 16, the title's pill at the height of the replaced text, bold 8 x 10 letters; big_pill_rgb)
+#     in the middle of the 80 x 16 cell (same place, same pulse).
+#   - the demo's "Press X Button or Start Button" (all nine race overlays, drawn by their text routine func_80094378
+#     with the font slot of 0x800A3FC4 = 1: 8 x 12, 16 characters per row from ' ', VRAM 320,256 of the effects,
+#     palette 992,460, a grey ramp: the very font of MODE_SEL, tinted blue by the demo): '{' '|' '}' '~' 0x7F become
+#     the title's 40 x 12 START button (same cells, same crc as v90), and " X " becomes '@' '^' '`' (the arrows and
+#     the circumflex, used by no text of the races), redrawn as one 12 x 12 Cross button centred on the X; the string
+#     keeps its length (same centring, same blinking).
+EFCT = ['/DATA/EFFECT/EFCT_%s.FBD' % k for k in ('BP', 'FR', 'HP', 'SBC', 'TM')]
+PS_CELLS = [('/DATA/EFFECT/EFCT_S1.FBD', 352, 152)] + [(f, 406, 416) for f in EFCT]
+PS_W, PS_H, PS_CRC = 80, 16, 0xAC82B100          # the PRESS START cell (crc32 of its 16 rows of 40 bytes, checked)
+PS_CLUT, PS_PAL_CRC = (864, 465), 0x5FE2B1EF
+PS_LEVELS = (20, 28, 36, 44, 52, 60, 68, 76, 84, 92, 120, 150, 180, 210, 240)   # greys of the new palette (15: transparent)
+RACE_OVL = ['/BP.BIN', '/COMB.BIN', '/FREE.BIN', '/HP.BIN', '/OMT.BIN', '/SBC1.BIN', '/SBC2.BIN', '/TM.BIN', '/VS.BIN']
+F1_PILL = (342, 316)                             # '{' .. 0x7F of race font 1: row 5, columns 11..15 (PILL_CRC)
+F1_CROSS = [((320, 280), 0x5C39BECC), ((348, 292), 0xADEFEAF2), ((320, 304), 0xDB0A9FE3)]   # '@' '^' '`' (8 x 12 each)
+F1_CLUT, F1_PAL_CRC = (992, 460), 0xAD7C6FF8
+DEMO_STR = STR_OLD[:5] + b'@^`' + STR_OLD[8:18] + PILL + STR_OLD[23:]   # "Press@^`Button or {|}~\x7f Button"
+
+
+GLYPHS8x10 = {'S': ['.######.', '########', '##......', '##......', '#######.', '.#######', '......##', '......##', '########', '.######.'],
+              'T': ['########', '########'] + ['...##...'] * 8,
+              'A': ['.######.', '########', '##....##', '##....##', '########', '########'] + ['##....##'] * 4,
+              'R': ['#######.', '########', '##....##', '##....##', '########', '#######.', '##..##..', '##...##.', '##....##', '##....##']}
+
+
+def big_pill_rgb(w=64, h=16):
+    """w x h START button for the big prompts (bold 8 x 10 letters, 2-pixel strokes): (grey, coverage), as pill_rgb"""
+    s = (np.arange(w * SS) + 0.5) / SS; t = (np.arange(h * SS) + 0.5) / SS
+    X, Y = np.meshgrid(s, t)
+    r = h / 2
+    def capsule(rr): return np.hypot(X - np.clip(X, r, w - r), Y - r) <= rr
+    outer = capsule(r - 0.1).reshape(h, SS, w, SS).mean((1, 3))
+    inner = capsule(r - 1.1).reshape(h, SS, w, SS).mean((1, 3))
+    yy = np.arange(h)[:, None] + 0.5
+    body = np.clip(96 - (yy - 1) * 4.2, 40, 96) * np.ones((1, w))        # lighter at the top
+    g = RIM[0] * (outer - inner) + body * inner
+    lum = np.where(outer > 0, g / np.maximum(outer, 1e-6), 0)
+    letters = np.zeros((h, w), bool); x = (w - (5 * 8 + 4 * 2)) // 2; y0 = (h - 10) // 2
+    for ch in 'START':
+        for rr, row in enumerate(GLYPHS8x10[ch]):
+            for c, v in enumerate(row):
+                if v == '#': letters[y0 + rr, x + c] = True
+        x += 10
+    return np.where(letters, 240, lum), outer
+
+
+def start_sprite():
+    """80 x 16 indices of the big START button (64 x 16, centred) in the grey palette start_palette()"""
+    lum, cov = big_pill_rgb(); g = np.full((PS_H, PS_W), 15, np.uint8)
+    oy, ox = (PS_H - lum.shape[0]) // 2, (PS_W - lum.shape[1]) // 2
+    lev = np.array(PS_LEVELS)
+    for y in range(lum.shape[0]):
+        for x in range(lum.shape[1]):
+            if cov[y, x] < 0.3: continue
+            g[oy + y, ox + x] = int(np.argmin(np.abs(lev - lum[y, x] * min(1, cov[y, x] * 1.25))))
+    return g
+
+
+def start_palette(): return [rgb15((v, v, v)) for v in PS_LEVELS] + [0]
+
+
+def demo_cross(font_pal):
+    """24 x 12 indices (three font cells) of a 12 x 12 Cross button centred in them, in the font's greys"""
+    w, h, cx, cy = 24, 12, 12, 6
+    disc = _cover(lambda X, Y: np.hypot(X - cx, Y - cy) <= 6, 24)[:12]
+    inner = _cover(lambda X, Y: np.hypot(X - cx, Y - cy) <= 5, 24)[:12]
+    a = 2.6
+    sym = _cover(lambda X, Y: np.minimum(_segdist(X, Y, cx - a, cy - a, cx + a, cy + a), _segdist(X, Y, cx - a, cy + a, cx + a, cy - a)) <= 0.8, 24)[:12]
+    yy = np.arange(h)[:, None] + 0.5
+    body = np.clip(100 - yy * 5, 48, 100) * np.ones((1, w))
+    lum = RIM[0] * (disc - inner) + body * (inner - sym) + 248 * sym
+    lum = lum / np.maximum(disc, 1e-6)
+    greys = [(i, (c & 31) << 3) for i, c in enumerate(font_pal) if c != 0]
+    out = np.full((h, w), 15, np.uint8)
+    for y in range(h):
+        for x in range(w):
+            if disc[y, x] >= 0.5: out[y, x] = min(greys, key=lambda g: abs(g[1] - lum[y, x]))[0]
+    return out
+
+
+def cells_ops(f, F, x, y, g):
+    """one 'bs' per row: the 4-bit indices g (rows of even width) at VRAM halfword x, y of the FB image F"""
+    return [['bs', f, F.off(x, y + r), [[1, pack4(g[r]).hex()]]] for r in range(g.shape[0])]
+
+
+def block_crc(d, F, x, y, w, h): return zlib.crc32(b''.join(d[F.off(x, y + r):F.off(x, y + r) + 2 * w] for r in range(h)))
+
+
+def str_ops(f, d, old, new):
+    """'w' ops turning the only copy of the string old (zero-terminated) into new (same length)"""
+    k = d.find(old + b'\0'); assert k >= 0 and d.find(old + b'\0', k + 1) < 0 and len(new) == len(old), f
+    nb = bytearray(d); nb[k:k + len(new)] = new; out = []
+    for o in range(k & ~3, k + len(old), 4):
+        a, b = struct.unpack_from('<I', d, o)[0], struct.unpack_from('<I', nb, o)[0]
+        if a != b: out.append(['w', f, o, a, b])
+    return out
+
+
+def start_ops(disc):
+    out = []; g = start_sprite(); pal = struct.pack('<16H', *start_palette())
+    for f, x, y in PS_CELLS:
+        d = disc.read_file(f); F = Fbd(d)
+        if block_crc(d, F, x, y, PS_W // 4, PS_H) != PS_CRC:
+            raise ValueError('PRESS START inattendu %s : %08X' % (f, block_crc(d, F, x, y, PS_W // 4, PS_H)))
+        out += cells_ops(f, F, x, y, g)
+        if f in EFCT:
+            if block_crc(d, F, *PS_CLUT, 16, 1) != PS_PAL_CRC: raise ValueError('palette de PRESS START inattendue ' + f)
+            out.append(['bs', f, F.off(*PS_CLUT), [[1, pal.hex()]]])
+    return out
+
+
+def demo_ops(disc):
+    out = []
+    for f in EFCT:
+        d = disc.read_file(f); F = Fbd(d)
+        if block_crc(d, F, *F1_PILL, 10, 12) != PILL_CRC or block_crc(d, F, *F1_CLUT, 16, 1) != F1_PAL_CRC or                 any(block_crc(d, F, x, y, 2, 12) != c for (x, y), c in F1_CROSS):
+            raise ValueError('police de course inattendue ' + f)
+        pal = struct.unpack('<16H', d[F.off(*F1_CLUT):F.off(*F1_CLUT) + 32])
+        out += cells_ops(f, F, *F1_PILL, pill_cells(pal))
+        g = demo_cross(pal)
+        for k, ((x, y), _) in enumerate(F1_CROSS): out += cells_ops(f, F, x, y, g[:, 8 * k:8 * k + 8])
+    for f in RACE_OVL: out += str_ops(f, disc.read_file(f), STR_OLD, DEMO_STR)
     return out
 
 
