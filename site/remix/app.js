@@ -588,7 +588,7 @@
   $('#musEU').onchange = $('#usMus').onchange = () => { S.cfg.usMusic = $('#usMus').checked; cfgChanged(); };
   (async () => {
     try { S.skinIdx = await (await fetch('skins/index.json')).json(); } catch (e) { S.skinIdx = []; }
-    let start = location.hash.slice(1); try { start = start || localStorage.getItem('cb2cfg') || ''; } catch (e) {}
+    let start = /^CB2-/i.test(location.hash.slice(1)) ? location.hash.slice(1) : '';   // other anchors are screens (wizard.js) try { start = start || localStorage.getItem('cb2cfg') || ''; } catch (e) {}
     if (!start || !loadCode(start, true)) renderMods();
   })();
   // the game as configured: mods + outfits (+ the Workshop's own edits) -> sector map, ready for d.build / composeSoundtrack

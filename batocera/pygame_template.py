@@ -11,8 +11,9 @@
 # En ligne de commande : python3 CB2_Remix_Patcher.pygame source.chd destination.chd [usa.chd]
 #   (source .cue / .bin / .iso : destination .cue / .cue / .iso)
 # Si le CHD de Cool Boarders 2 (USA) est aussi dans roms/psx, il propose de mettre ses musiques dans le Remix.
-# Interrupteurs : un ecran liste les mods (croix haut/bas, A = cocher, START = construire). Le code de configuration
-# du site (CB2-XXXX-XXXX) peut etre mis dans cb2remix_code.txt a cote de ce fichier : il sert de reglage de depart.
+# Les mods : ceux choisis sur le site. Le site ecrit son code de configuration (CB2-XXXX-XXXX) dans ce fichier
+# (SITE_CODE, plus bas) quand on le telecharge depuis l'installateur ; sinon le code de cb2remix_code.txt a cote de ce
+# fichier ; sinon tous les mods sauf « Tout debloque ».
 # En ligne de commande : python3 CB2_Remix_Patcher.pygame source.chd destination.chd --code CB2-XXXX-XXXX [--us usa.chd]
 import os, sys, gzip, base64, time, json
 
@@ -29,6 +30,7 @@ sys.excepthook = _hook
 _log('start v__VER__', 'python', sys.version.split()[0], sys.platform, sys.argv)
 
 VERSION = "__VER__"
+SITE_CODE = ""                    # the site's configuration code (the installer writes it here when you download this file)
 DELTA_B64 = "__DELTA__"
 DELTA_US_B64 = "__DELTA_US__"     # Remix for the USA version (phase 1)
 MODS_B64 = "__MODS__"             # modular Remix package (remix/modular.py)
@@ -131,12 +133,14 @@ def patch(src, dst, log=print, progress=lambda f: None, us=None, cfg=None):
 NAMES = {f[0]: (f[1] if FR else f[2]).replace('\u2019', "'") for f in M['FEATURES']}
 
 def start_config():
-    for src in (CODE_FILE,):
+    """the mods chosen on the site: SITE_CODE (written into this file by the site), else cb2remix_code.txt next to it,
+    else every mod but 'Tout débloqué'"""
+    for src in ('site', CODE_FILE):
         try:
-            c = M['decode_config'](open(src).read().strip())
-            c['mods'] = [f for f in M['SHOWN'] if f != 'unlock' or 'unlock' in c['mods']]; return c   # all mods; 'unlock' as last time
-        except Exception: pass
-    return {'mods': [f for f in M['SHOWN'] if f != 'unlock'], 'us_music': False, 'skins': []}   # 'Tout débloqué' off by default
+            code = SITE_CODE if src == 'site' else open(src).read()
+            if code.strip(): c = M['decode_config'](code.strip()); _log('code', src, code.strip()); return c
+        except Exception as e: _log('code', src, e)
+    return {'mods': [f for f in M['SHOWN'] if f != 'unlock'], 'us_music': False, 'skins': []}
 
 def menu(pygame, scr, fonts, cfg, has_us):
     """switch screen: up/down, A / B / X / Y (or Enter) = tick, START (or Space) = build. -> cfg"""
@@ -268,10 +272,15 @@ def main():
         else: say(T("Erreur : Cool Boarders 2 (PAL) d'origine introuvable : mets le .chd (ou .cue/.bin, .iso) dans le dossier du patcheur", "Error: original Cool Boarders 2 (PAL) not found: put the .chd (or .cue/.bin, .iso) in the patcher's folder"))
     else:
         s, disc = orig[0]; ext = output_ext(disc)
-        # one job: the original disc becomes the Remix, with every mod; what can be chosen is chosen in the game
-        # (REMIX OPTIONS, R1 on the mode select screen). 'unlock' stays out until it is one of those options.
-        cfg = {'mods': [f for f in M['SHOWN'] if f != 'unlock'], 'us_music': False, 'skins': []}
+        # one job: the original disc becomes the Remix, with the mods chosen on the site (start_config); what can be
+        # switched while playing is in the game (REMIX OPTIONS, R1 on the mode select screen)
+        cfg = start_config()
         us = None
+        if cfg['us_music']:      # the USA version's music: its .chd in roms/psx, and the European game as .chd too
+            us = next((d for p, d in usa if d.kind == 'chd' and not is_remix(d)), None)
+            if us is None or disc.kind != 'chd':
+                us = None; cfg['us_music'] = False
+                say(T("(musiques US : il faut Cool Boarders 2 USA en .chd a cote, et le jeu europeen en .chd : musiques d'origine)", "(US music: Cool Boarders 2 USA as .chd is needed next to it, and the European game as .chd: original music)"))
         code = M['encode_config'](cfg['mods'], cfg['us_music'], cfg['skins'])
         if cfg['skins']: say(T("(les tenues du code se mettent avec le site : ignorees ici)", "(outfits in the code are added by the web site: ignored here)"))
         try: open(CODE_FILE, 'w').write(code + '\n')

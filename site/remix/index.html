@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0a1626">
-<title>Cool Boarders 2 Remix</title>
+<title>Cool Boarders 2 : décompilation, portage PC et Remix</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23ff7a1a' d='M1 13 6 4l3 5 2-3 4 7z'/%3E%3Cpath fill='%23fff' d='M6 4 4.6 6.5 6 6l1 1 .6-.9z'/%3E%3C/svg%3E">
@@ -308,7 +308,7 @@ select{background:var(--panel2);color:var(--txt);border:1px solid var(--line2);b
 @media (prefers-reduced-motion:reduce){.tv .slides img{animation:none}.tv .slides img:first-child{opacity:1}}
 /* the costume and board editors, each in its pane (app.js); PSX / PC bits */
 .pane>.phead{display:block;margin:0}
-#assistant[data-target=pc] .psxonly,#assistant:not([data-target=pc]) .pconly{display:none!important}
+#assistant[data-target=pc] .psxonly,#assistant:not([data-target=pc]):not([data-target=all]) .pconly{display:none!important}   /* all: the Remix tab */
 #p-costumes #work{display:grid;flex:1;min-height:0;height:auto;grid-template-columns:190px minmax(240px,1fr) minmax(300px,400px);gap:10px}
 #p-costumes #view canvas{min-height:0}
 #p-costumes #edit .row{padding:6px 8px}
@@ -323,23 +323,170 @@ select{background:var(--panel2);color:var(--txt);border:1px solid var(--line2);b
   #p-costumes #work{flex:none;grid-template-columns:minmax(0,1fr)}#p-costumes #riders{max-height:180px}#p-costumes #view canvas{height:300px;flex:none}
   #p-boards #boards{flex:none}#p-boards #bwork{height:auto;grid-template-columns:minmax(0,1fr)}
 }
+/* one site: header tabs (Installer, Remix, About menu), welcome screen with the TV, about panes */
+.logo{text-decoration:none;color:var(--snow)}
+.hbar{display:flex;gap:4px;align-items:center;margin-left:8px}
+.hb{background:none;border:1px solid transparent;color:var(--mut);padding:6px 11px;border-radius:999px;font:700 13px var(--body);cursor:pointer}
+.hb:hover{color:var(--snow);border-color:var(--line2)}.hb.on{color:#1a0d02;background:var(--acc);border-color:var(--acc)}
+.hb .ic{display:none}
+.menu{position:relative}
+.drop{position:absolute;top:calc(100% + 6px);left:0;z-index:30;min-width:210px;display:flex;flex-direction:column;padding:6px;border-radius:14px;border:1px solid var(--line2);background:#0e1d31;box-shadow:0 18px 40px rgba(0,0,0,.5)}
+.drop button,.drop a{background:none;border:0;border-radius:9px;text-align:left;padding:8px 12px;color:var(--txt);font:600 14px var(--body);text-decoration:none;cursor:pointer}
+.drop button:hover,.drop a:hover,.drop button.on{background:rgba(143,211,255,.12);color:var(--snow)}
+.drop hr{border:0;border-top:1px solid var(--line);margin:4px 6px}
+.welcome{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);gap:clamp(16px,3vw,40px);align-items:center}
+.wl{min-width:0}
+.welcome .kicker{margin:0 0 6px;color:var(--ice);font-weight:800;letter-spacing:.16em;text-transform:uppercase;font-size:.74rem}
+.welcome h1{margin:0 0 10px;font:400 clamp(1.6rem,min(4.4vw,6vh),3rem)/1.04 var(--display);text-wrap:balance}.welcome h1 span{color:var(--acc)}
+.welcome .lead{margin:0 0 14px;color:#c9daec;max-width:58ch;font-size:clamp(.9rem,2vh,1.02rem)}
+.welcome .q{margin:0 0 10px;font:400 clamp(1.05rem,min(2.4vw,3.4vh),1.5rem) var(--display);letter-spacing:.03em}
+.welcome .bigchoice{max-height:none;margin:0;grid-template-columns:minmax(0,1fr);gap:10px;align-content:start}
+.welcome .choice{display:grid;grid-template-columns:clamp(54px,7vh,76px) minmax(0,1fr);grid-template-rows:auto auto;column-gap:14px;align-items:center;justify-items:start;text-align:left;padding:clamp(8px,1.6vh,14px) 16px;gap:2px 14px}
+.welcome .choice svg{grid-row:span 2;width:100%}.welcome .choice b{font-size:clamp(1.05rem,2.6vh,1.35rem)}.welcome .choice span{font-size:clamp(.82rem,1.8vh,.92rem)}
+.hometv{position:relative;margin:0 auto;width:100%;max-width:calc((100dvh - 200px) * 1.1)}
+.hometv figcaption{font-size:.8rem;color:var(--mut);margin-top:4px;text-align:center;min-height:1.3em}
+.crt{position:relative;filter:drop-shadow(0 24px 40px rgba(0,0,0,.55))}
+.tvbody{display:block;width:100%;height:auto}
+.hscreen{position:absolute;left:13.33%;top:20.83%;width:60%;height:56.25%;border-radius:9.5%/12.6%;overflow:hidden;background:#05070a}
+.hscreen .glass{position:absolute;inset:0;pointer-events:none;border-radius:inherit;box-shadow:inset 0 0 28px 8px rgba(0,0,0,.55),inset 0 2px 0 rgba(255,255,255,.08);background:radial-gradient(120% 90% at 18% 8%,rgba(255,255,255,.22),rgba(255,255,255,.05) 38%,transparent 60%)}
+.hscreen video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:none}
+.hscreen.playing video{display:block}.hscreen.playing .hslides,.hscreen.playing .play,.hscreen.playing .glass{display:none}
+.hscreen .play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;align-items:center;gap:8px;border:0;border-radius:999px;padding:10px 18px;background:rgba(255,122,26,.92);color:#101b2b;font:800 13px var(--body);white-space:nowrap;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.hscreen.ready:not(.playing) .play{display:inline-flex}
+.hscreen .soon{position:absolute;right:8px;bottom:8px;display:none;font:800 10px var(--body);letter-spacing:.08em;text-transform:uppercase;color:#f4fbff;background:rgba(10,22,38,.75);border-radius:999px;padding:3px 9px}
+.hscreen.novideo .soon{display:inline-block}
+.hslides{position:absolute;inset:0;background:#000}
+.hslides img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;image-rendering:pixelated;opacity:0;transition:opacity .8s}.hslides img.on{opacity:1}
+.hdots{display:flex;justify-content:center;gap:6px;margin-top:4px}
+.hdots button{width:9px;height:9px;padding:0;border-radius:50%;border:0;background:var(--line2);cursor:pointer}.hdots button.on{background:var(--acc)}
+/* about panes (the old home page's 6 panes) */
+.pane.about{justify-content:center}
+.a-pin{width:100%;max-width:1120px;margin:0 auto;max-height:100%}
+.about h2{margin:0 0 6px;font:400 clamp(1.4rem,min(3.4vw,5vh),2.3rem)/1.1 var(--display);letter-spacing:.02em}.about h2 span{color:var(--acc)}
+.a-kicker{margin:0 0 8px;color:var(--ice);font-weight:800;letter-spacing:.16em;text-transform:uppercase;font-size:.78rem}
+.a-fiche{display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:clamp(18px,4vw,56px);align-items:center}
+.a-big{font:400 clamp(2rem,min(6vw,9vh),4rem)/1.05 var(--display);color:var(--acc);margin:4px 0 10px}
+.a-fiche p{margin:0 0 16px;color:#c9daec;font-size:clamp(.95rem,2.2vh,1.08rem)}
+.a-btns{display:flex;flex-wrap:wrap;gap:10px}
+.a-btn{display:inline-flex;align-items:center;gap:8px;padding:11px 18px;border-radius:12px;font-weight:800;text-decoration:none;border:1px solid var(--line2);color:var(--snow);background:rgba(244,251,255,.06);font-size:15px}
+.a-btn.a-main{background:var(--acc);border-color:var(--acc);color:#101b2b}
+.a-pts{list-style:none;margin:0;padding:0;display:grid;gap:clamp(6px,1.2vh,12px)}
+.a-pts li{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:14px;padding:clamp(9px,1.6vh,14px) 16px clamp(9px,1.6vh,14px) 46px;color:#dbe8f6;position:relative}
+.a-pts li:before{content:"";position:absolute;left:16px;top:50%;width:14px;height:14px;margin-top:-7px;border-radius:4px;background:var(--acc);transform:rotate(45deg) scale(.8)}
+.a-keys{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-top:clamp(10px,2.5vh,24px)}
+.a-key,.a-step{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:14px;padding:clamp(10px,1.8vh,16px) 16px;color:#c9daec;font-size:clamp(.82rem,1.9vh,.95rem)}
+.a-key kbd{display:inline-block;min-width:34px;text-align:center;font:800 .85rem var(--body);color:var(--snow);background:#24406a;border:1px solid var(--line2);border-bottom-width:3px;border-radius:7px;padding:3px 7px;margin:0 4px 6px 0}
+.a-key b,.a-step b{display:block;color:var(--snow);margin-bottom:3px}
+.a-road{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:clamp(10px,2.5vh,24px)}
+.a-tag{display:inline-block;font:800 .68rem var(--body);letter-spacing:.08em;text-transform:uppercase;border-radius:999px;padding:2px 9px;margin-bottom:6px}
+.a-tag.a-go{background:rgba(255,122,26,.18);color:#ffb27a}.a-tag.a-ok{background:rgba(95,211,141,.16);color:var(--ok)}
+.a-how{counter-reset:h;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:clamp(10px,2.5vh,24px) 0 14px}
+.a-how .a-step:before{counter-increment:h;content:counter(h);display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--acc);color:#101b2b;font:400 .9rem var(--display);margin-bottom:8px}
+.a-note{color:var(--mut);font-size:.85rem;margin:0}.a-foot{color:var(--mut);font-size:.78rem;margin:8px 0 0;opacity:.8}
+/* the Remix tab: the editors outside the installer (both PSX and PC outputs) */
+.sdrop{display:none}
+#assistant[data-mode=studio]:not(.hasdisc) .sdrop{display:flex;float:right;margin:0 0 0 12px;max-width:46%;padding:8px 14px;border:2px dashed var(--line2);border-radius:12px;cursor:pointer;color:var(--snow);font-weight:700;font-size:.88rem}
+#assistant[data-mode=studio]:not(.hasdisc) .sdrop:hover{border-color:var(--acc)}
+#extra .show{margin-top:0;padding-top:56px}
+@media (max-width:860px){
+  .welcome{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:8px;align-content:start}
+  .hometv{order:-1;max-width:calc((100dvh - 470px) * 1.25);min-width:0}.hometv figcaption,.hdots{display:none}
+  .welcome .lead{display:none}.welcome h1{font-size:1.45rem;margin-bottom:6px;text-align:center}.welcome .kicker{display:none}.welcome .q{text-align:center}
+  .a-fiche{grid-template-columns:1fr;gap:12px}.a-fiche p{margin-bottom:6px}
+  .a-keys{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.a-road{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.a-how{grid-template-columns:1fr;gap:8px}
+  .a-road .a-step span:not(.a-tag){display:none}.a-how .a-step:before{float:left;margin:0 10px 0 0}.a-btn{padding:9px 14px;font-size:14px}
+}
+@media (max-width:640px){
+  .appbar{gap:4px;padding-left:8px;padding-right:8px}.logo b{display:none}.hbar{margin-left:2px;gap:0}.hb{padding:6px 8px;font-size:12px}
+  .hb .ic{display:inline}.hb .tx{display:none}.appbar .wide{display:none}.lang button{padding:5px 8px}
+  .drop{left:auto;right:-60px}
+  #assistant[data-mode=studio]:not(.hasdisc) .sdrop{float:none;max-width:none;margin:6px 0 0}
+}
+@media (max-height:720px){.a-road .a-step span:not(.a-tag){font-size:.78rem}.a-how .a-step{padding:10px 14px}}
+.linkish{background:none;border:0;padding:4px 0 4px 14px;color:var(--ice);text-decoration:underline;font:600 .88rem var(--body);cursor:pointer;vertical-align:middle}
+#batoMsg{margin:4px 0 8px;min-height:1.2em}
+.guide details.more{margin-top:8px}.guide details.more summary{cursor:pointer;color:var(--ice);font-weight:700;font-size:.86rem}
+.guide details.more[open] summary{display:none}.guide details.more ul.notes{margin-top:2px}
 </style>
 </head>
 <body class="app">
 <header class="appbar">
-  <div class="logo">CB2 <b>Remix</b></div><span class="sp"></span>
-  <button type="button" class="ghost" data-open="news" data-i18n="barNews"></button>
-  <button type="button" class="ghost" data-open="more" data-i18n="barTools"></button>
+  <a class="logo" href="#accueil">CB2 <b>Remix</b></a>
+  <nav class="hbar" aria-label="site">
+    <button type="button" class="hb" data-mode="wizard" data-i18n="hbInstall"></button>
+    <button type="button" class="hb" data-mode="studio" data-i18n="hbRemix" data-i18n-title="hbRemixTip"></button>
+    <div class="menu"><button type="button" class="hb" id="aboutBtn" aria-haspopup="true" aria-expanded="false"><span class="ic" aria-hidden="true">☰</span><span class="tx" data-i18n="hbAbout"></span></button>
+      <div class="drop" id="aboutMenu" hidden>
+        <button type="button" data-go="decompilation" data-i18n="home_n1"></button><button type="button" data-go="portage" data-i18n="home_n2"></button>
+        <button type="button" data-go="remix" data-i18n="home_n3"></button><button type="button" data-go="touches" data-i18n="home_n4"></button>
+        <button type="button" data-go="chantier" data-i18n="home_n5"></button><button type="button" data-go="jouer" data-i18n="home_n6"></button>
+        <hr><button type="button" data-open="news" data-i18n="barNews"></button><button type="button" data-open="more" data-i18n="barTools"></button>
+        <a href="https://github.com/soaresden/Cb2Remix" data-i18n="home_b_src"></a>
+      </div></div>
+  </nav>
+  <span class="sp"></span>
+  <button type="button" class="ghost wide" data-open="news" data-i18n="barNews"></button>
+  <button type="button" class="ghost wide" data-open="more" data-i18n="barTools"></button>
   <div class="lang"><button data-lang="fr">FR</button><button data-lang="en">EN</button></div>
 </header>
 <main id="assistant">
   <canvas id="snow" aria-hidden="true"></canvas>
   <div class="panes" id="panes">
     <section class="pane" id="p-want" data-step="want">
-      <div class="phead"><h2 data-i18n="qWantTitle"></h2><p class="mut" data-i18n="qWantText"></p></div>
-      <div class="bigchoice">
-        <button type="button" class="choice" data-want="orig"><svg viewBox="0 0 64 48" aria-hidden="true"><rect x="12" y="4" width="40" height="40" rx="4" fill="#1a2e4a" stroke="#8fd3ff" stroke-width="2"/><circle cx="32" cy="24" r="13" fill="#c9d3de"/><circle cx="32" cy="24" r="4" fill="#1a2e4a"/><path d="M22 18a12 12 0 0 1 8-6" stroke="#fff" stroke-width="2" fill="none" opacity=".7"/></svg><b data-i18n="wantOrig"></b><span data-i18n="wantOrigSub"></span></button>
-        <button type="button" class="choice" data-want="remix"><svg viewBox="0 0 64 48" aria-hidden="true"><path d="M6 42 24 12l10 16 6-9 18 23z" fill="#ff7a1a"/><path d="M24 12l-5 8 5-2 4 4z" fill="#f4fbff"/><path d="M48 6l2 5 5 1-4 3 1 5-4-3-4 3 1-5-4-3 5-1z" fill="#ffd25e"/></svg><b data-i18n="wantRemix"></b><span data-i18n="wantRemixSub"></span></button>
+      <div class="welcome">
+        <div class="wl">
+          <p class="kicker" data-i18n="home_kicker"></p>
+          <h1 data-i18n-html="home_h1"></h1>
+          <p class="lead" data-i18n="home_lead"></p>
+          <h2 class="q" data-i18n="qWantTitle"></h2>
+    <div class="bigchoice">
+            <button type="button" class="choice" data-want="orig"><svg viewBox="0 0 64 48" aria-hidden="true"><rect x="12" y="4" width="40" height="40" rx="4" fill="#1a2e4a" stroke="#8fd3ff" stroke-width="2"/><circle cx="32" cy="24" r="13" fill="#c9d3de"/><circle cx="32" cy="24" r="4" fill="#1a2e4a"/><path d="M22 18a12 12 0 0 1 8-6" stroke="#fff" stroke-width="2" fill="none" opacity=".7"/></svg><b data-i18n="wantOrig"></b><span data-i18n="wantOrigSub"></span></button>
+            <button type="button" class="choice" data-want="remix"><svg viewBox="0 0 64 48" aria-hidden="true"><path d="M6 42 24 12l10 16 6-9 18 23z" fill="#ff7a1a"/><path d="M24 12l-5 8 5-2 4 4z" fill="#f4fbff"/><path d="M48 6l2 5 5 1-4 3 1 5-4-3-4 3 1-5-4-3 5-1z" fill="#ffd25e"/></svg><b data-i18n="wantRemix"></b><span data-i18n="wantRemixSub"></span></button>
+          </div>
+        </div>
+        <figure class="hometv" id="tv">
+          <div class="crt">
+          <svg class="tvbody" viewBox="0 0 600 480" aria-hidden="true">
+            <defs>
+              <linearGradient id="tvShell" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e6e9ee"/><stop offset=".55" stop-color="#b8bec8"/><stop offset="1" stop-color="#7d8592"/></linearGradient>
+              <linearGradient id="tvEdge" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#4b525e"/></linearGradient>
+              <radialGradient id="tvKnob" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#5b616c"/><stop offset="1" stop-color="#15181d"/></radialGradient>
+              <radialGradient id="tvBall" cx=".35" cy=".3" r=".8"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#6c737e"/></radialGradient>
+            </defs>
+            <ellipse cx="300" cy="452" rx="300" ry="20" fill="#f4fbff" opacity=".85"/>
+            <path d="M300 74 254 14M300 74l56-60" stroke="#aeb5bf" stroke-width="4" stroke-linecap="round"/>
+            <circle cx="254" cy="14" r="6" fill="url(#tvBall)"/><circle cx="356" cy="14" r="6" fill="url(#tvBall)"/>
+            <path d="M282 76a18 10 0 0 1 36 0z" fill="#8a919c"/>
+            <rect x="90" y="428" width="60" height="16" rx="5" fill="#2a2e35"/><rect x="420" y="428" width="60" height="16" rx="5" fill="#2a2e35"/>
+            <path d="M532 300c22 6 30 26 44 40s28 10 24 40" fill="none" stroke="#f0c233" stroke-width="5" stroke-linecap="round"/>
+            <path d="M534 322c14 10 18 34 36 44s30 2 28 32" fill="none" stroke="#d6453c" stroke-width="5" stroke-linecap="round"/>
+            <path d="M530 344c10 14 6 38 24 46s24 10 32 30" fill="none" stroke="#3b6fd6" stroke-width="5" stroke-linecap="round"/>
+            <rect x="40" y="72" width="490" height="360" rx="46" fill="url(#tvShell)" stroke="url(#tvEdge)" stroke-width="3"/>
+            <rect x="66" y="88" width="388" height="296" rx="40" fill="#1d2025" stroke="#3a3f47" stroke-width="2"/>
+            <rect x="80" y="100" width="360" height="270" rx="34" fill="#05070a"/>
+            <g>
+              <circle cx="492" cy="144" r="18" fill="url(#tvKnob)" stroke="#2b2f36" stroke-width="2"/><path d="M492 130v10" stroke="#e6e9ee" stroke-width="3" stroke-linecap="round"/>
+              <circle cx="492" cy="200" r="18" fill="url(#tvKnob)" stroke="#2b2f36" stroke-width="2"/><path d="M480 200h10" stroke="#e6e9ee" stroke-width="3" stroke-linecap="round"/>
+              <path d="M474 246h36M474 262h36M474 278h36M474 294h36M474 310h36M474 326h36" stroke="#6f7784" stroke-width="4" stroke-linecap="round"/>
+              <circle cx="492" cy="356" r="5" fill="#ff4a3d"/>
+            </g>
+          </svg>
+          <div class="hscreen" id="hscreen">
+          <div class="hslides" id="hslides">
+            <img src="screens/feat_air.png" alt="" data-c="s1">
+            <img src="screens/feat_crew.png" alt="" data-c="s2" loading="lazy">
+            <img src="screens/feat_boost.png" alt="" data-c="s3" loading="lazy">
+            <img src="screens/feat_ws.png" alt="" data-c="s4" loading="lazy">
+            <img src="screens/feat_snowman.png" alt="" data-c="s5" loading="lazy">
+            <img src="screens/mod_options.png" alt="" data-c="s6" loading="lazy">
+          </div>
+          <video id="promo" src="../promo/cb2remix_promo.mp4" poster="../promo/cb2remix_promo.jpg" preload="metadata" playsinline controls></video>
+          <button class="play" id="hplay" type="button"><span>▶</span> <b data-i18n="home_v_play"></b></button>
+          <span class="soon" data-i18n="home_v_soon"></span>
+          <div class="glass"></div>
+          </div></div>
+          <figcaption id="hcap"></figcaption><div class="hdots" id="hdots"></div>
+        </figure>
       </div>
     </section>
     <section class="pane" id="p-target" data-step="target" hidden>
@@ -347,6 +494,13 @@ select{background:var(--panel2);color:var(--txt);border:1px solid var(--line2);b
       <div class="bigchoice">
         <button type="button" class="choice" data-target="psx"><svg viewBox="0 0 64 48" aria-hidden="true"><rect x="6" y="10" width="52" height="30" rx="5" fill="#c9d3de"/><rect x="6" y="10" width="52" height="30" rx="5" fill="none" stroke="#8fa1b5" stroke-width="1.5"/><circle cx="22" cy="25" r="9" fill="#9aa8b8"/><circle cx="22" cy="25" r="3" fill="#c9d3de"/><rect x="36" y="16" width="16" height="3" rx="1.5" fill="#8fa1b5"/><rect x="36" y="22" width="16" height="3" rx="1.5" fill="#8fa1b5"/><circle cx="40" cy="33" r="2" fill="#ff7a1a"/><circle cx="47" cy="33" r="2" fill="#5fd38d"/></svg><b data-i18n="w2Psx"></b><span data-i18n="w2PsxSub"></span></button>
         <button type="button" class="choice" data-target="pc"><svg viewBox="0 0 64 48" aria-hidden="true"><rect x="6" y="6" width="52" height="32" rx="4" fill="#132339" stroke="#8fd3ff" stroke-width="2"/><path d="M14 30 24 16l6 8 4-5 8 11z" fill="#ff7a1a"/><path d="M24 16l-2.5 3.5 2.5-1 2 2z" fill="#f4fbff"/><rect x="26" y="38" width="12" height="4" fill="#8fd3ff"/><rect x="18" y="42" width="28" height="3" rx="1.5" fill="#8fd3ff"/></svg><b data-i18n="w2Pc"></b><span data-i18n="w2PcSub"></span></button>
+      </div>
+    </section>
+    <section class="pane" id="p-bato" data-step="bato" hidden>
+      <div class="phead"><h2 data-i18n="qBatoTitle"></h2><p class="mut" data-i18n="qBatoText"></p></div>
+      <div class="bigchoice">
+        <button type="button" class="choice" data-bato="yes"><svg viewBox="0 0 64 48" aria-hidden="true"><rect x="4" y="4" width="56" height="32" rx="4" fill="#132339" stroke="#8fd3ff" stroke-width="2"/><path d="M12 28 22 14l6 8 4-5 8 11z" fill="#ff7a1a"/><rect x="26" y="36" width="12" height="4" fill="#8fd3ff"/><path d="M20 40h24a6 6 0 0 1 0 6H20a6 6 0 0 1 0-6z" fill="#c9d3de"/><circle cx="24" cy="43" r="1.6" fill="#1a2e4a"/><circle cx="40" cy="43" r="1.6" fill="#ff7a1a"/></svg><b data-i18n="batoYes"></b><span data-i18n="batoYesSub"></span></button>
+        <button type="button" class="choice" data-bato="no"><svg viewBox="0 0 64 48" aria-hidden="true"><rect x="6" y="6" width="52" height="36" rx="4" fill="#132339" stroke="#8fd3ff" stroke-width="2"/><path d="M6 14h52" stroke="#8fd3ff" stroke-width="2"/><circle cx="11" cy="10" r="1.5" fill="#ff7a1a"/><circle cx="32" cy="28" r="10" fill="#c9d3de"/><circle cx="32" cy="28" r="3" fill="#132339"/></svg><b data-i18n="batoNo"></b><span data-i18n="batoNoSub"></span></button>
       </div>
     </section>
     <section class="pane" id="p-discs" data-step="discs" hidden>
@@ -384,7 +538,7 @@ select{background:var(--panel2);color:var(--txt);border:1px solid var(--line2);b
       </section>
     </section>
     <section class="pane" id="p-costumes" data-step="costumes" hidden>
-      <div class="phead"><h2 data-i18n="cosTitle"></h2><p class="mut" id="cosText"></p></div>
+      <div class="phead"><label class="sdrop"><span data-i18n="sDrop"></span><input type="file" class="sfile" multiple accept=".chd,.bin,.img,.iso,.cue" hidden></label><h2 data-i18n="cosTitle"></h2><p class="mut" id="cosText"></p></div>
   <section id="work">
     <div class="col" id="riders"></div>
     <div class="col" id="view">
@@ -432,7 +586,7 @@ select{background:var(--panel2);color:var(--txt);border:1px solid var(--line2);b
   </section>
     </section>
     <section class="pane" id="p-boards" data-step="boards" hidden>
-      <div class="phead"><h2 data-i18n="brdTitle"></h2><p class="mut" id="brdText"></p></div>
+      <div class="phead"><label class="sdrop"><span data-i18n="sDropB"></span><input type="file" class="sfile" multiple accept=".chd,.bin,.img,.iso,.cue" hidden></label><h2 data-i18n="brdTitle"></h2><p class="mut" id="brdText"></p></div>
   <section id="boards">
     <div id="bwork">
       <div class="col bpanel">
@@ -492,6 +646,68 @@ select{background:var(--panel2);color:var(--txt);border:1px solid var(--line2);b
         <div id="wAfter"></div>
       </div>
     </section>
+    <section class="pane about" id="p-decompilation" data-step="decompilation" hidden><div class="a-pin a-fiche">
+    <div><p class="a-kicker" data-i18n-html="home_d_k">Le code du jeu, lisible</p><h2 data-i18n-html="home_d_t">Décompilation</h2><div class="a-big">15/15</div>
+      <p data-i18n-html="home_d_p">binaires (exécutable et 14 overlays) reconstruits à l'identique depuis l'assembleur.</p>
+      <div class="a-btns"><a class="a-btn" href="https://github.com/soaresden/Cb2Remix" data-i18n-html="home_b_src2">Voir le code</a></div></div>
+    <ul class="a-pts"><li data-i18n-html="home_d_1">1 618 fonctions lisibles en C, vérifiées appel par appel contre le code d'origine</li>
+        <li data-i18n-html="home_d_2">Noms des fonctions, variables et structures du jeu</li>
+        <li data-i18n-html="home_d_3">Notes : physique du rider, Compétition, progression, PAL contre USA</li></ul>
+  </div></section>
+    <section class="pane about" id="p-portage" data-step="portage" hidden><div class="a-pin a-fiche">
+    <div><p class="a-kicker" data-i18n-html="home_p_k">Sans émulateur</p><h2 data-i18n-html="home_p_t">Portage PC natif</h2><div class="a-big">x4 · 16:9</div>
+      <p data-i18n-html="home_p_p">cb2native.exe, sans émulateur, lit ton propre .chd.</p>
+      <div class="a-btns"><a class="a-btn a-main" href="https://github.com/soaresden/Cb2Remix/releases/latest/download/CoolBoarders2_PC.zip" data-i18n-html="home_p_go">Télécharger le kit PC (zip, 7 Mo)</a></div></div>
+    <ul class="a-pts"><li data-i18n-html="home_p_1">Résolution interne x2 à x4, sommets au sous-pixel, textures en perspective</li>
+        <li data-i18n-html="home_p_2">Images fluides : 60 images/s et plus en course, au lieu de 25</li>
+        <li data-i18n-html="home_p_3">Textes et titres redessinés en vectoriel (polices libres)</li>
+        <li data-i18n-html="home_p_4">Menu intégré (F1) : options du Remix en direct, affichage, son</li>
+        <li data-i18n-html="home_p_5">F2 : bascule entre graphismes d'origine et nouveaux, en pleine partie</li></ul>
+  </div></section>
+    <section class="pane about" id="p-remix" data-step="remix" hidden><div class="a-pin a-fiche">
+    <div><p class="a-kicker" data-i18n-html="home_r_k">Nos mods</p><h2 data-i18n-html="home_r_t">Le Remix</h2><div class="a-big">v92</div>
+      <p data-i18n-html="home_r_p">Le patch de mods, appliqué à ton disque dans le navigateur, sur Batocera ou sur PC.</p>
+      <div class="a-btns"><a class="a-btn a-main" href="#accueil" data-i18n-html="home_r_go">Ouvrir le patcheur</a>
+        <a class="a-btn" href="https://github.com/soaresden/Cb2Remix/tree/remix" data-i18n-html="home_b_mods">Branche des mods</a></div></div>
+    <ul class="a-pts"><li data-i18n-html="home_r_1">Riders cachés jouables, tenues, planches MAX</li>
+        <li data-i18n-html="home_r_2">Contrôle en l'air, compteur de vitesse, vues de caméra</li>
+        <li data-i18n-html="home_r_4">Menus des riders et des planches repensés, vraies touches PlayStation en couleur</li>
+        <li data-i18n-html="home_r_3">Écran REMIX dans le jeu : chaque mod s'active ou se coupe</li></ul>
+  </div></section>
+    <section class="pane about" id="p-touches" data-step="touches" hidden><div class="a-pin">
+    <h2 data-i18n-html="home_k_h">Le portage PC, <span>à la main</span></h2>
+    <div class="a-keys">
+      <div class="a-key"><kbd>F1</kbd><kbd>Échap</kbd><b data-i18n-html="home_k1_t">Menu intégré</b><span data-i18n-html="home_k1_p">Mods du Remix, résolution, 16:9, son. À la manette : L3 + R3.</span></div>
+      <div class="a-key"><kbd>F2</kbd><b data-i18n-html="home_k2_t">Ancien / nouveau</b><span data-i18n-html="home_k2_p">Graphismes d'origine ou redessinés, en pleine course. À la manette : clic du stick droit seul.</span></div>
+      <div class="a-key"><kbd>Alt</kbd><kbd>Entrée</kbd><b data-i18n-html="home_k3_t">Plein écran</b><span data-i18n-html="home_k3_p">Ou F11. La fenêtre garde le format choisi (4:3 ou 16:9).</span></div>
+      <div class="a-key"><kbd>F5</kbd><kbd>F9</kbd><b data-i18n-html="home_k5_t">Sauvegarde rapide</b><span data-i18n-html="home_k5_p">Sauver, recharger, n'importe où. À la manette : stick droit enfoncé + LB / RB.</span></div>
+      <div class="a-key"><kbd>Tab</kbd><b data-i18n-html="home_k4_t">Accéléré</b><span data-i18n-html="home_k4_p">Maintenu, pour passer les chargements et les attentes.</span></div>
+    </div>
+  </div></section>
+    <section class="pane about" id="p-chantier" data-step="chantier" hidden><div class="a-pin">
+    <h2 data-i18n-html="home_r_h">En <span>chantier</span></h2>
+    <div class="a-road">
+      <div class="a-step"><span class="a-tag a-go" data-i18n-html="home_t_go">en cours</span><b data-i18n-html="home_w1_t">Deux disques, deux bandes-son</b><span data-i18n-html="home_w1_p">Le portage lit le disque européen et l'américain (.chd, .bin/.cue, .bin, .iso) et met les musiques de l'un dans l'autre, dans les deux sens ; le Remix pour le disque américain reste à faire.</span></div>
+      <div class="a-step"><span class="a-tag a-go" data-i18n-html="home_t_go4">ensuite</span><b data-i18n-html="home_w6_t">Écrans recomposés en 16:9</b><span data-i18n-html="home_w6_p">Menus et écrans fixes redessinés à la largeur de l'écran ; les vidéos restent en 4:3.</span></div>
+      <div class="a-step"><span class="a-tag a-go" data-i18n-html="home_t_go6">en cours</span><b data-i18n-html="home_w8_t">Arbres et tissus en HD</b><span data-i18n-html="home_w8_p">Sapins redessinés, et des costumes où l'on voit la trame du tissu ; chaque option se coupe dans le menu.</span></div>
+      <div class="a-step"><span class="a-tag a-ok" data-i18n-html="home_t_go5">fait</span><b data-i18n-html="home_w7_t">Vitesse et neige au visage</b><span data-i18n-html="home_w7_p">Flocons qui filent vers la caméra, poudreuse projetée dans les virages et aux réceptions, selon la vitesse.</span></div>
+      <div class="a-step"><span class="a-tag a-ok" data-i18n-html="home_t_go2">fait</span><b data-i18n-html="home_w2_t">Neige, lumière et montagnes</b><span data-i18n-html="home_w2_p">Poudreuse soulevée par la planche, éclairage plus naturel, fonds redessinés (crêtes nettes, brume des vallées) ; coupables dans le menu, comme tout le reste.</span></div>
+      <div class="a-step"><span class="a-tag a-ok" data-i18n-html="home_t_go3">fait</span><b data-i18n-html="home_w3_t">Confort</b><span data-i18n-html="home_w3_p">Sauvegarde rapide (F5, F9), jauge de charge des figures, intro passable : onglet CONFORT du menu.</span></div>
+      <div class="a-step"><span class="a-tag a-ok" data-i18n-html="home_t_ok">fait</span><b data-i18n-html="home_w4_t">Textes et HUD redessinés</b><span data-i18n-html="home_w4_p">Titres, chronos, places, points du Big Air : mêmes couleurs et dégradés, en polices libres, nets en x4.</span></div>
+      <div class="a-step"><span class="a-tag a-ok" data-i18n-html="home_t_ok2">fait</span><b data-i18n-html="home_w5_t">Vraies touches PlayStation</b><span data-i18n-html="home_w5_p">Croix bleue, carré rose, triangle vert, rond rouge, et des boutons à la place des « PRESS START » (Remix v91).</span></div>
+    </div>
+  </div></section>
+    <section class="pane about" id="p-jouer" data-step="jouer" hidden><div class="a-pin">
+    <h2 data-i18n-html="home_h_h">Pour <span>jouer</span></h2>
+    <div class="a-how">
+      <div class="a-step"><b data-i18n-html="home_h1_t">Ton disque</b><span data-i18n-html="home_h1_p">Cool Boarders 2 européen ou américain, en .chd, .bin/.cue, .bin ou .iso, copié depuis ton propre CD.</span></div>
+      <div class="a-step"><b data-i18n-html="home_h2_t">Le Remix</b><span data-i18n-html="home_h2_p">Le <a href="#accueil">patcheur</a> crée ton disque modifié dans le navigateur, sur Batocera ou sur PC. Rien n'est envoyé.</span></div>
+      <div class="a-step"><b data-i18n-html="home_h3_t">Le portage natif</b><span data-i18n-html="home_h3_p"><a href="https://github.com/soaresden/Cb2Remix/releases/latest/download/CoolBoarders2_PC.zip">Télécharge le kit PC</a>, décompresse-le, mets ton disque (d'origine ou remixé) et ton BIOS à côté, puis double-clic sur RUNME.bat. Aucune donnée du jeu dans le kit.</span></div>
+    </div>
+    <div class="a-btns"><a class="a-btn a-main" href="#accueil" data-i18n-html="home_b_inst2">Lancer l'installeur</a></div>
+    <p class="a-note" style="margin-top:14px" data-i18n-html="home_note">Aucune donnée du jeu n'est publiée : le dépôt ne contient que du code et des recettes. Tout est lu ou calculé depuis le disque du joueur (Cool Boarders 2 Europe, CHD ou BIN/CUE).</p>
+    <p class="a-foot" data-i18n-html="home_foot">Projet de fans, sans lien avec UEP Systems ni Sony. Cool Boarders est une marque de ses propriétaires.</p>
+  </div></section>
   </div>
   <nav class="wnav" aria-label="steps">
     <button type="button" id="wPrev" class="navb"></button>
@@ -501,26 +717,6 @@ select{background:var(--panel2);color:var(--txt);border:1px solid var(--line2);b
 </main>
 <div id="extra" class="extra" hidden>
   <button type="button" class="xclose" id="xclose" data-i18n-title="close" aria-label="×">×</button>
-<div class="hero">
-  <div class="wrap">
-    <div class="hero-in">
-      <div>
-        <p class="kicker">Cool Boarders 2 · PlayStation · PAL SCES-00992</p>
-        <h1>Cool Boarders 2 <span>Remix</span></h1>
-        <p class="lead" data-i18n="heroLead"></p>
-        <ul class="chips"><li data-i18n="chip1"></li><li data-i18n="chip2"></li><li data-i18n="chip3"></li></ul>
-        <p class="hero-cta"><a class="cta" href="#assistant" data-i18n="ctaPatch"></a><a class="cta ghost" href="#news" data-i18n="ctaNews"></a></p>
-      </div>
-      <figure class="tv" style="margin:0"><div class="slides"><img src="screens/feat_title.png" alt="" width="320" height="240"><img src="screens/feat_boost.png" alt="" width="320" height="240"><img src="screens/mod_crew.png" alt="" width="320" height="240"><img src="screens/mod_radar.png" alt="" width="320" height="240"><img src="screens/feat_menu.png" alt="" width="320" height="240"><img src="screens/mod_riders.png" alt="" width="320" height="240"></div><figcaption data-i18n="heroCap"></figcaption></figure>
-    </div>
-  </div>
-  <svg class="mountains" viewBox="0 0 1440 170" preserveAspectRatio="none" aria-hidden="true">
-    <path fill="#2a4f7d" d="M0 120 140 46 250 104 380 22 520 110 650 54 760 98 900 16 1050 104 1180 52 1300 96 1440 40V170H0Z"/>
-    <path fill="#f4fbff" d="M380 22 352 46 372 42 392 54 410 40ZM900 16 868 44 892 38 912 52 930 36ZM140 46 120 62 140 58 156 66Z" opacity=".9"/>
-    <path fill="#0f223b" d="M0 150 180 92 300 132 460 70 610 140 760 84 900 140 1080 78 1230 136 1440 90V170H0Z"/>
-    <path fill="#0b1728" d="M0 170V158C220 140 420 168 720 150S1180 140 1440 160V170Z"/>
-  </svg>
-</div>
 <div class="wrap">
   <section class="show" id="news">
     <h2 class="show-h" data-i18n-html="showTitle"></h2>
@@ -595,6 +791,7 @@ select{background:var(--panel2);color:var(--txt);border:1px solid var(--line2);b
 <script src="menu.js"></script>
 <script src="app.js"></script>
 <script src="wizard.js"></script>
+<script src="home.js"></script>
 <script src="music.js"></script>
 <script src="progress.js"></script>
 </body>
