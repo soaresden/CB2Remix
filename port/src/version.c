@@ -1,6 +1,6 @@
 /* Version du disque : Cool Boarders 2 européen (SCES-00992, PAL 50 Hz) ou américain (SCUS-94358, NTSC 60 Hz), et
  * option « musiques de l'autre version » (les pistes audio de l'autre disque du joueur, lues directement dans son
- * .chd ou .bin/.cue, à la place de celles du jeu).
+ * .chd, .bin/.cue (un ou plusieurs .bin) ou .bin seul, à la place de celles du jeu ; un .iso n'a pas de pistes audio).
  *
  * Version américaine : le code recompilé (build/gen) est pris bloc par bloc seulement si ses mots sont exactement ceux
  * en mémoire, il ne sert donc qu'aux blocs notés en jouant à cette version ; les fonctions lisibles (src/game) sont
@@ -86,8 +86,8 @@ static int name_match(const char *n) {
         || strstr(l, "009.92") || strstr(l, "00992");
 }
 static int search_dir(const char *dir) {
-    static const char *pat[] = { "*.chd", "*.cue" };
-    for (int p = 0; p < 2; p++) {
+    static const char *pat[] = { "*.chd", "*.cue", "*.bin" };   /* pas de .iso : il n'a pas les pistes audio */
+    for (int p = 0; p < 3; p++) {
         char q[800]; snprintf(q, sizeof q, "%s%s", dir, pat[p]);
         WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(q, &fd);
         if (h == INVALID_HANDLE_VALUE) continue;
