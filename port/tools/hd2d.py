@@ -20,6 +20,7 @@ FONTS = {'changa': 'ChangaOne-Italic.ttf', 'marker': 'PermanentMarker-Regular.tt
 
 # (texte, police, endroit dans la mémoire vidéo : page x, page y, profondeur, palette x, palette y, u0, v0, largeur,
 #  hauteur ; empreinte attendue, ou None : toutes les variantes trouvées à cet endroit dont le texte s'ajuste)
+# (TOTAL, SECT1..3 : étiquettes de 24 x 8 texels, illisibles une fois redessinées : laissées d'origine)
 CATALOGUE = [
     ('FREE STYLE', 'changa', (512, 256, 0, 768, 451, 0, 0, 128, 24), None),
     ('HALFPIPE', 'changa', (512, 0, 0, 768, 452, 0, 176, 112, 24), None),
@@ -102,10 +103,6 @@ CATALOGUE = [
     ('CINDY', 'marker', (384, 256, 0, 880, 465, 48, 176, 40, 12), 0x91b43993),
     ('BOSS', 'marker', (384, 256, 0, 880, 465, 88, 176, 40, 12), 0x29352bd1),
     ('RECORD', 'marker', (384, 256, 0, 944, 460, 144, 0, 48, 12), 0x9d59b943),
-    ('TOTAL', 'marker', (384, 256, 0, 960, 460, 168, 36, 24, 8), 0x129b4e57),
-    ('SECT1', 'marker', (384, 256, 0, 960, 460, 168, 44, 24, 8), 0x61ecaddc),
-    ('SECT3', 'marker', (384, 256, 0, 960, 460, 112, 52, 24, 8), 0xfa27b49a),
-    ('SECT2', 'marker', (384, 256, 0, 960, 460, 168, 52, 24, 8), 0xe06493de),
     ('HALFPIPE', 'changa', (512, 0, 0, 768, 452, 0, 176, 112, 24), 0x6e6dc0ae),
     ('FREE STYLE', 'changa', (512, 256, 0, 768, 451, 0, 0, 128, 24), 0xed9a08a6),
     ('NEW', 'changa', (512, 256, 0, 784, 456, 112, 208, 56, 32), 0x0a6449e5),
@@ -135,6 +132,31 @@ CATALOGUE = [
     ('8', 'changa', (320, 256, 0, 816, 460, 192, 208, 24, 24), 0xab4ad9a1),
     ('9', 'changa', (320, 256, 0, 816, 460, 216, 208, 24, 24), 0x4d5893c3),
 ]
+
+# HUD des épreuves (Big Air : tableau des points ; courses : chiffres et petite police). ATLAS : glyphe d'une planche de
+# caractères ; il suffit que la planche (page + palette) soit utilisée dans un vidage, le glyphe lui-même peut n'y
+# apparaître dans aucun élément.
+ATLAS = -1
+CATALOGUE += [
+    ('SPEED', 'marker', (320, 0, 0, 944, 466, 180, 104, 40, 16), None),
+    ('SPIN', 'marker', (320, 0, 0, 944, 466, 0, 120, 40, 16), None),
+    ('FAKIE', 'marker', (320, 0, 0, 944, 466, 40, 120, 40, 16), None),
+    ('GRAB', 'marker', (320, 0, 0, 944, 466, 80, 120, 40, 16), None),
+    ('DISTANCE', 'marker', (320, 0, 0, 944, 466, 120, 120, 40, 16), None),
+    ('LANDING', 'marker', (320, 0, 0, 944, 466, 160, 120, 40, 16), None),
+    # ('Pts' jaune : le dégradé redessiné sort terne, laissé d'origine)
+    ('pts', 'marker', (320, 0, 0, 896, 465, 232, 24, 24, 12), None),
+]
+CATALOGUE += [(str(k), 'changa', (384, 256, 0, 800, 460, 128 + 12 * k, 176, 12, 16), ATLAS) for k in range(10)]
+# HUD des courses : chrono et vitesse (chiffres penchés 8 x 16), km/h, TIME, place (1st .. 8TH)
+CATALOGUE += [(str(k), 'changa', (384, 256, 0, 864, 461, 80 + 8 * k, 60, 8, 16), ATLAS) for k in range(10)]
+CATALOGUE += [('km/h', 'changa', (320, 256, 0, 784, 460, 168, 144, 24, 16), None),
+              ('TIME', 'changa', (384, 256, 0, 848, 460, 80, 48, 32, 12), None)]
+CATALOGUE += [(t, 'changa', (320, 256, 0, 864, 460, 24 * k, 232, 25, 24), ATLAS)
+              for k, t in enumerate(['1st', '2nd', '3rd', '4TH', '5TH', '6TH', '7TH', '8TH'])]
+# petite police manuscrite (planche ASCII 16 x 8 x 12, à partir de l'espace) : chiffres, ponctuation utile, majuscules
+CATALOGUE += [(ch, 'marker', (320, 256, 0, 992, 460, (ord(ch) % 16) * 8, (ord(ch) - 32) // 16 * 12, 8, 12), ATLAS)
+              for ch in '0123456789:.-/!?' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']
 
 F = ['x', 'y', 'w', 'h', 'px', 'py', 'dp', 'cx', 'cy', 'u0', 'v0', 'u1', 'v1', 'kind', 'semi', 'raw', 'r', 'g', 'b']
 
@@ -357,11 +379,12 @@ def main():
     for text, fk, r, want in CATALOGUE:
         r = tuple(r); found = {}
         for els, vr in dumps:
-            ok = any(min(e['u0'], e['u1']) == r[5] and min(e['v0'], e['v1']) == r[6] and abs(e['u1'] - e['u0']) + 1 == r[7]
+            ok = want == ATLAS and any((e['px'], e['py'], e['dp'], e['cx'], e['cy']) == r[:5] for e in els) or any(min(e['u0'], e['u1']) == r[5] and min(e['v0'], e['v1']) == r[6] and abs(e['u1'] - e['u0']) + 1 == r[7]
                      and abs(e['v1'] - e['v0']) + 1 == r[8] and (e['px'], e['py'], e['dp'], e['cx'], e['cy']) == r[:5] for e in els)
             if not ok: continue
             t = decode(vr, r); h = fnv(t)
-            if want is not None and h != want: continue
+            if want is not None and want != ATLAS and h != want: continue
+            if not (t != 0).any(): continue
             if h not in found: found[h] = t
         for h, t in found.items():
             if (h, r[7], r[8]) in seen: continue
