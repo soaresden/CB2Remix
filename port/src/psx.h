@@ -98,7 +98,8 @@ extern u16 *gpu_hvram;               /* (1024 x 512) x gpu_scale², NULL en x1 :
 extern int gpu_scale;
 void gpu_set_scale(int s);
 int  gte_precise(u32 sxy, float *x, float *y, float *z, u32 *id);   /* position exacte et profondeur d'un sommet projeté */
-typedef struct { float x, y, z; u32 id; } GteCand;
+typedef struct { float x, y, z; u32 id; float vx, vy; s16 m[3]; } GteCand;   /* vx, vy, z : espace de la caméra ; m : modèle */
+extern float gte_hproj;
 int  gte_precise_all(u32 sxy, GteCand *out);   /* les (au plus 8) sommets projetés récemment sur ce pixel, le plus récent d'abord */
 extern u32 gte_prec_lookups, gte_prec_hits;
 extern int gpu_subpixel, gpu_perspective, gpu_hdtex, gpu_hd2d;

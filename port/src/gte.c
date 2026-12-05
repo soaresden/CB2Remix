@@ -98,7 +98,8 @@ static void matrix(int base, s16 m[3][3]) {
  * Chaque sommet reçoit aussi une identité stable d'une image du jeu à l'autre (adresse d'où il a été chargé par lwc2,
  * ses coordonnées dans le modèle, et son rang parmi les sommets identiques de l'image) : elle sert à l'interpolation
  * des images (60 images/s). */
-typedef struct { u32 key, frame, id, seq; float x, y, z; } PrecV;   /* z : profondeur (SZ exact), pour la perspective ; seq : ordre */
+typedef struct { u32 key, frame, id, seq; float x, y, z, vx, vy; s16 m[3]; } PrecV;   /* z : profondeur (SZ exact), pour la perspective ; seq : ordre ;
+                                                                               * vx, vy : position dans l'espace de la caméra ; m : coordonnées dans le modèle (fx.c) */
 static u32 prec_seq;
 #define PC_BITS 15                 /* 32768 cases de PC_WAYS places */
 #define PC_WAYS 8
@@ -127,6 +128,7 @@ int gte_precise_all(u32 word, GteCand *out) {
         int j = n++;
         while (j > 0 && b[i].seq > out[j - 1].id) { out[j] = out[j - 1]; j--; }   /* tri : le plus récent d'abord (id = rang provisoire) */
         out[j].id = b[i].seq; out[j].x = b[i].x; out[j].y = b[i].y; out[j].z = b[i].z;
+        out[j].vx = b[i].vx; out[j].vy = b[i].vy; out[j].m[0] = b[i].m[0]; out[j].m[1] = b[i].m[1]; out[j].m[2] = b[i].m[2];
     }
     for (int k = 0; k < n; k++) for (int i = 0; i < PC_WAYS; i++) if (b[i].key == word && b[i].seq == out[k].id) { out[k].id = b[i].id; break; }
     if (n) gte_prec_hits++;
@@ -152,7 +154,8 @@ static u32 vertex_id(int i) {
     return id ? id : 1;
 }
 
-static void prec_store(const s64 full[3], int ir_lo, u32 id) {
+float gte_hproj = 0;                /* distance de projection H de la dernière projection (fx.c) */
+static void prec_store(const s64 full[3], int ir_lo, u32 id, int vi) {
     u32 key = D[14];
     s32 xi = lo16(key), yi = hi16(key);
     double k = sf ? 4096.0 : 1.0;
@@ -180,6 +183,8 @@ static void prec_store(const s64 full[3], int ir_lo, u32 id) {
     /* division saturée (sommet tout près ou derrière la caméra) : la position d'écran ne suit plus la profondeur, une
      * texture corrigée en perspective se tordrait (fond de montagne du Big Air) : pas de profondeur, placage d'origine */
     e->key = key; e->frame = P->frames; e->id = id; e->x = (float)x; e->y = (float)y; e->z = zs;
+    e->vx = (float)(full[0] / 4096.0); e->vy = (float)(full[1] / 4096.0); e->m[0] = VX(vi); e->m[1] = VY(vi); e->m[2] = VZ(vi);
+    gte_hproj = (float)h;
 }
 
 static void rtp(int i, int last) {
@@ -209,7 +214,7 @@ static void rtp(int i, int last) {
     s64 y = (s64)q * IR2 + (s32)C[25]; set_mac0(y);
     push_sxy(x >> 16, y >> 16);
     gte_rtp_total++; if (vsrc[i]) gte_rtp_known++;
-    prec_store(full, lm ? 0 : -0x8000, vertex_id(i));
+    prec_store(full, lm ? 0 : -0x8000, vertex_id(i), i);
     if (last) { s64 z = (s64)q * (s16)C[27] + (s32)C[28]; set_mac0(z); set_ir0(z >> 12); }
 }
 
