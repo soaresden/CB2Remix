@@ -45,10 +45,10 @@ def mode(n_down, two_steps=True):                   # BIG AIR (2), HALFPIPE (3),
     return p + [(3600, 'DOWN'), (3700, 'DOWN'), (3800, 'CROSS')]
 
 SEQ = [
-    dict(nom='titre', disque='remix', fmt='43', press=MENU, debut=2265, n=150,
-         bandeau=[(0.2, 'COOL BOARDERS 2 REMIX', 'décompilé · porté sur PC · remixé', 'haut')]),
+    dict(nom='titre', disque='remix', fmt='43', press=MENU, debut=2265, n=150),
     dict(nom='modes', disque='pal', fmt='43', press=MENU + [(2600, 'DOWN'), (2700, 'DOWN'), (2800, 'DOWN'), (2920, 'UP'), (3000, 'UP')],
-         debut=2470, n=300, bandeau=[(0.6, 'Le jeu d’origine', 'PlayStation, 1997 · lu instruction par instruction', 'haut')]),
+         debut=2470, n=330, carton=('Décompilé, porté sur PC, remixé', 'Cool Boarders 2 · PlayStation 1997 · disques PAL et US'),
+         bandeau=[(3.2, 'Le jeu d’origine', 'lu instruction par instruction')]),
     dict(nom='rider', disque='remix', fmt='43', press=MENU + [(2550, 'DOWN'), (2700, 'CROSS'), (2900, 'CROSS'), (3600, 'CROSS'),
                                                               (3820, 'RIGHT'), (3960, 'RIGHT'), (4100, 'RIGHT')],
          debut=3710, n=300, carton=('Le Remix', 'riders cachés, tenues, planches MAX, boost, radar…'),
@@ -122,11 +122,18 @@ def bandeau_png(path, titre, sous, haut=False):
     im.save(path)
 
 def etiquette_png(path, texte, droite=False):
+    """étiquette dans la bande noire du côté (la comparaison est en 4:3 au milieu de la toile 16:9) : jamais sur le HUD"""
     im = Image.new('RGBA', (W, H), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
-    f = font('ArchivoBlack-Regular.ttf', 54); tw = int(d.textlength(texte, font=f))
-    x0 = W - 60 - tw - 50 if droite else 60
-    d.rounded_rectangle((x0, 50, x0 + tw + 50, 134), 14, fill=(10, 22, 38, 210))
-    d.text((x0 + 25, 58), texte, font=f, fill=(255, 122, 26) if droite else (201, 218, 236))
+    l1, l2 = (t.strip() for t in texte.split('·'))
+    bande = (W - H * 4 // 3) // 2                      # largeur d'une bande noire (240 en 1920x1080)
+    f1, f2 = font('ArchivoBlack-Regular.ttf', 44), font('ArchivoBlack-Regular.ttf', 24)
+    while max(d.textlength(l1, font=f1), d.textlength(l2, font=f2)) > bande - 36:
+        f1, f2 = font('ArchivoBlack-Regular.ttf', f1.size - 2), font('ArchivoBlack-Regular.ttf', f2.size - 1)
+    cx = W - bande // 2 if droite else bande // 2; y0 = H - 190
+    d.rounded_rectangle((cx - bande // 2 + 10, y0, cx + bande // 2 - 10, y0 + 120), 14, fill=(10, 22, 38, 230))
+    col = (255, 122, 26) if l1.startswith('APR') else (201, 218, 236)
+    d.text((cx - d.textlength(l1, font=f1) / 2, y0 + 14), l1, font=f1, fill=col)
+    d.text((cx - d.textlength(l2, font=f2) / 2, y0 + 74), l2, font=f2, fill=(201, 218, 236))
     im.save(path)
 
 def mot_remix(noto, size=330, angle=8):
@@ -192,7 +199,7 @@ def segment(a, s, work, log):
     if s.get('comparaison'):
         ia = enregistrer(a, s, 'avant', d + '_avant', log); ib = enregistrer(a, s, 'apres', d + '_apres', log)
         ga, gb = os.path.join(work, 'etq_avant.png'), os.path.join(work, 'etq_apres.png')
-        etiquette_png(ga, 'AVANT  ·  PlayStation'); etiquette_png(gb, 'APRÈS  ·  portage PC', True)
+        etiquette_png(ga, 'AVANT  ·  PlayStation', True); etiquette_png(gb, 'APRÈS  ·  portage PC')   # le volet amène l'APRÈS par la gauche
         c = os.path.join(work, f"carton_{s['nom']}.png"); carton_png(c, *s['carton'])
         wipe = dur - 1.0
         fc = (f"[0:v]format=yuv420p,setsar=1[a];[1:v]format=yuv420p,setsar=1[b];[a][b]xfade=transition=wiperight:duration={wipe:.3f}:offset=0[x];"

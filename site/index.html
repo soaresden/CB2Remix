@@ -52,9 +52,9 @@ footer{color:var(--mut);font-size:.85rem;padding:20px 0 40px;text-align:center}
 .screen video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000;display:none}
 .screen.playing video{display:block}.screen.playing .slides,.screen.playing .play,.screen.playing .glass{display:none}
 .play{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;align-items:center;gap:8px;border:0;border-radius:999px;padding:10px 18px;
-  background:rgba(255,122,26,.92);color:#101b2b;font:800 13px var(--body);cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+  background:rgba(255,122,26,.92);color:#101b2b;font:800 13px var(--body);white-space:nowrap;cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.5)}
 .play span{font-size:15px}.play:hover{background:var(--acc)}
-.screen.ready .play{display:inline-flex}
+.screen.ready:not(.playing) .play{display:inline-flex}
 .soon{position:absolute;right:8px;bottom:8px;display:none;font:800 10px var(--body);letter-spacing:.08em;text-transform:uppercase;color:#f4fbff;background:rgba(10,22,38,.75);border-radius:999px;padding:3px 9px}
 .screen.novideo .soon{display:inline-block}
 .slides{position:absolute;inset:0;background:#000}
@@ -167,7 +167,7 @@ h2.sec{font:400 1.4rem var(--display);margin:34px 0 14px;letter-spacing:.02em} h
     </section>
     <section class="card">
       <h2 data-t="r_t">Le Remix</h2>
-      <div class="big">v91</div>
+      <div class="big">v92</div>
       <p data-t="r_p">Le patch de mods, appliqué à ton disque dans le navigateur, sur Batocera ou sur PC.</p>
       <ul><li data-t="r_1">Riders cachés jouables, tenues, planches MAX</li>
           <li data-t="r_2">Contrôle en l'air, compteur de vitesse, vues de caméra</li>
