@@ -10,11 +10,16 @@ typedef struct {
     const unsigned short *rows;   /* couleur de remplissage de chaque ligne de texels (bandes, dégradés) */
     unsigned short shadow;        /* couleur de l'ombre et du contour */
     signed char sdx, sdy;         /* décalage de l'ombre en texels */
-    unsigned char orad;
-    signed char wgt;              /* graisse : remplissage grossi (+) ou aminci (-) en 1/16 de texel */           /* rayon du contour en 1/16 de texel */
+    unsigned char orad;           /* rayon du contour en 1/16 de texel */
+    signed char wgt;              /* graisse : remplissage grossi (+) ou aminci (-) en 1/16 de texel */
+    short ew, eh, ox, oy;         /* élément porteur : taille, et position de la zone w x h dedans. Recette entière : ew = w,
+                                     eh = h, ox = oy = 0. Recette partielle (texte incrusté dans une image : « Now Loading »,
+                                     REMIX du titre) : l'empreinte porte sur la partie de la zone qui tombe dans l'élément
+                                     (la zone peut déborder : texte à cheval sur deux images), le reste de l'image est gardé */
 } Hd2dRecette;
 extern const Hd2dRecette hd2d_recettes[];
 extern const int hd2d_nrecettes;
 int hd2d_find(unsigned sum, int w, int h);                 /* indice de la recette, -1 si aucune */
 const unsigned short *hd2d_image(int i, int F);            /* image (w F x h F, couleurs 15 bits, 0 = transparent) */
+int hd2d_partiels(const int **out);                        /* indices des recettes partielles (calculés une fois) */
 #endif

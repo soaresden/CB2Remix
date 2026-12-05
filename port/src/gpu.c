@@ -172,7 +172,7 @@ typedef struct {
     int minx, miny, maxx, maxy;
     int w, h, flipx, flipy, col;      /* rectangle : v[0] = coin, couleur, UV ; remplissage : col */
     int hd, htu0, htv0, hntu, hntv;   /* textures HD : hd_ptr[hd - 1 ...] = tuiles agrandies (0 : aucune) */
-    const u16 *rep; int ru0, rv0, rw, rh;   /* élément redessiné (textes) : image HF fois plus fine de l'élément */
+    const u16 *rep[4], *rbg[4]; short ru0[4], rv0[4], rw[4], rh[4]; signed char nrep, rpart;   /* éléments redessinés (textes) : images HF fois plus fines (zones u, v, taille) ; rbg : fond de la zone, texte d'origine effacé (recette partielle) ; rpart : au moins une partielle (le reste de l'image vient des tuiles HD) */
     int ciel;                         /* panorama du ciel redessiné (ciel.c) */
     int mat;                          /* matière pour les effets (fx.c) : 1 neige */
 } Prim;
@@ -211,11 +211,13 @@ static inline int hd_tex(const Prim *p, double fu, double fv, u16 *t) {
     int U = (int)(fu + 1024.0) - 1024, V = (int)(fv + 1024.0) - 1024;
     int su = (int)((fu - U) * HF), sv = (int)((fv - V) * HF);
     if (su > HF - 1) su = HF - 1; if (sv > HF - 1) sv = HF - 1;
-    if (p->rep) {
-        unsigned x = (unsigned)(U - p->ru0), y = (unsigned)(V - p->rv0);
-        if (x >= (unsigned)p->rw || y >= (unsigned)p->rh) return 0;
-        *t = p->rep[((size_t)y * HF + sv) * p->rw * HF + x * HF + su];
-        return 1;
+    for (int k = 0; k < p->nrep; k++) {
+        unsigned x = (unsigned)(U - p->ru0[k]), y = (unsigned)(V - p->rv0[k]);
+        if (x >= (unsigned)p->rw[k] || y >= (unsigned)p->rh[k]) continue;
+        *t = p->rep[k][((size_t)y * HF + sv) * p->rw[k] * HF + x * HF + su];
+        if (*t || !p->rbg[k]) return 1;
+        *t = p->rbg[k][(size_t)y * p->rw[k] + x];              /* entre les lettres d'une recette partielle : le fond */
+        return 1;                                                /* (0 : rien dessous, l'image y est transparente) */
     }
     if (!p->hd) return 0;
     U &= 255; V &= 255;
@@ -338,9 +340,78 @@ static u16 *hd_tile(const RState *s, int tu, int tv) {
 
 /* ---- éléments redessinés : reconnus à l'empreinte de leurs couleurs (cache par endroit de la mémoire vidéo) */
 int gpu_hd2d = 1;
-typedef struct { u32 key[3]; u32 used; u64 raw; int rec; } RepE;
+typedef struct { u32 key[3]; u32 used; u64 raw; int n, rec[4]; u16 *bg[4]; } RepE;
 #define REP_N 2048
 static RepE rep_c[REP_N];
+static inline int rep_near(u16 a, u16 b) {
+    int dr = (a & 31) - (b & 31), dg = ((a >> 5) & 31) - ((b >> 5) & 31), db = ((a >> 10) & 31) - ((b >> 10) & 31);
+    return abs(dr) <= 5 && abs(dg) <= 5 && abs(db) <= 5;
+}
+static inline int rep_lum(u16 t) { int r = t & 31, g = (t >> 5) & 31, b = (t >> 10) & 31; return r > g ? (r > b ? r : b) : (g > b ? g : b); }
+static inline int rep_gris(u16 t) {                          /* gris : canaux à 2 près */
+    int r = t & 31, g = (t >> 5) & 31, b = (t >> 10) & 31, lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    return rep_lum(t) - lo <= 2;
+}
+/* fond d'une zone de recette partielle : les texels du texte d'origine (couleurs du remplissage ou de l'ombre de la
+ * recette, et leur frange d'un texel) sont remplacés par le texel de fond le plus proche sur la même ligne (sinon la même
+ * colonne). Le texte vectoriel se pose ensuite dessus sans que les lettres d'origine ne paraissent au travers. */
+static u16 *rep_fond(const RState *s, int cx, int cy, int u0, int v0, const Hd2dRecette *r) {
+    int w = r->w, h = r->h; size_t N = (size_t)w * h;
+    u16 *bg = malloc(N * 2), *src = malloc(N * 2); unsigned char *m = calloc(N, 1), *m2 = calloc(N, 1);
+    if (!bg || !src || !m || !m2) { free(bg); free(src); free(m); free(m2); return 0; }
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        int ex = r->ox + x, ey = r->oy + y; u16 t = 0;
+        if (ex >= 0 && ey >= 0 && ex < r->ew && ey < r->eh) t = hd_texel(s->pg_x, s->pg_y, s->pg_depth, cx, cy, (u0 + ex) & 255, (v0 + ey) & 255);
+        src[y * w + x] = t;
+        if (!t) continue;
+        int txt = rep_near(t, r->shadow);
+        for (int j = 0; j < h && !txt; j++) if (r->rows[j] && rep_near(t, r->rows[j])) txt = 1;
+        m[y * w + x] = (unsigned char)txt;
+    }
+    /* texte gris sur fond noir (ligne © du titre, « Now Loading ») : les gris de lissage entre le fond et les lettres sont
+     * aussi du texte ; sinon ils resteraient en fantôme sous le texte vectoriel */
+    {
+        int gris = rep_gris(r->shadow), nb = 0, lum = 0;
+        for (int j = 0; j < h && gris; j++) if (r->rows[j] && !rep_gris(r->rows[j])) gris = 0;
+        for (size_t k = 0; k < N && gris; k++) if (!m[k]) { nb++; lum += src[k] ? rep_lum(src[k]) : 0; }   /* transparent = noir */
+        if (gris && nb && lum <= 4 * nb)
+            for (size_t k = 0; k < N; k++) if (src[k] && !m[k] && rep_gris(src[k]) && rep_lum(src[k]) > 4) m[k] = 1;
+    }
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        int a = 0;
+        for (int j = -1; j <= 1 && !a; j++) for (int i = -1; i <= 1; i++) { int yy = y + j, xx = x + i; if (yy >= 0 && xx >= 0 && yy < h && xx < w && m[yy * w + xx]) { a = 1; break; } }
+        m2[y * w + x] = (unsigned char)(a && src[y * w + x]);
+    }
+    for (int y = 0; y < h; y++) {
+        /* couleur dominante du fond de la ligne (médiane par canal des texels hors texte) : départage gauche / droite */
+        int rr[32] = { 0 }, gg[32] = { 0 }, bb[32] = { 0 }, nb = 0; u16 med = 0;
+        for (int x = 0; x < w; x++) if (!m2[y * w + x] && src[y * w + x]) { u16 t = src[y * w + x]; rr[t & 31]++; gg[(t >> 5) & 31]++; bb[(t >> 10) & 31]++; nb++; }
+        if (nb) { int c[3] = { 0, 0, 0 }, *hs[3] = { rr, gg, bb }; for (int k = 0; k < 3; k++) { int a = 0; while (a < 31 && (c[k] += hs[k][a]) * 2 < nb) a++; c[k] = a; } med = (u16)(c[0] | c[1] << 5 | c[2] << 10); }
+        for (int x = 0; x < w; x++) {
+            u16 t = src[y * w + x];
+            if (m2[y * w + x]) {
+                int xl = x - 1, xr = x + 1;
+                while (xl >= 0 && (m2[y * w + xl] || !src[y * w + xl])) xl--;
+                while (xr < w && (m2[y * w + xr] || !src[y * w + xr])) xr++;
+                if (xl < 0 && xr >= w) {
+                    int best = -1, bd = 1 << 30;
+                    for (int yy = 0; yy < h; yy++) if (!m2[yy * w + x] && src[yy * w + x] && abs(yy - y) < bd) { bd = abs(yy - y); best = yy * w + x; }
+                    t = best >= 0 ? src[best] : 0;
+                } else if (xl < 0) t = src[y * w + xr];
+                else if (xr >= w) t = src[y * w + xl];
+                else {
+                    u16 a = src[y * w + xl], b = src[y * w + xr];
+                    int da = abs((a & 31) - (med & 31)) + abs(((a >> 5) & 31) - ((med >> 5) & 31)) + abs(((a >> 10) & 31) - ((med >> 10) & 31));
+                    int db = abs((b & 31) - (med & 31)) + abs(((b >> 5) & 31) - ((med >> 5) & 31)) + abs(((b >> 10) & 31) - ((med >> 10) & 31));
+                    t = da < db || (da == db && x - xl <= xr - x) ? a : b;
+                }
+            }
+            bg[y * w + x] = t;
+        }
+    }
+    free(src); free(m); free(m2);
+    return bg;
+}
 static u64 rep_raw(int px, int py, int dp, int cx, int cy, int u0, int v0, int w, int h) {
     int sh = dp == 0 ? 2 : dp == 1 ? 1 : 0;
     u64 hs = 1469598103934665603ull;
@@ -348,7 +419,7 @@ static u64 rep_raw(int px, int py, int dp, int cx, int cy, int u0, int v0, int w
     if (dp < 2) for (int i = 0; i < (dp ? 256 : 16); i++) hs = (hs ^ TX(cx + i, cy)) * 1099511628211ull;
     return hs;
 }
-static int rep_find(const RState *s, int u0, int v0, int w, int h) {
+static RepE *rep_find(const RState *s, int u0, int v0, int w, int h) {
     int cx = s->pg_depth >= 2 ? 0 : s->clut_x, cy = s->pg_depth >= 2 ? 0 : s->clut_y;
     u32 k0 = (u32)s->pg_x | (u32)s->pg_y << 10 | (u32)(s->pg_depth & 3) << 20 | 1u << 31, k1 = (u32)cx | (u32)cy << 10, k2 = (u32)u0 | (u32)v0 << 8 | (u32)w << 16 | (u32)h << 24;
     u32 hh = ((k0 * 2654435761u) ^ (k1 * 2246822519u) ^ (k2 * 3266489917u)) % REP_N;
@@ -358,16 +429,39 @@ static int rep_find(const RState *s, int u0, int v0, int w, int h) {
         if (q->key[0] == k0 && q->key[1] == k1 && q->key[2] == k2) { e = q; break; }
         if (!q->key[0] || q->used + 64 < hd_pass) { if (!e) e = q; if (!q->key[0]) break; }
     }
-    if (!e) return -1;
-    if (e->key[0] == k0 && e->key[1] == k1 && e->key[2] == k2 && e->used == hd_pass) return e->rec;
+    if (!e) return 0;
+    if (e->key[0] == k0 && e->key[1] == k1 && e->key[2] == k2 && e->used == hd_pass) return e;
     u64 raw = rep_raw(s->pg_x, s->pg_y, s->pg_depth, cx, cy, u0, v0, w, h);
     if (!(e->key[0] == k0 && e->key[1] == k1 && e->key[2] == k2 && e->raw == raw)) {
+        for (int k = 0; k < e->n; k++) { free(e->bg[k]); e->bg[k] = 0; }
         u32 f = 2166136261u;
         for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) f = (f ^ hd_texel(s->pg_x, s->pg_y, s->pg_depth, cx, cy, (u0 + i) & 255, (v0 + j) & 255)) * 16777619u;
-        e->key[0] = k0; e->key[1] = k1; e->key[2] = k2; e->raw = raw; e->rec = hd2d_find(f, w, h);
+        e->key[0] = k0; e->key[1] = k1; e->key[2] = k2; e->raw = raw; e->n = 0;
+        int r = hd2d_find(f, w, h);
+        if (r >= 0) { e->rec[0] = r; e->n = 1; }
+        else {                                    /* recettes partielles : zones de cet élément (même taille) */
+            const int *part; int np = hd2d_partiels(&part);
+            for (int q = 0; q < np && e->n < 4; q++) {
+                const Hd2dRecette *R = &hd2d_recettes[part[q]];
+                if (R->ew != w || R->eh != h) continue;
+                int x0 = R->ox < 0 ? 0 : R->ox, y0 = R->oy < 0 ? 0 : R->oy, x1 = R->ox + R->w > w ? w : R->ox + R->w, y1 = R->oy + R->h > h ? h : R->oy + R->h;
+                if (x1 <= x0 || y1 <= y0) continue;
+                int same = -1;                    /* même zone qu'une recette déjà essayée : empreinte connue */
+                for (int p2 = 0; p2 < q; p2++) { const Hd2dRecette *P = &hd2d_recettes[part[p2]]; if (P->ew == w && P->eh == h && P->ox == R->ox && P->oy == R->oy && P->w == R->w && P->h == R->h) { same = p2; break; } }
+                static u32 fz[4096];
+                if (same >= 0) f = fz[same];
+                else {
+                    f = 2166136261u;
+                    for (int j = y0; j < y1; j++) for (int i = x0; i < x1; i++) f = (f ^ hd_texel(s->pg_x, s->pg_y, s->pg_depth, cx, cy, (u0 + i) & 255, (v0 + j) & 255)) * 16777619u;
+                }
+                if (q < 4096) fz[q] = f;
+                if (R->sum != f) continue;
+                e->rec[e->n] = part[q]; e->bg[e->n] = rep_fond(s, cx, cy, u0, v0, R); e->n++;
+            }
+        }
     }
     e->used = hd_pass;
-    return e->rec;
+    return e;
 }
 
 /* avant chaque lot : tuiles de chaque primitive texturée (calculées ou refaites si besoin) */
@@ -378,7 +472,7 @@ static void hd_prepass(Prim *list, int n) {
     }
     hd_pass++; hd_np = 0; hd_nb = 0;
     for (int i = 0; i < n; i++) {
-        Prim *p = &list[i]; p->hd = 0; p->rep = 0;
+        Prim *p = &list[i]; p->hd = 0; p->nrep = 0; p->rpart = 0;
         if (!p->textured || p->kind > 1) continue;
         const RState *s = &p->st;
         if (s->twmx || s->twmy) continue;
@@ -393,8 +487,14 @@ static void hd_prepass(Prim *list, int n) {
             if (u0 < 0 || v0 < 0 || u1 > 255 || v1 > 255) continue;
         }
         if (gpu_hd2d && hd2d_nrecettes) {
-            int r = rep_find(s, u0, v0, u1 - u0 + 1, v1 - v0 + 1);
-            if (r >= 0 && (p->rep = hd2d_image(r, HF))) { p->ru0 = u0; p->rv0 = v0; p->rw = u1 - u0 + 1; p->rh = v1 - v0 + 1; continue; }
+            RepE *e = rep_find(s, u0, v0, u1 - u0 + 1, v1 - v0 + 1);
+            for (int k = 0; e && k < e->n; k++) {
+                const Hd2dRecette *R = &hd2d_recettes[e->rec[k]]; const u16 *im = hd2d_image(e->rec[k], HF);
+                if (!im) continue;
+                int q = p->nrep++; p->rep[q] = im; p->rbg[q] = e->bg[k]; p->ru0[q] = (short)(u0 + R->ox); p->rv0[q] = (short)(v0 + R->oy); p->rw[q] = R->w; p->rh[q] = R->h;
+                if (e->bg[k]) p->rpart = 1;
+            }
+            if (p->nrep && !p->rpart) continue;
         }
     tiles:
         if (!gpu_hdtex) continue;
@@ -460,7 +560,7 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
         double a0 = k ? p0->v : p0->u, a1 = k ? p1->v : p1->u, a2 = k ? p2->v : p2->u;
         at[na][0] = (w[0] * a0 + w[1] * a1 + w[2] * a2) * inv + 0.0001; at[na][1] = (A[0] * a0 + A[1] * a1 + A[2] * a2) * inv; at[na][2] = (B[0] * a0 + B[1] * a1 + B[2] * a2) * inv; na++;
     }
-    int fr = p0->r, fg = p0->g, fb = p0->b, hd = S > 1 && (p->hd || p->rep || p->ciel);
+    int fr = p0->r, fg = p0->g, fb = p0->b, hd = S > 1 && (p->hd || p->nrep || p->ciel);
     if (hd) { umax += 0.999; vmax += 0.999; }
     for (int Y = Y1; Y <= Y2; Y++) {
         if (OWN(Y)) {
@@ -510,7 +610,7 @@ static void rect_target(u16 *buf, int stride, int S, const Prim *p, int t, int N
     int nx1 = o->x, nx2 = o->x + p->w - 1, ny1 = o->y, ny2 = o->y + p->h - 1;
     if (nx1 < s->cx1) nx1 = s->cx1; if (nx2 > s->cx2) nx2 = s->cx2; if (ny1 < s->cy1) ny1 = s->cy1; if (ny2 > s->cy2) ny2 = s->cy2;
     if (nx1 > nx2 || ny1 > ny2) return;
-    if (S > 1 && (p->hd || p->rep)) {     /* textures HD : chaque point de la cible lit la texture fine */
+    if (S > 1 && (p->hd || p->nrep)) {     /* textures HD : chaque point de la cible lit la texture fine */
         for (int Y = ny1 * S; Y < (ny2 + 1) * S; Y++) {
             if (!OWN(Y)) continue;
             int ny = Y / S, b = Y - ny * S, dy = ny - o->y, vv = p->flipy ? o->v - dy : o->v + dy;
@@ -612,7 +712,7 @@ static void run_job(void (*f)(int, int)) {
 static void render_list(Prim *list, int n, u16 *buf) {
     if (!n || !buf) return;
     if ((gpu_hdtex || gpu_hd2d) && gpu_scale > 1) { hd_prepass(list, n); if (hd_nb) run_job(hd_build_part); }
-    else for (int i = 0; i < n; i++) { list[i].hd = 0; list[i].rep = 0; }
+    else for (int i = 0; i < n; i++) { list[i].hd = 0; list[i].nrep = 0; }
     /* fond des courses redessiné (ciel.c) : les quadrilatères du dôme qui lisent le panorama */
     int nc = 0;
     for (int i = 0; i < n; i++) { Prim *p = &list[i]; const RState *s = &p->st;
