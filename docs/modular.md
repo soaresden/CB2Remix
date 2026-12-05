@@ -918,3 +918,34 @@ police ; crc32 0x452D7BAC des cinq cases d'origine, palette vérifiée : des gri
 aucun nouveau type d'op. Vérifié dans l'émulateur, `touches` seul et tous les mods : clignotement intact, X et START
 entrent toujours dans le menu ; aucune op d'un autre mod sur ces mots (les écarts d'`inter` dans MODE_SEL.FBD et
 STAFFE.STR viennent du déplacement de ces fichiers par les autres mods) ; JS = Python.
+
+v91 : **`touches` : bouton START partout où le jeu demande START** (et la Croix dans la démo). Inventaire : toutes les
+chaînes de l'exe et des overlays (« Press X Button or Start Button » : MODE_SEL, titre fait en v90, et les 9 overlays de
+course, la démo ; « Hit any Button. » de MODE_SEL / MAIN_SEL et le sprite « Push Any Button » de MODE_SEL.FBD ne
+demandent aucun bouton précis : gardés), toutes les images des menus et des courses (MODE_SEL, MAIN_SEL, ENDING, EDIT,
+CB2T1E/2E, ENEMY, EFCT_*) et en jouant (Compétition, Big Air Contest, démo). Deux sortes :
+- **PRESS START rose** (sprite 80 × 16, 4 bits, palette 864,465) : écran de l'épreuve de la Compétition (« TOUR
+  COMPETITION / ROUND n / 1st STAGE … », écran de chargement `func_80014450` de l'exe, appelé seulement pour l'overlay 7
+  ; enregistrement 0x800101B0 : page 320,0, u 0x80 v 0x98, dessiné en 0xE0, 0x40, luminosité qui pulse de 0x40 à 0x81 ;
+  case dans EFCT_S1.FBD en 352,152, la palette vient d'EFCT_SBC chargé avec lui) et résultats d'épreuve (« 1st STAGE
+  RESULT » ; enregistrements SBC1 0x8008C072, SBC2 0x8008E684, OMT 0x80093A4A, COMB 0x80099CA2 : page 384,256, u 0x58 v
+  0xA0 ; case dans EFCT_BP/FR/HP/SBC/TM en 406,416). La CLUT 0x7476 n'est employée dans les effets que par ces
+  enregistrements (cherché dans tous les fichiers ; ceux de MAIN_SEL se servent de la palette de MAIN_SEL.FBD) : elle
+  devient une rampe de gris (15 niveaux, index 15 transparent comme avant) et les deux cases un grand bouton START de 64 ×
+  16 (pilule sombre comme celle du titre, à la hauteur du texte remplacé, lettres grasses 8 × 10 à traits de 2 px,
+  `big_pill_rgb`), au milieu de la case de 80 × 16 : même place, même pulsation, aucun code changé. La 40 × 12 du titre
+  reste là où le texte d'origine est en petite police.
+- **Démo** (« DEMO PLAY ») : « Press X Button or Start Button » est écrit par la routine de texte des overlays de course
+  (`func_80094378` de FREE, police du créneau 0x800A3FC4 = 1 : 8 × 12, 16 caractères par rangée depuis ' ', VRAM 320,256
+  des effets, palette 992,460 ; c'est la police de MODE_SEL, mêmes cases, même crc 0x452D7BAC ; teintée en bleu par la
+  démo, 0x40 0x40 0x80). '{' '|' '}' '~' 0x7F deviennent la pilule START 40 × 12 du titre (`pill_cells`) et « ␣X␣ »
+  devient '@' '^' '`' (flèches et accent circonflexe, aucune chaîne des courses ne s'en sert : vérifié), redessinés en
+  un bouton Croix de 12 × 12 centré sur le X, dans les gris de la police (la teinte de la démo le rend bleu). La chaîne
+  garde sa longueur : même centrage, même clignotement. (Le créneau 0, police 8 × 8 en 320,336, n'est pas celui de la
+  démo : première tentative sur lui, vue sans effet dans l'émulateur.)
+Ops : `bs` dans EFCT_S1 et les cinq EFCT (cases, palette 864,465), `w` sur la chaîne des neuf overlays ; chaque case,
+palette et chaîne d'origine est vérifiée (crc32) ; aucune donnée du jeu, aucun nouveau type d'op. Vérifié dans
+l'émulateur, `touches` seul et tous les mods (avec `skipq`, la ligne jaune « SELECT TO SKIP TO RACE » reste sous le
+bouton) : écran de l'épreuve, résultats, démo ; avec tous les mods, toutes les ops de `touches` sont présentes dans le
+disque produit (sauf la bulle GHOST remplacée par H+M, comme en v89) ; JS = Python. Pas fait : la version américaine
+(`touches` n'y est pas porté).

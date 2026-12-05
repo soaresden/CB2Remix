@@ -12,7 +12,7 @@ Un seul dépôt GitHub, `soaresden/Cb2Remix` (ex-`cb2-decomp` ; l'ancien dépôt
 
 Site (GitHub Pages, `.github/workflows/pages.yml`, à chaque push de `site/**` sur l'une des deux branches) :
 https://soaresden.github.io/Cb2Remix/ = `site/` de `main` ; https://soaresden.github.io/Cb2Remix/remix/ = `site/remix/`
-de `remix` (le patcheur). Version du Remix : `remix/VERSION` (90) sur `remix`. Historique détaillé, version par
+de `remix` (le patcheur). Version du Remix : `remix/VERSION` (91) sur `remix`. Historique détaillé, version par
 version : **`docs/modular.md`** (branche `remix` ; à lire avant de toucher un mod ; ajouter une entrée « vNN : »).
 
 ## Règles du propriétaire (toujours en vigueur)
@@ -94,8 +94,10 @@ g_rider 0x80057408, veste 0x8005740C (J2 : 0x80057412 / 0x80057416), mode 0x8005
 chargement CD func_80013BD0. Curseur de l'écran des modes 0x80070B2C. Alias Jicchi/Nick/Kelly : crew.ALIASV
 0x8001FBC4, ALIAS2 0x8001FC98. Voir les modules pour le reste.
 
-## État au 5 décembre 2026 (v90)
+## État au 5 décembre 2026 (v91)
 
+- v91 : `touches` : le PRESS START rose de la Compétition (écran de l'épreuve, résultats) devient un grand bouton START
+  (case et palette des effets, aucun code) ; la démo montre la Croix et le bouton START (police 8 × 12 des courses).
 - v90 : `touches` sur l'écran titre : « Press X Button or Start Button » avec la Croix bleue et un bouton START
   (fonction du titre de MODE_SEL réécrite dans ses 28 mots, 5 caractères libres de la police redessinés).
 - v89 : vraies touches PlayStation en couleur (`remix/touches.py` : Croix bleue, Carré rose, Triangle vert, Rond rouge,
