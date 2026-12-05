@@ -76,7 +76,7 @@ u32 gpu_stat(void) {
     s |= (u32)dma_dir << 29;
     if (dma_dir == 1 || dma_dir == 2) s |= 1u << 25; else if (dma_dir == 3) s |= 1u << 25;
     int odd = (disp_mode & 0x20) ? (P->frames & 1) : (P->line & 1);
-    if (P->line < 288) s |= (u32)odd << 31;
+    if (P->line < hw_vbl_line) s |= (u32)odd << 31;
     if ((disp_mode & 0x20) && (P->frames & 1)) s |= 1u << 13;
     return s;
 }

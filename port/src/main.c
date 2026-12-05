@@ -1,6 +1,8 @@
-/* Cool Boarders 2 natif : fenêtre Windows, manette, cadence 50 Hz, démarrage rapide.
+/* Cool Boarders 2 natif : fenêtre Windows, manette, cadence 50 Hz (60 Hz : disque américain), démarrage rapide.
  * Usage : cb2native.exe [options] disque.chd|disque.cue
- *   --bios fichier       BIOS PlayStation du joueur (défaut : scph5502.bin à côté de l'exe ou dans emu/sys)
+ *   --bios fichier       BIOS PlayStation du joueur (défaut : scph5502.bin à côté de l'exe ou dans emu/sys ; disque
+ *                        américain : scph1001.bin, scph5501.bin…)
+ *   --musiques-de disque l'autre version du jeu (Europe <-> USA) : ses musiques à la place de celles du disque
  *   --logo               démarrage complet par le BIOS (logo PlayStation) au lieu du démarrage rapide
  *   --headless N         sans fenêtre : N images puis sortie (tests)
  *   --cpu N              cycles comptés par instruction (2 ; 1 = processeur émulé deux fois plus rapide)
@@ -255,7 +257,7 @@ static int race_ovl(void) {                   /* overlay de course chargé (OVL_
         race_init = 1;
         for (int i = 0; i < OVL_N; i++) { u32 l, sz; u8 b[2048]; if (iso_find(nm[i], &l, &sz) && sz >= 32 && cd_read_sector_user(l, b)) { memcpy(race_sig[i], b, 32); race_have[i] = 1; } }
     }
-    for (int i = 0; i < OVL_N; i++) if (race_have[i] && !memcmp(P->ram + 0x5AEA8, race_sig[i], 32)) return i;
+    for (int i = 0; i < OVL_N; i++) if (race_have[i] && !memcmp(P->ram + (cb2_ovl & 0x1fffff), race_sig[i], 32)) return i;
     return -1;
 }
 static int race_now(void) { return race_ovl() >= 0; }
@@ -454,6 +456,7 @@ static void draw_notice(HDC dc, int cw, int ch) {
 static const u32 RIDERS_OF[OVL_N] = { 0x80090DF0, 0x8009B9A8, 0x800A3DA0, 0x8009FE24, 0, 0x8009C128, 0, 0, 0 };   /* u32[] : riders (le 1er : joueur) */
 typedef struct { int st; s32 salto, vrille; u32 tenu; } Charge;
 static int charge_read(Charge *c) {
+    if (cb2_version != CB2_EUROPE) return 0;   /* adresses européennes */
     int o = race_ovl(); if (o < 0 || !RIDERS_OF[o]) return 0;
     u32 r = ram32(RIDERS_OF[o]);
     if (r < 0x80010000 || r >= 0x801F0000) return 0;
@@ -658,8 +661,8 @@ static void wl_note(void) {                           /* une image du jeu vient 
     if (el >= 5000) {
         int x, y, w, h, is24; gpu_display_rect(&x, &y, &w, &h, &is24);
         RECT cr; GetClientRect(wnd, &cr);
-        fprintf(wlog, "image %u : %.1f images du jeu/s (50 voulues), %.1f affichées/s, pire écart %.0f ms (image %u), "
-                "affichage %.1f ms/image, écran %dx%d%s, %s, fenêtre %ldx%ld%s\n", P->frames, wl_n * 1000.0 / el, wl_shown * 1000.0 / el,
+        fprintf(wlog, "image %u : %.1f images du jeu/s (%d voulues), %.1f affichées/s, pire écart %.0f ms (image %u), "
+                "affichage %.1f ms/image, écran %dx%d%s, %s, fenêtre %ldx%ld%s\n", P->frames, wl_n * 1000.0 / el, hw_hz, wl_shown * 1000.0 / el,
                 wl_worst, wl_worst_f, wl_shown ? wl_show / wl_shown : 0.0, w, h, is24 ? " 24 bits" : "", w_smooth ? "fluide" : "normal",
                 cr.right, cr.bottom, win_wide ? " (16:9)" : "");
         fflush(wlog);
@@ -716,7 +719,7 @@ static void win_vblank(void) {
         }
         if (w_smooth) {
             QueryPerformanceCounter(&now);
-            double want = (double)(now.QuadPart - w_t0.QuadPart) / w_freq.QuadPart * 50.0;   /* VBlank voulus depuis t0 */
+            double want = (double)(now.QuadPart - w_t0.QuadPart) / w_freq.QuadPart * hw_hz;   /* VBlank voulus depuis t0 */
             if (want - w_frame > 12) { w_t0 = now; w_frame = 0; want = 0; }                 /* trop de retard : on repart */
             if ((double)w_frame < want) return;                                             /* en retard : émuler encore */
             grab_at(P->frames - ((double)w_frame - want), -1);
@@ -730,10 +733,10 @@ static void win_vblank(void) {
           wl_show += wl_ms(t1.QuadPart, t2.QuadPart); wl_shown++; }
         wt_dump();
         if (turbo || intro_ff) { QueryPerformanceCounter(&w_t0); w_frame = 0; return; }
-        /* cadence PAL : 50 images par seconde */
+        /* cadence : 50 images par seconde (PAL), 60 (NTSC) */
         for (;;) {
             QueryPerformanceCounter(&now);
-            double el = (double)(now.QuadPart - w_t0.QuadPart) / w_freq.QuadPart, want = w_frame / 50.0;
+            double el = (double)(now.QuadPart - w_t0.QuadPart) / w_freq.QuadPart, want = w_frame / (double)hw_hz;
             if (el >= want) { if (el - want > 0.25) { w_t0 = now; w_frame = 0; } break; }
             if (want - el > 0.002) Sleep(1);
         }
@@ -796,7 +799,7 @@ typedef struct { int from, to; u16 b; } Press;
 typedef struct { int frame; char path[260]; } Shot;
 
 /* options du mode test (--headless) */
-static const char *hashf, *wav; static int headless = -1, ibench;
+static const char *hashf, *wav, *music_cli; static int headless = -1, ibench;
 static struct { int f, t; double a; char path[260]; } ishots[256]; static int nishots;   /* test : --ishot F:alpha:img.png, --tshot F:retard:img.png */
 static Press press[256]; static int npress, hz_from, hz_to = -1; static u32 hz_seed = 1; static Shot shots[256]; static int nshots; static Shot d2f[64]; static int nd2;
 static int mk_f[16], mk_t[16], mk_c[16], nmk;           /* test : --menu-key F:onglet:ligne (comme Entrée dans le menu) */
@@ -870,6 +873,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--logo")) fastboot = 0;
         else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav = argv[++i];
         else if (!strcmp(argv[i], "--card") && i + 1 < argc) cardf = argv[++i];
+        else if (!strcmp(argv[i], "--musiques-de") && i + 1 < argc) music_cli = argv[++i];
         else if (!strcmp(argv[i], "--menu-shot") && i + 2 < argc) { mtab = atoi(argv[++i]); mshot = argv[++i]; }
         else if (!strcmp(argv[i], "--menu-key") && i + 1 < argc && nmk < 16) { if (sscanf(argv[++i], "%d:%d:%d", &mk_f[nmk], &mk_t[nmk], &mk_c[nmk]) == 3) nmk++; }
         else if (!strcmp(argv[i], "--no-cd-audio")) { extern int spu_no_cd; spu_no_cd = 1; }
@@ -960,24 +964,27 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    /* BIOS : option, à côté de l'exe (ou bios/), ou dans emu/sys de l'atelier */
-    char b1[700], b2[700];
-    snprintf(b1, sizeof b1, "%sscph5502.bin", dir); snprintf(b2, sizeof b2, "%sbios/scph5502.bin", dir);
-    const char *cands[] = { bios, b1, b2, "scph5502.bin", "bios/scph5502.bin", "../emu/sys/scph5502.bin", "../../emu/sys/scph5502.bin", "../../../emu/sys/scph5502.bin" };
-    int ok = 0;
-    for (size_t i = 0; i < sizeof cands / sizeof *cands && !ok; i++) if (cands[i]) ok = load_file(cands[i], P->bios, BIOS_SIZE);
-    if (!ok) {
-        const char *msg = "BIOS PlayStation introuvable : mettre scph5502.bin (BIOS PAL) à côté de cb2native.exe.";
-        fprintf(stderr, "%s\n", msg);
-#ifdef _WIN32
-        if (headless < 0) MessageBoxA(0, msg, "Cool Boarders 2 Remix natif", MB_OK);
-#endif
-        return 1;
-    }
+    /* disque, puis sa version (Europe PAL 50 Hz / USA NTSC 60 Hz, version.c) : elle choisit le BIOS */
     if (!cd_open(cue)) {
         fprintf(stderr, "disque illisible : %s\n", cue);
 #ifdef _WIN32
         if (headless < 0) MessageBoxA(0, cue, "Disque illisible", MB_OK);
+#endif
+        return 1;
+    }
+    version_detect(cue); version_set_exe_dir(dir);
+    /* BIOS : option, à côté de l'exe (ou bios/), ou dans emu/sys de l'atelier ; ceux de la région du disque d'abord */
+    int ok = bios && load_file(bios, P->bios, BIOS_SIZE);
+    { const char *pre[] = { dir, "bios/", "", "bios/", "../emu/sys/", "../../emu/sys/", "../../../emu/sys/" }; char bdir[700];
+      snprintf(bdir, sizeof bdir, "%sbios/", dir); pre[1] = bdir;
+      for (const char *const *nm = version_bios(); *nm && !ok; nm++)
+          for (size_t i = 0; i < sizeof pre / sizeof *pre && !ok; i++) { char b[800]; snprintf(b, sizeof b, "%s%s", pre[i], *nm); ok = load_file(b, P->bios, BIOS_SIZE); } }
+    if (!ok) {
+        const char *msg = hw_hz == 60 ? "BIOS PlayStation introuvable : mettre scph1001.bin (BIOS américain) à côté de cb2native.exe."
+                                      : "BIOS PlayStation introuvable : mettre scph5502.bin (BIOS PAL) à côté de cb2native.exe.";
+        fprintf(stderr, "%s\n", msg);
+#ifdef _WIN32
+        if (headless < 0) MessageBoxA(0, msg, "Cool Boarders 2 Remix natif", MB_OK);
 #endif
         return 1;
     }
@@ -987,9 +994,11 @@ int main(int argc, char **argv) {
     if (cardf) card_open(cardf);
     else if (headless < 0) { char cp[700]; snprintf(cp, sizeof cp, "%scarte_memoire_1.mcd", dir); card_open(cp); }
 
-    { u8 s16[2048]; if (cd_read_sector_user(16, s16)) for (int i = 0; i + 8 <= 2048; i++) if (!memcmp(s16 + i, "CB2REMIX", 8)) { remix_present = 1; break; } }
+    { u8 s16[2048]; if (cd_read_sector_user(16, s16)) for (int i = 0; i + 8 <= 2048; i++) if (!memcmp(s16 + i, "CB2REMIX", 8)) { remix_present = cb2_version == CB2_EUROPE; break; } }   /* menu du Remix : adresses européennes */
     menu_init(remix_present);
     if (headless < 0) settings_load(dir);
+    if (music_cli) { snprintf(cfg_music_path, sizeof cfg_music_path, "%s", music_cli); cfg.music = 1; }   /* musiques de l'autre version */
+    if (cfg.music && !version_music_apply()) fprintf(stderr, "musiques : autre version introuvable (%s)\n", cfg_music_path[0] ? cfg_music_path : "pas de chemin");
     if (scale_opt) cfg.res = (scale_opt < 1 ? 1 : scale_opt > 4 ? 4 : scale_opt) - 1;
     else if (headless >= 0) cfg.res = 0;
     gpu_set_scale(cfg.res + 1);
@@ -1004,7 +1013,7 @@ int main(int argc, char **argv) {
     if (headless >= 0) cfg.interp = interp_opt;
     gpu_interp = cfg.interp;
     if (skip_opt) cfg.skip_intro = 1;
-    skip_intro = cfg.skip_intro;               /* lu au lancement : l'option du menu vaut pour le prochain démarrage */
+    skip_intro = cfg.skip_intro && cb2_version == CB2_EUROPE;   /* lu au lancement ; adresses européennes seulement */
     intro_ff = skip_intro && headless < 0;
 #ifdef _WIN32
     if (jauge_opt) cfg.jauge = 1;
