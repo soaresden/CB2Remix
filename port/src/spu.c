@@ -8,6 +8,8 @@ u8 spu_ram[512 * 1024];
 static u32 xfer_addr;
 static u32 endx;
 static u32 n_kon; int spu_no_cd;
+/* musique de chargement de l'autre version (regions.c) */
+void regions_spu_key_on(int v, const u8 *ram, u32 addr); s32 regions_spu_sample(int v, u32 pitch); extern u32 regions_spu_alt;
 
 typedef struct {
     u32 cur, repeat;          /* adresses en octets */
@@ -126,6 +128,7 @@ void spu_tick(void) {
         s32 s0 = idx ? v->dec[idx - 1] : v->last[1], s1 = v->dec[idx];
         u32 frac = v->counter & 0xfff;
         s32 smp = s0 + (((s1 - s0) * (s32)frac) >> 12);
+        if (regions_spu_alt >> i & 1) smp = regions_spu_sample(i, regs[i * 8 + 2]);   /* son entendu seulement */
         env_step(v, i);
         smp = (smp * v->env) >> 15;
         L += (smp * vol(regs[i * 8 + 0])) >> 15;
@@ -159,6 +162,7 @@ static void key_on(u32 m) {
     if (m) n_kon++;
     for (int i = 0; i < 24; i++) if (m & (1u << i)) {
         Voice *v = &V[i];
+        regions_spu_key_on(i, spu_ram, (u32)regs[i * 8 + 3] * 8);   /* musique de chargement de l'autre version */
         v->cur = (u32)regs[i * 8 + 3] * 8; v->counter = 0; v->old = v->older = 0; v->last[0] = v->last[1] = 0;
         v->phase = ATTACK; v->env = 0; v->env_wait = 0; v->need_block = 1;
         endx &= ~(1u << i);

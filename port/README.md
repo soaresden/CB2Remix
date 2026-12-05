@@ -61,8 +61,8 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
 - **menu intégré** (F1 ou Échap ; L3+R3 à la manette) : les interrupteurs de l'écran REMIX (onglets COMP FREE AIR
   PIPE PARK GAME, lus et écrits en direct dans la mémoire du jeu : 16:9 et chocs tout de suite, les autres à la scène
   suivante), l'affichage (plein écran, format auto/4:3/16:9 — auto suit l'option 16:9 du Remix —, lissage, résolution
-  interne, taille de fenêtre), le volume et l'onglet CONFORT (passer l'intro, jauge de charge des figures, sauvegarde
-  rapide). Réglages gardés dans `cb2native.ini`. La fenêtre prend le format de
+  interne, taille de fenêtre), le volume, l'onglet CONFORT (passer l'intro, jauge de charge des figures, sauvegarde
+  rapide) et l'onglet VERSIONS (contenus de l'autre version, plus bas). Réglages gardés dans `cb2native.ini`. La fenêtre prend le format de
   l'image (16:9 : même hauteur, plus large) ; en 16:9, seules les courses (3D calculée en 16:9 par le jeu) prennent toute
   la largeur : chargements, vidéos, écran titre et menus restent en 4:3, avec des bandes noires sur les côtés ;
 - **sauvegarde rapide** (F5 ; la recharger : Maj+F5 ou F9 ; manette : stick droit enfoncé + LB / + RB ; ou l'onglet
@@ -152,6 +152,26 @@ l'autre version parmi les `.chd` / `.cue` au nom de Cool Boarders 2 du dossier d
 - Vérifié par corrélation avec les pistes des disques : menu 2 de l'autre version retrouvé dans le son produit
   (0,96 à 0,97), boucle de la piste 3 (plus courte) relancée par le jeu à la fin de la musique américaine, changement
   à la volée retrouvé à la bonne position. À confirmer à l'oreille.
+
+**Contenus de l'autre version** (onglet VERSIONS du menu, tout coupé par défaut ; code : `src/regions.c`, enquête :
+`docs/pal_vs_usa.md`) : avec l'autre disque trouvé comme pour les musiques (même chemin, même recherche), trois
+lignes au choix, « d'origine » ou « de la version US / PAL » :
+
+- **Écran titre** (`ecran_titre_autre_version=1`) : `ETC/CB2T1x.FBD` et `CB2T2x.FBD` de l'autre disque ; l'image
+  (320 × 240 aux USA, 320 × 256 en Europe) est mise à la hauteur de celle du jeu en doublant une ligne sur 15 ou en
+  sautant une sur 16 (pas de lissage ; même hauteur à l'écran, proportions gardées).
+- **Panneaux publicitaires** (`panneaux_autre_version=1`) : textures du half-pipe (`DATA/CRSFBD/HS.FBD`) et
+  `TS.FBD` de l'autre disque ; sur le disque américain, palettes des deux panneaux du White Resort (`AS3.FBD`) prises
+  du fichier européen (panneaux effacés). Sur le disque européen, pas de panneaux américains au White Resort : la
+  version européenne les a retirés du modèle du parcours, qui n'est pas touché.
+- **Musique de chargement** (`musique_chargement_autre_version=1`) : le son 8 des banques `SEL_SE.VB` et
+  `SBC_SEL.VB` (boucle des chargements, jouée par le SPU et non par le CD) est remplacé, à l'écoute seulement, par
+  celui de l'autre disque.
+
+Écran titre et panneaux : le lecteur CD émulé sert au jeu, à la place des secteurs de ces fichiers, ceux préparés au
+lancement depuis l'autre disque (mêmes tailles) ; la musique : le SPU fait entendre l'autre son sur la voix qui joue
+celui du jeu, sans changer son état. Changement pris en compte à la prochaine lecture du fichier (écran titre suivant,
+course suivante). Options coupées : rien n'est préparé, même `--hash` qu'avant ; musique seule : même `--hash` aussi.
 
 ## Recompilation MIPS → C
 
