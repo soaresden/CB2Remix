@@ -34,6 +34,9 @@
  *   --neige / --eclairage   effets en x2..x4 : neige poudreuse, éclairage réaliste (sinon cb2native.ini ; coupés en test)
  *   --scale N            résolution interne x1..x4 (sinon cb2native.ini ; x1 en test)
  *   --shot F:fichier     capture PNG à l'image F (répétable, mode headless)
+ *   --menu-shot T img    à la fin : la fenêtre (960 x 720) avec le menu ouvert sur l'onglet T ; --menu-ligne N : ligne
+ *                        choisie (aperçu « sans / avec » de l'onglet AFFICHAGE), --menu-taille LxH : taille de la fenêtre,
+ *                        --format N : format de l'image (1 : 4:3, 2 : 16:9)
  *   --press F-G:BOUTONS  boutons tenus des images F à G (ex. 300-310:START ; noms : CROSS CIRCLE SQUARE TRIANGLE
  *                        START SELECT UP DOWN LEFT RIGHT L1 R1 L2 R2, séparés par +)
  *   --fenetre-test N:dossier:pas   en fenêtre : boutons de --press/--hasard, image affichée enregistrée toutes les
@@ -51,6 +54,7 @@
 #include "menu.h"
 #include "ciel.h"
 #include "fx.h"
+#include "apercu.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -540,22 +544,34 @@ static void draw_menu(HDC dc, int cw, int ch) {
         x += sz.cx + lh;
     }
     MenuLine L[16]; int n = menu_lines(L);
+    int fh = lh * 3 / 5;                                /* police du pied */
+    /* onglet AFFICHAGE : aperçu « sans / avec » de la ligne choisie (apercu.c), dans la place laissée à droite des lignes */
+    int vx = px + pw - lh, apercu = menu_tab == 6, ax0 = 0, ax1 = 0;
+    if (apercu) {
+        int maxw = 0; for (int i = 0; i < n; i++) { int w = txt_w(dc, L[i].label) + txt_w(dc, L[i].value); if (w > maxw) maxw = w; }
+        int colw = pw - 2 * lh - maxw - lh; if (colw > pw / 2) colw = pw / 2;
+        if (colw < pw / 5) apercu = 0; else { ax1 = px + pw - lh; ax0 = ax1 - colw; vx = ax0 - lh / 2; }
+    }
     y = py + lh * 3 + lh / 3;
+    int ytop = y;
     for (int i = 0; i < n; i++, y += lh) {
         int sel = i == menu_cursor;
-        if (sel) { RECT r = { px + lh / 2, y - 2, px + pw - lh / 2, y + lh - 4 }; HBRUSH b = CreateSolidBrush(RGB(50, 56, 90)); FillRect(dc, &r, b); DeleteObject(b); }
+        if (sel) { RECT r = { px + lh / 2, y - 2, vx + lh / 2, y + lh - 4 }; HBRUSH b = CreateSolidBrush(RGB(50, 56, 90)); FillRect(dc, &r, b); DeleteObject(b); }
         SetTextColor(dc, sel ? RGB(255, 255, 255) : RGB(200, 205, 220));
         txt(dc, px + lh, y, L[i].label);
         int on = !strcmp(L[i].value, "ON");
         SetTextColor(dc, on ? RGB(90, 230, 120) : !strcmp(L[i].value, "OFF") ? RGB(240, 90, 80) : RGB(240, 200, 40));
-        txt(dc, px + pw - lh - txt_w(dc, L[i].value), y, L[i].value);
+        txt(dc, vx - txt_w(dc, L[i].value), y, L[i].value);
+    }
+    if (apercu) {
+        apercu_maj(menu_cursor, want_wide(), race_now());
+        apercu_dessine(dc, ax0, ytop, ax1, py + ph - lh / 3 - fh * 2 - fh / 2 - lh / 2, font_txt, font_small, cfg.smooth);
     }
     SelectObject(dc, font_small); SetTextColor(dc, RGB(130, 140, 170));
     const char *h1 = menu_tab < 6 ? "Effet à la scène suivante (16:9 et chocs : tout de suite). Sauvé avec la carte mémoire."
                    : menu_tab == 8 ? "F5 (R3 + LB) : sauvegarde rapide    Maj+F5, F9 (R3 + RB) : la recharger    (carte mémoire non comprise)"
                                   : "F2 (stick droit) : graphismes d'origine / nouveaux    Alt+Entrée, F11 : plein écran    Tab : accéléré";
     const char *h2 = "Haut/Bas : choisir    Gauche/Droite, Entrée (A) : changer    Q/E (LB/RB) : onglet    Échap, F1 (L3+R3) : fermer";
-    int fh = lh * 3 / 5;
     txt(dc, px + lh, py + ph - lh / 3 - fh * 2 - fh / 2, h1);
     txt(dc, px + lh, py + ph - lh / 3 - fh, h2);
 }
@@ -596,19 +612,25 @@ static void present(void) {
     ReleaseDC(wnd, dc);
 }
 
-/* test : ce que montrerait la fenêtre (960 x 720), avec le menu ouvert sur l'onglet tab (tab < 0 : sans menu, jauge
- * et bandeau compris), en PNG */
+/* test : ce que montrerait la fenêtre (960 x 720, ou --menu-taille), avec le menu ouvert sur l'onglet tab, ligne
+ * ms_ligne (tab < 0 : sans menu, jauge et bandeau compris), en PNG */
+static int ms_ligne = 1, ms_w = 960, ms_h = 720;
 static void menu_shot(const char *path, int tab) {
     HDC sc = GetDC(0);
-    if (tab >= 0) { menu_open = 1; menu_tab = tab; menu_cursor = 1; }
-    render(sc, 960, 720);
-    static u32 px[960 * 720];
+    if (tab >= 0) { menu_open = 1; menu_tab = tab; menu_cursor = ms_ligne; }
+    render(sc, ms_w, ms_h);
+    if (tab >= 0 && menu_tab == 6 && getenv("APERCU_BENCH")) {   /* coût de l'aperçu une fois les caches chauds (2e calcul) */
+        fprintf(stderr, "aperçu du menu (1er calcul) : %.1f ms\n", apercu_ms()); apercu_oublie(); render(sc, ms_w, ms_h);
+    }
+    u32 *px = malloc((size_t)ms_w * ms_h * 4);
     BITMAPINFO bi; memset(&bi, 0, sizeof bi);
-    bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = 960; bi.bmiHeader.biHeight = -720;
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = ms_w; bi.bmiHeader.biHeight = -ms_h;
     bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
-    GetDIBits(bdc, bbm, 0, 720, px, &bi, DIB_RGB_COLORS);
+    if (px) GetDIBits(bdc, bbm, 0, ms_h, px, &bi, DIB_RGB_COLORS);
     ReleaseDC(0, sc);
-    save_png_buf(path, px, 960, 720);
+    if (px) save_png_buf(path, px, ms_w, ms_h);
+    free(px);
+    if (tab >= 0 && menu_tab == 6) fprintf(stderr, "aperçu du menu : %.1f ms\n", apercu_ms());
     menu_open = 0;
 }
 
@@ -863,7 +885,7 @@ static void hl_vblank(void) {
     for (int i = 0; i < nshots; i++) if (shots[i].frame == f) { grab(); save_png(shots[i].path); }
     etat_pending_tick(st_save_f >= 0 && !st_saved && f >= st_save_f);
 #ifdef _WIN32
-    jauge_tick();
+    jauge_tick(); scene_tick();
     for (int i = 0; i < neshots; i++) if (eshots[i].frame == f) { grab(); menu_shot(eshots[i].path, -1); }
 #endif
     for (int i = 0; i < nd2; i++) if (d2f[i].frame == f) { void gpu_dump2d(const char *); gpu_dump2d(d2f[i].path); }
@@ -915,7 +937,7 @@ int main(int argc, char **argv) {
     P = &machine;
     const char *collectf = 0, *gendir = 0, *proff = 0, *coverf = 0;
     const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, fx_on = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0;
-    int skip_opt = 0, jauge_opt = 0; (void)jauge_opt;
+    int skip_opt = 0, jauge_opt = 0, format_opt = -1; (void)jauge_opt;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bios") && i + 1 < argc) bios = argv[++i];
         else if (!strcmp(argv[i], "--logo")) fastboot = 0;
@@ -924,6 +946,11 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--card") && i + 1 < argc) cardf = argv[++i];
         else if (!strcmp(argv[i], "--musiques-de") && i + 1 < argc) music_cli = argv[++i];
         else if (!strcmp(argv[i], "--menu-shot") && i + 2 < argc) { mtab = atoi(argv[++i]); mshot = argv[++i]; }
+#ifdef _WIN32
+        else if (!strcmp(argv[i], "--menu-ligne") && i + 1 < argc) ms_ligne = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--menu-taille") && i + 1 < argc) { if (sscanf(argv[++i], "%dx%d", &ms_w, &ms_h) != 2 || ms_w < 320 || ms_h < 240) { ms_w = 960; ms_h = 720; } }
+#endif
+        else if (!strcmp(argv[i], "--format") && i + 1 < argc) { int v = atoi(argv[++i]); format_opt = v >= 0 && v < 3 ? v : 0; }
         else if (!strcmp(argv[i], "--menu-key") && i + 1 < argc && nmk < 16) { if (sscanf(argv[++i], "%d:%d:%d", &mk_f[nmk], &mk_t[nmk], &mk_c[nmk]) == 3) nmk++; }
         else if (!strcmp(argv[i], "--no-cd-audio")) { extern int spu_no_cd; spu_no_cd = 1; }
         else if (!strcmp(argv[i], "--savestate") && i + 1 < argc) { char *s = argv[++i], *c = strchr(s, ':'); if (c) { st_save_f = atoi(s); snprintf(st_save_path, sizeof st_save_path, "%s", c + 1); } }
@@ -1084,6 +1111,8 @@ int main(int argc, char **argv) {
     if (ciel_sync < 0) ciel_cfg = 0;          /* --no-ciel */
     ciel_on = ciel_cfg; ciel_sync = headless >= 0;
     gpu_interp = cfg.interp;
+    if (format_opt >= 0) cfg.aspect = format_opt;
+    gpu_record = headless < 0 || mshot != 0;          /* dernière image gardée pour l'aperçu du menu (apercu.c) */
     if (skip_opt) cfg.skip_intro = 1;
     skip_intro = cfg.skip_intro && cb2_version == CB2_EUROPE;   /* lu au lancement ; adresses européennes seulement */
     intro_ff = skip_intro && headless < 0;

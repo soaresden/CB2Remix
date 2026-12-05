@@ -161,7 +161,7 @@ static inline int shade(const RState *s, int dx, int dy, int r, int g, int b, in
 
 /* ------------------------------------------------------------------ primitives (triangles et rectangles) */
 #define FP 256                        /* sommets des polygones en 1/256 de pixel */
-typedef struct { int x, y, r, g, b, u, v; int fx, fy; float z; u32 id; FxV fe; } Vtx;   /* x, y entiers ; fx, fy en 1/FP ; z profondeur (0 : inconnue) ; id : identité du sommet (0 : aucune) ; fe : pour les effets (fx.c) */
+typedef struct { int x, y, r, g, b, u, v; int fx, fy; int pfx, pfy; float z; u32 id; FxV fe; } Vtx;   /* x, y entiers ; fx, fy en 1/FP ; pfx, pfy : position exacte du GTE si connue (pour l'aperçu du menu) ; z profondeur (0 : inconnue) ; id : identité du sommet (0 : aucune) ; fe : pour les effets (fx.c) */
 int gpu_subpixel = 1, gpu_perspective = 1;
 u32 gpu_flips;                    /* changements de l'image affichée (images réellement dessinées par le jeu) */
 typedef struct {
@@ -637,6 +637,8 @@ void gpu_flush(void) {
  * l'identité de chaque sommet venu du GTE. L'affichage redessine la dernière image en faisant glisser chaque sommet
  * depuis sa position dans l'image précédente : alpha = 0 donne l'image précédente, 1 la dernière. */
 int gpu_interp;                       /* 1 : enregistrer les images du jeu */
+int gpu_record;                       /* 1 : les enregistrer aussi sans interpolation (aperçu « sans / avec » du menu, apercu.c) */
+#define REC_ON (gpu_interp || gpu_record)
 int gpu_interp_display;               /* 1 : l'affichage redessine les images (inutile de les dessiner deux fois) */
 typedef struct { u32 id, gen; int fx, fy; float z; } PosE;
 #define PM_SIZE (1 << 15)
@@ -651,7 +653,9 @@ typedef struct {
 static Rec recs[3];
 static int r_cur, r_last = -1, r_prev = -1;
 u16 *gpu_ivram; static int iv_scale;
-static Prim *ilist; static int icap;
+static Prim *ilist; static int icap, ilist_n;
+static int rr_mode; static u32 rr_tag, rr_n; static double ir_back;   /* aperçu du menu (gpu_rerender) ; glissement du dernier rendu */
+static int rr_apply(Prim *q);
 
 static void rec_add(const Prim *p) {
     Rec *r = &recs[r_cur];
@@ -683,7 +687,7 @@ static void pm_put(Rec *r, const Vtx *v) {
 
 /* nouvelle image visible (GP1(05) a changé) : l'image en cours d'enregistrement est complète */
 static void rec_flip(int dx, int dy) {
-    if (!gpu_interp) return;
+    if (!REC_ON) return;
     Rec *r = &recs[r_cur];
     r->dx = dx; r->dy = dy; r->shown = P->frames;
     if (!r->pm) r->pm = calloc(PM_SIZE, sizeof *r->pm);
@@ -705,7 +709,7 @@ static void rec_flip(int dx, int dy) {
 
 /* transfert qui touche la zone de dessin : l'image en cours ne pourra pas être redessinée telle quelle */
 static void rec_vram_write(int x, int y, int w, int h) {
-    if (!gpu_interp) return;
+    if (!REC_ON) return;
     if (x <= da_x2 && x + w - 1 >= da_x1 && y <= da_y2 && y + h - 1 >= da_y1) recs[r_cur].ok = 0;
     /* transfert dans l'image affichée (écran de chargement posé tel quel) : la dernière image enregistrée n'est plus
      * ce qu'on voit, l'affichage reprend la vraie image */
@@ -770,6 +774,7 @@ int gpu_interp_render(double alpha, int *dx, int *dy) {
     /* pas de glissement (image telle quelle) au changement de plan, et quand trop de sommets 3D ne sont pas retrouvés
      * (virage brusque de la caméra, décor qui change) : le fond se tordait */
     double back = (matched && nfar * 10 < matched * 4 && matched * 10 >= n3d * 9) ? 1 - alpha : 0;   /* part du chemin à remonter */
+    ir_back = back;
     /* glissement de chaque position d'écran retrouvée dans l'image précédente (le premier sommet trouvé fait foi) */
     if (!dmap) dmap = calloc(DM_SIZE, sizeof *dmap);
     if (!dmap) back = 0;
@@ -823,6 +828,7 @@ int gpu_interp_render(double alpha, int *dx, int *dy) {
     int n = 0;
     for (int i = 0; i < L->n; i++) {
         Prim q = L->p[i];
+        if (rr_mode && !rr_apply(&q)) continue;   /* aperçu du menu : réglage simulé sur la primitive */
         /* effacement de toute l'image : sauté quand on fait glisser, les trous laissés par le glissement (bords de
          * l'écran, sol tout près de la caméra) montrent alors l'image d'origine plutôt que la couleur d'effacement */
         if (q.kind == 2 && back > 0 && q.v[0].x <= L->dx && q.v[0].y <= L->dy && q.v[0].x + q.w >= L->dx + fw && q.v[0].y + q.h >= L->dy + fh) continue;
@@ -876,8 +882,62 @@ int gpu_interp_render(double alpha, int *dx, int *dy) {
     tex_src = L->vr;
     render_list(ilist, n, gpu_ivram);
     tex_src = vram_buf;
+    ilist_n = n;
     *dx = L->dx; *dy = L->dy;
     return 1;
+}
+
+/* ------------------------------------------------------------------ aperçu « sans / avec » du menu (apercu.c)
+ * La dernière image enregistrée est redessinée (alpha = 1 : telle quelle ; 0,5 : à mi-chemin de la précédente, comme
+ * les images fluides) dans gpu_ivram, à l'échelle S, avec les
+ * réglages globaux du moment (gpu_hdtex, gpu_hd2d, ciel_on, fx_snow, fx_light) ; mode simule ce qui est figé dans les
+ * primitives au moment où le jeu les envoie : sommets (RR_SNAP / RR_PRECISE), perspective (RR_NOPERSP / RR_PERSP),
+ * neige (RR_NOSNOW / RR_SNOW : classement refait). */
+static int rr_apply(Prim *q) {
+    if (q->kind != 0) return 1;
+    if (rr_mode & (RR_SNAP | RR_PRECISE)) {
+        for (int k = 0; k < 3; k++) { Vtx *v = &q->v[k]; if (rr_mode & RR_SNAP) { v->fx = v->x * FP; v->fy = v->y * FP; } else { v->fx = v->pfx; v->fy = v->pfy; } }
+        if (!tri_setup(q)) return 0;
+    }
+    if (rr_mode & RR_NOPERSP) q->persp = 0;
+    if (rr_mode & RR_PERSP) q->persp = q->textured && q->v[0].z > 0 && q->v[1].z > 0 && q->v[2].z > 0;
+    if (rr_mode & RR_NOSNOW) q->mat = 0;
+    if ((rr_mode & RR_SNOW) && !q->mat) {
+        const RState *s = &q->st;
+        FxPoly f = { q->textured, q->raw, q->semi, q->gouraud, s->pg_x, s->pg_y, s->pg_depth, s->clut_x, s->clut_y, s->twmx | s->twmy };
+        f.has3d = 1;
+        for (int i = 0; i < 3; i++) { const Vtx *v = &q->v[i]; f.u[i] = v->u; f.v[i] = v->v; f.r[i] = v->r; f.g[i] = v->g; f.b[i] = v->b; if (!(v->z > 0 && v->fe.ok)) f.has3d = 0; }
+        q->mat = fx_classify(&f);
+        if (q->mat) fx_fix(&q->v[0].fe, &q->v[1].fe, &q->v[2].fe, rr_tag);
+    }
+    return 1;
+}
+int gpu_rerender(int S, int mode, int what, double alpha, int *dx, int *dy, int box[4]) {
+    if (r_last < 0 || !recs[r_last].vr) return 0;
+    if (S < 1) S = 1; if (S > 4) S = 4;
+    int save_scale = gpu_scale; gpu_scale = S;
+    rr_mode = mode; rr_tag = 0x40000000u + ++rr_n;
+    int ok = gpu_interp_render(alpha, dx, dy);
+    rr_mode = 0; gpu_scale = save_scale;
+    if (!ok) return 0;
+    /* boîte (pixels d'origine, relatifs au coin de l'image) des primitives touchées par le réglage what */
+    int x0 = 1 << 20, y0 = 1 << 20, x1 = -1, y1 = -1;
+    for (int i = 0; what && i < ilist_n; i++) {
+        const Prim *p = &ilist[i];
+        int hit = what == RR_WHAT_HDTEX ? p->hd != 0 : what == RR_WHAT_HD2D ? p->rep != 0 : what == RR_WHAT_CIEL ? p->ciel
+                : what == RR_WHAT_SNOW ? p->mat == 1 : what == RR_WHAT_3D ? (p->kind == 0 && p->v[0].z > 0) : 0;
+        if (!hit) continue;
+        int ax, ay, bx, by;
+        if (p->kind == 0) { ax = p->minx; ay = p->miny; bx = p->maxx; by = p->maxy; } else { ax = p->v[0].x; ay = p->v[0].y; bx = ax + p->w; by = ay + p->h; }
+        ax -= *dx; bx -= *dx; ay -= *dy; by -= *dy;
+        if (what == RR_WHAT_HD2D) {               /* textes : le plus grand élément redessiné, pas la boîte de tous */
+            if ((bx - ax) * (by - ay) > (x1 - x0) * (y1 - y0) || x1 < 0) { x0 = ax; y0 = ay; x1 = bx; y1 = by; }
+            continue;
+        }
+        if (ax < x0) x0 = ax; if (ay < y0) y0 = ay; if (bx > x1) x1 = bx; if (by > y1) y1 = by;
+    }
+    if (box) { box[0] = x0; box[1] = y0; box[2] = x1; box[3] = y1; }
+    return 1 | (x1 >= 0 ? 2 : 0) | (ir_back > 0 ? 4 : 0);
 }
 
 /* outil : liste des éléments 2D texturés de la dernière image (--dump-2d F:fichier) */
@@ -903,7 +963,7 @@ void gpu_dump2d(const char *path) {
 static void submit(Prim *p) {
     if (gpu_d2on) d2_add(p);
     draw_prim(vram_buf, 1024, 1, p, 0, 1);
-    if (gpu_interp) {
+    if (REC_ON) {
         rec_add(p);
         /* dessin direct dans l'image affichée (écran de chargement dessiné sans changer d'image) : la dernière image
          * enregistrée n'est plus ce qu'on voit, l'affichage reprend la vraie image */
@@ -963,16 +1023,15 @@ static void tri(Vtx v0, Vtx v1, Vtx v2, int gouraud, int textured, int raw, int 
 }
 
 static inline int sx11(u32 v) { return ((s32)(v << 21)) >> 21; }
-static void vtx_xy(Vtx *v, u32 w) { v->x = sx11(w) + off_x; v->y = sx11(w >> 16) + off_y; v->fx = v->x * FP; v->fy = v->y * FP; v->z = 0; v->id = 0; v->fe.ok = 0; }
+static void vtx_xy(Vtx *v, u32 w) { v->x = sx11(w) + off_x; v->y = sx11(w >> 16) + off_y; v->fx = v->pfx = v->x * FP; v->fy = v->pfy = v->y * FP; v->z = 0; v->id = 0; v->fe.ok = 0; }
 /* sommet de polygone : position exacte, profondeur et identité s'il vient d'une projection du GTE */
 static void vtx_poly(Vtx *v, u32 w) {
     vtx_xy(v, w);
     float x, y, z; u32 id;
-    if ((gpu_subpixel || gpu_perspective || gpu_interp) && gte_precise(w, &x, &y, &z, &id)) {
-        if (gpu_subpixel || gpu_interp) {
-            v->fx = (int)((x + off_x) * FP + (x + off_x >= 0 ? 0.5f : -0.5f));
-            v->fy = (int)((y + off_y) * FP + (y + off_y >= 0 ? 0.5f : -0.5f));
-        }
+    if ((gpu_subpixel || gpu_perspective || REC_ON) && gte_precise(w, &x, &y, &z, &id)) {
+        v->pfx = (int)((x + off_x) * FP + (x + off_x >= 0 ? 0.5f : -0.5f));
+        v->pfy = (int)((y + off_y) * FP + (y + off_y >= 0 ? 0.5f : -0.5f));
+        if (gpu_subpixel || gpu_interp) { v->fx = v->pfx; v->fy = v->pfy; }
         v->z = z >= 1 ? z : 0;
         v->id = gpu_interp ? id : 0;
     }
@@ -982,7 +1041,7 @@ static void vtx_poly(Vtx *v, u32 w) {
  * profondeur s'accorde le mieux avec les autres sommets (écart en rapport de profondeurs) ; un polygone dont les
  * profondeurs restent incohérentes (rapport > 8) n'est pas corrigé en perspective. */
 static void poly_pick(Vtx *v, const u32 *words, int n) {
-    if (!(gpu_subpixel || gpu_perspective || gpu_interp)) return;
+    if (!(gpu_subpixel || gpu_perspective || REC_ON)) return;
     GteCand c[4][8]; int nc[4], best[4], any = 0;
     for (int i = 0; i < n; i++) { nc[i] = gte_precise_all(words[i], c[i]); best[i] = 0; if (nc[i] > 1) any = 1; }
     if (any) for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n; i++) if (nc[i] > 1) {
@@ -995,10 +1054,9 @@ static void poly_pick(Vtx *v, const u32 *words, int n) {
     for (int i = 0; i < n; i++) {
         if (!nc[i]) continue;
         const GteCand *e = &c[i][best[i]];
-        if (gpu_subpixel || gpu_interp) {
-            v[i].fx = (int)((e->x + off_x) * FP + (e->x + off_x >= 0 ? 0.5f : -0.5f));
-            v[i].fy = (int)((e->y + off_y) * FP + (e->y + off_y >= 0 ? 0.5f : -0.5f));
-        }
+        v[i].pfx = (int)((e->x + off_x) * FP + (e->x + off_x >= 0 ? 0.5f : -0.5f));
+        v[i].pfy = (int)((e->y + off_y) * FP + (e->y + off_y >= 0 ? 0.5f : -0.5f));
+        if (gpu_subpixel || gpu_interp) { v[i].fx = v[i].pfx; v[i].fy = v[i].pfy; }
         v[i].z = e->z >= 1 ? e->z : 0;
         v[i].id = gpu_interp ? e->id : 0;
         v[i].fe.vx = e->vx; v[i].fe.vy = e->vy; v[i].fe.vz = e->z; v[i].fe.m[0] = e->m[0]; v[i].fe.m[1] = e->m[1]; v[i].fe.m[2] = e->m[2]; v[i].fe.ok = 1;
