@@ -18,12 +18,16 @@
  *  - roche : relief calculé (bruit « en crêtes » éclairé de côté, strates dans le sens de la pente), neige : ombres
  *    douces bleutées ; les deux selon le contraste local, donc rien dans le ciel ;
  *  - village (toits chauds, sans traînées orientées) : l'agrandissement bicubique seul, comme une ville au loin ;
+ *  - perspective atmosphérique : voile de la couleur du ciel à l'horizon, plus épais vers le pied des montagnes et
+ *    sur les plans lointains, ciel plus clair à l'horizon, halo et reflet du côté du soleil ; nappes de brume des
+ *    vallées et devant les villages, qui dérivent lentement (au dessin) ;
  *  - au dessin, lecture bilinéaire et tramage fin (pas de marches dans le dégradé du ciel en 15 bits).
  * Essai d'un vrai relief 3D (CB2_CIEL_3D=1, coupé par défaut) : crête de l'original -> champ de hauteur (cônes sous
  * la crête + érosion fractale), rendu en balayant chaque colonne depuis la caméra, soleil déduit de l'original,
  * ombres portées. Il ne vaut pas encore le rendu 2D (grain inventé, plaques de neige perdues).
  * Ne touche que l'affichage (mémoire agrandie x2 à x4) : le jeu voit toujours la mémoire vidéo d'origine. */
 #include "ciel.h"
+#include "psx.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -101,6 +105,12 @@ typedef struct {
     int *top3;                     /* rangée (point fin) la plus haute du relief rendu, par colonne */
     uint32_t *g3;                  /* rendu du relief par point fin : soleil, occlusion, pente, touché */
     uint32_t *out;
+    /* perspective atmosphérique */
+    V3 fog;                        /* couleur de la brume : ciel de l'original juste au-dessus des montagnes, éclairci */
+    float *vs;                     /* haut du relief (rangée, lissé) par colonne */
+    float *hz, *bl;                /* voile de chaque texel ; reflet du soleil sur la neige (bloom) */
+    float *skw;                    /* ciel ou nuage (au-dessus du relief), lissé */
+    int xs;                        /* colonne du soleil (ciel le plus clair près de l'horizon) */
 } Gen;
 
 static inline int wrapx(int x, int w) { return ((x % w) + w) % w; }
@@ -656,6 +666,131 @@ static void ph_fix(Gen *g, int Y0, int Y1) {
 }
 
 /* travail réparti sur plusieurs cœurs */
+/* ------------------------------------------------------------------ perspective atmosphérique
+ * Comme en montagne : un voile de la couleur du ciel près de l'horizon, de plus en plus épais vers le pied des
+ * montagnes (air plus dense et plus épais dans les vallées) et sur les plans lointains (peu de contraste dans
+ * l'original) ; les sommets restent nets. Ciel plus lumineux près de l'horizon, halo du côté du soleil, reflet du
+ * soleil sur la neige éclairée. Nappes de brume des vallées (devant les villages) : au dessin, animées (ciel_tex). */
+#define AT_YB 20           /* bas des montagnes : h - 20 (plus bas, le fondu blanc de l'original) */
+#define AT_HM 0.55f        /* voile au pied des montagnes */
+#define AT_HF 0.22f        /* voile des plans lointains (peu contrastés) */
+#define AT_HB 0.30f        /* ciel éclairci près de l'horizon */
+#define AT_HR 18.0f        /* sur combien de texels au-dessus du relief */
+#define AT_SG 0.20f        /* halo du soleil */
+#define AT_BL 0.22f        /* reflet du soleil sur la neige */
+#define AT_MD 0.50f        /* nappes de brume : densité maximale */
+typedef struct { float mc[PW], mth[PW], mist[3]; int ok; } Atmo;
+
+static float *box_blur(const float *a, int w, int h, int r) {      /* moyenne (2r+1)^2, colonnes bouclées */
+    float *t = malloc(sizeof(float) * w * h), *o = malloc(sizeof(float) * w * h);
+    if (!t || !o) { free(t); free(o); return 0; }
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { float m = 0; for (int i = -r; i <= r; i++) m += a[y * w + wrapx(x + i, w)]; t[y * w + x] = m / (2 * r + 1); }
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { float m = 0; for (int j = -r; j <= r; j++) m += t[clampy(y + j, h) * w + x]; o[y * w + x] = m / (2 * r + 1); }
+    free(t); return o;
+}
+static void atmo_bake(Gen *g, Atmo *at) {
+    int w = g->w, h = g->h;
+    if (w > PW) return;
+    int *vc = malloc(sizeof(int) * w); float *vm = malloc(sizeof(float) * w), *sl = malloc(sizeof(float) * w);
+    float *ct = malloc(sizeof(float) * w * h), *br = malloc(sizeof(float) * w * h);
+    g->vs = malloc(sizeof(float) * w);
+    if (!vc || !vm || !sl || !ct || !br || !g->vs) goto fin;
+    /* haut du relief : premier texel qui n'est pas du ciel et qui a un contour net juste dessous (un nuage doux posé
+     * sur les sommets reste du ciel : il n'est pas voilé) */
+    for (int x = 0; x < w; x++) {
+        vc[x] = h;
+        for (int y = 0; y < h; y++) {
+            if (g->sky[y * w + x] > 0.5f) continue;
+            float best = 0; for (int j = 0; j < 4 && y + j < h; j++) if (g->sk[(y + j) * w + x] > best) best = g->sk[(y + j) * w + x];
+            if (best > 0.3f || g->rk[y * w + x] > 0.15f) { vc[x] = y; break; }
+        }
+    }
+    /* haut du relief : le plus haut sur ±10 colonnes, puis moyenne sur ±12 (la masse des montagnes, pas chaque pic) */
+    for (int x = 0; x < w; x++) { int m = h; for (int k = -10; k <= 10; k++) if (vc[wrapx(x + k, w)] < m) m = vc[wrapx(x + k, w)]; vm[x] = (float)m; }
+    for (int x = 0; x < w; x++) { float m = 0; for (int k = -12; k <= 12; k++) m += vm[wrapx(x + k, w)]; g->vs[x] = m / 25; }
+    /* couleur de la brume : le ciel juste au-dessus des montagnes, éclairci d'un quart vers le blanc (même règle que la
+     * brume du lointain de la piste, fx.c : elles se raccordent) */
+    V3 fg = { 0, 0, 0 }; int nf = 0;
+    for (int x = 0; x < w; x++) for (int y = vc[x] - 6; y < vc[x]; y++) if (y >= 0 && g->sky[y * w + x] > 0.5f) { V3 c = g->sd[y * w + x]; fg.r += c.r; fg.g += c.g; fg.b += c.b; nf++; }
+    if (nf) { fg.r /= nf; fg.g /= nf; fg.b /= nf; } else { fg.r = 0.6f; fg.g = 0.7f; fg.b = 0.85f; }
+    fg.r += (1 - fg.r) * 0.25f; fg.g += (1 - fg.g) * 0.25f; fg.b += (1 - fg.b) * 0.25f;
+    g->fog = fg;
+    /* soleil : là où le ciel près de l'horizon est le plus clair */
+    for (int x = 0; x < w; x++) { float a = 0; int c = 0; for (int y = vc[x] - 14; y < vc[x] - 1; y++) if (y >= 0 && g->sky[y * w + x] > 0.5f) { a += g->ly[y * w + x]; c++; } sl[x] = c ? a / c : 0; }
+    { float best = -1; for (int x = 0; x < w; x++) { float m = 0; for (int k = -40; k <= 40; k++) m += sl[wrapx(x + k, w)]; if (m > best) { best = m; g->xs = x; } } }
+    /* contraste local (lissé) : un plan lointain est peu contrasté ; neige claire (reflet du soleil) */
+    for (int k = 0; k < w * h; k++) { ct[k] = lum(g->lit[k]) - lum(g->drk[k]); br[k] = g->sky[k] > 0.5f ? 0 : clamp01((g->ly[k] - 0.80f) / 0.2f); }
+    float *cb = box_blur(ct, w, h, 3), *bb = box_blur(br, w, h, 3);
+    if (!cb || !bb) { free(cb); free(bb); goto fin; }
+    float *b2 = box_blur(bb, w, h, 3); free(bb); bb = b2;
+    if (!bb) { free(cb); goto fin; }
+    g->hz = g->ht; g->bl = g->tmp;          /* (libres à ce stade) */
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) br[y * w + x] = (g->sky[y * w + x] > 0.5f || y < vc[x]) ? 1.0f : 0.0f;
+    { float *m = box_blur(br, w, h, 1); if (!m) { free(cb); free(bb); goto fin; } memcpy(g->gy, m, sizeof(float) * w * h); free(m); }
+    g->skw = g->gy;
+    float yb = (float)(h - AT_YB);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        int k = y * w + x;
+        float d = (float)(x - g->xs); if (d > w / 2) d -= w; if (d < -w / 2) d += w;
+        float sun = 0.5f + 0.5f * cosf(d * 6.2831853f / w);
+        float t = clamp01((y - g->vs[x]) / fmaxf(yb - g->vs[x], 8));
+        float a = AT_HM * powf(t, 1.4f), fr = sstep(0.18f, 0.05f, cb[k]) * (1 - 0.5f * t);
+        /* plus bas que le pied des montagnes : le fondu blanc de l'original (le sol près de la piste) reste blanc */
+        g->hz[k] = (1 - (1 - a) * (1 - AT_HF * fr)) * sstep((float)h - 3, yb, (float)y) * (1 - g->skw[k]);
+        g->bl[k] = bb[k] * sun * sun;
+    }
+    free(cb); free(bb);
+    /* nappes de brume : une bande par colonne aux deux tiers de la descente vers le pied, remontée devant un village */
+    for (int x = 0; x < w; x++) {
+        float top = g->vs[x], mc = top + 0.70f * (yb - top), th = fmaxf(4, 0.13f * (yb - top));
+        float ty = 0; int nt = 0; for (int y = 0; y < h; y++) if (g->twn[y * w + x] > 0.3f) { ty += y; nt++; }
+        if (nt > 2) mc += (ty / nt - 2 - mc) * 0.8f;
+        vm[x] = mc; sl[x] = th;
+    }
+    for (int x = 0; x < w; x++) { float a = 0, b = 0; for (int k = -6; k <= 6; k++) { a += vm[wrapx(x + k, w)]; b += sl[wrapx(x + k, w)]; } at->mc[x] = a / 13; at->mth[x] = b / 13; }
+    at->mist[0] = fg.r + (1 - fg.r) * 0.4f; at->mist[1] = fg.g + (1 - fg.g) * 0.4f; at->mist[2] = fg.b + (1 - fg.b) * 0.4f;
+    at->ok = 1;
+fin:
+    free(vc); free(vm); free(sl); free(ct); free(br);
+    if (!at->ok) { free(g->vs); g->vs = 0; g->hz = g->bl = 0; }
+}
+/* le voile, le ciel près de l'horizon, le halo et le reflet du soleil, point par point */
+static void ph_atmo(Gen *g, int Y0, int Y1) {
+    const int F = g->F, w = g->w, h = g->h, WH = w * F;
+    for (int Y = Y0; Y < Y1; Y++) {
+        float sy = (Y + 0.5f) / F - 0.5f; int iy = (int)floorf(sy); float ty = sy - iy;
+        int ya = clampy(iy, h), yb = clampy(iy + 1, h);
+        float vy = (Y + 0.5f) / F;
+        for (int X = 0; X < WH; X++) {
+            float sx = (X + 0.5f) / F - 0.5f; int ix = (int)floorf(sx); float tx = sx - ix;
+            int xa = wrapx(ix, w), xb = wrapx(ix + 1, w);
+            float k00 = (1 - tx) * (1 - ty), k10 = tx * (1 - ty), k01 = (1 - tx) * ty, k11 = tx * ty;
+            int i00 = ya * w + xa, i10 = ya * w + xb, i01 = yb * w + xa, i11 = yb * w + xb;
+#define BL4(A) (A[i00] * k00 + A[i10] * k10 + A[i01] * k01 + A[i11] * k11)
+            float hz = BL4(g->hz), bl = BL4(g->bl), sk = BL4(g->skw);
+#undef BL4
+            float vs = g->vs[xa] * (1 - tx) + g->vs[xb] * tx, up = fmaxf(vs - vy, 0);
+            float d = sx - g->xs; if (d > w / 2) d -= w; if (d < -w / 2) d += w;
+            float sun = 0.5f + 0.5f * cosf(d * 6.2831853f / w), s3 = sun * sun * sun;
+            uint32_t *o = &g->out[(size_t)Y * WH + X];
+            float c[3] = { (*o & 255) / 255.f, ((*o >> 8) & 255) / 255.f, ((*o >> 16) & 255) / 255.f }, fg[3] = { g->fog.r, g->fog.g, g->fog.b };
+            static const float WARM[3] = { 1.0f, 0.97f, 0.90f };
+            float kh = hz * (1 - sk), kb = AT_HB * expf(-up / AT_HR) * sk, kg = AT_SG * s3 * s3 * expf(-up / (AT_HR * 2.5f)) * sk;
+            for (int i = 0; i < 3; i++) {
+                float v = c[i];
+                /* voile ; ciel plus clair près de l'horizon. L'air éclaire surtout : ce qui est plus clair que la brume
+                 * (neige au soleil) n'en est que peu assombri */
+                float k = kh + kb; if (fg[i] < v) k *= 0.35f;
+                v += (fg[i] - v) * k;
+                v += (WARM[i] - v) * kg;                         /* halo du soleil */
+                v += WARM[i] * AT_BL * bl * (1 - sk);            /* reflet du soleil sur la neige */
+                int q = (int)(v * 255 + 0.5f); c[i] = (float)(q < 0 ? 0 : q > 255 ? 255 : q);
+            }
+            *o = (uint32_t)c[0] | (uint32_t)c[1] << 8 | (uint32_t)c[2] << 16;
+        }
+    }
+}
+
 typedef void (*PhFn)(Gen *, int, int);
 typedef struct { Gen *g; int part, n, rows; PhFn fn; } Job;
 static void job_run(Job *j) { j->fn(j->g, j->rows * j->part / j->n, j->rows * (j->part + 1) / j->n); }
@@ -681,7 +816,47 @@ static void par(Gen *g, PhFn fn, int rows) {
 #endif
 }
 
+
+/* nappes de brume (au dessin) : bruit périodique (256 x 256), deux couches qui dérivent lentement en sens contraires */
+static float MN[256][256];
+static void mist_init(void) {
+    static volatile long done; if (done) return;
+    for (int y = 0; y < 256; y++) for (int x = 0; x < 256; x++) {
+        float n = 0, a = 0.55f;
+        for (int o = 0, per = 8; o < 4; o++, per *= 2, a *= 0.5f) n += a * gnoise(x * per / 256.0f, y * per / 256.0f * 2, per, 300 + o);
+        MN[y][x] = 0.5f + 0.5f * n;
+    }
+    done = 1;
+}
+static inline float mn_at(float x, float y) {
+    int xi = (int)floorf(x), yi = (int)floorf(y); float a = x - xi, b = y - yi;
+    int x0 = xi & 255, x1 = (xi + 1) & 255, y0 = yi & 255, y1 = (yi + 1) & 255;
+    return (MN[y0][x0] * (1 - a) + MN[y0][x1] * a) * (1 - b) + (MN[y1][x0] * (1 - a) + MN[y1][x1] * a) * b;
+}
+/* densité de la brume au texel (u, v) (colonne, rangée de l'original), à l'instant t (secondes) */
+static float mist_dens(const Atmo *at, float u, float v, float t) {
+    int xi = wrapx((int)floorf(u), PW); float z = (v - at->mc[xi]) / at->mth[xi];
+    if (z * z > 6) return 0;
+    float n = 0.6f * mn_at(u * (256.0f / PW) + t * 0.35f, v * 0.5f) + 0.4f * mn_at(u * (512.0f / PW) - t * 0.25f + 91, v * 0.8f + 13);
+    return AT_MD * expf(-z * z) * sstep(0.38f, 0.72f, n);
+}
+static void brume(const Atmo *at, int w, int h, int F, uint32_t *out, float t) {
+    mist_init();
+    for (int Y = 0; Y < h * F; Y++) for (int X = 0; X < w * F; X++) {
+        float d = mist_dens(at, (X + 0.5f) / F, (Y + 0.5f) / F, t); if (d <= 0) continue;
+        uint32_t *o = &out[(size_t)Y * w * F + X]; uint32_t r = 0;
+        for (int i = 0; i < 3; i++) { float c = (*o >> (8 * i)) & 255; c += (at->mist[i] * 255 - c) * d; r |= (uint32_t)(c + 0.5f) << (8 * i); }
+        *o = r;
+    }
+}
+static void genere(const uint32_t *src, int w, int h, int F, uint32_t *out, Atmo *at);
 void ciel_genere(const uint32_t *src, int w, int h, int F, uint32_t *out) {
+    static Atmo at; memset(&at, 0, sizeof at);
+    genere(src, w, h, F, out, &at);
+    const char *e = getenv("CB2_CIEL_BRUME");   /* outil : nappes de brume à l'instant donné (secondes) dans l'image */
+    if (e && at.ok) brume(&at, w, h, F, out, (float)atof(e));
+}
+static void genere(const uint32_t *src, int w, int h, int F, uint32_t *out, Atmo *at) {
     Gen g; memset(&g, 0, sizeof g); g.w = w; g.h = h; g.F = F; g.out = out;
     size_t n = (size_t)w * h;
     V3 *s = malloc(sizeof *s * n);
@@ -725,15 +900,22 @@ void ciel_genere(const uint32_t *src, int w, int h, int F, uint32_t *out) {
         par(&g, ph_err, h);
         par(&g, ph_fix, h * F);
 #endif
+        if (!getenv("CB2_CIEL_SANS_BRUME")) {    /* (outil : CB2_CIEL_SANS_BRUME pour comparer) */
+            atmo_bake(&g, at);
+            if (at->ok) par(&g, ph_atmo, h * F);
+        }
     } else memset(out, 0, n * F * F * 4);
+    free(g.vs);
     free(g.crest); free(g.g3); free(g.top3); free(s); free(g.sd); free(g.lit); free(g.drk); free(g.err); free(fl);
 }
+
 
 /* ------------------------------------------------------------------ panoramas en mémoire (par empreinte) */
 #define NC 2                       /* panoramas gardés (50 Mo chacun en x8) */
 typedef struct {
     uint64_t key; uint32_t used;
     uint32_t *px;                  /* PW F x PH F, prêt quand ready */
+    Atmo at;                       /* nappes de brume (au dessin) */
     volatile long ready;           /* 1 : calculé ; -1 : en cours */
     uint32_t src[PW * PH];
 } Pano;
@@ -765,7 +947,8 @@ static void pano_dump(const Pano *p) {      /* outil : CB2_CIEL_DUMP=dossier : c
     fclose(f);
 }
 static void pano_build(Pano *p) {
-    ciel_genere(p->src, PW, PH, CIEL_F, p->px);
+    memset(&p->at, 0, sizeof p->at);
+    genere(p->src, PW, PH, CIEL_F, p->px, &p->at);
 #ifdef _WIN32
     InterlockedExchange(&p->ready, 1);
 #else
@@ -778,6 +961,7 @@ static DWORD WINAPI pano_thread(LPVOID a) { pano_build((Pano *)a); return 0; }
 
 int ciel_prepare(const uint16_t *vram) {
     cur = 0;
+    mist_init();
     if (!ciel_on) return 0;
     uint64_t k = pano_key(vram);
     tick++;
@@ -824,11 +1008,14 @@ int ciel_tex(int pg_x, double fu, double fv, int X, int Y, uint16_t *t) {
     y0 = y0 < 0 ? 0 : y0 >= HH ? HH - 1 : y0; y1 = y1 < 0 ? 0 : y1 >= HH ? HH - 1 : y1;
     uint32_t c00 = p->px[(size_t)y0 * WH + x0], c10 = p->px[(size_t)y0 * WH + x1], c01 = p->px[(size_t)y1 * WH + x0], c11 = p->px[(size_t)y1 * WH + x1];
     int d = (2 * BAY[Y & 3][X & 3] + 1) << 14;   /* seuil dans le pas de 15 bits (2^19) */
+    /* nappes de brume : dérive lente au fil des images du jeu (50 par seconde) */
+    float md = p->at.ok ? mist_dens(&p->at, (float)((gx + 0.5) / F), (float)((gy + 0.5) / F), (P ? P->frames : 0) * 0.02f) : 0;
     uint16_t out = 0;
     for (int s = 0; s < 3; s++) {
         int a = (c00 >> (8 * s)) & 255, b = (c10 >> (8 * s)) & 255, c = (c01 >> (8 * s)) & 255, e = (c11 >> (8 * s)) & 255;
         int top = a * (256 - ax) + b * ax, bot = c * (256 - ax) + e * ax;
         int v = top * (256 - ay) + bot * ay;            /* 8 bits x 65536 */
+        if (md > 0) v += (int)((p->at.mist[s] * (255 << 16) - v) * md);
         int q = (v + d) >> 19;                          /* 5 bits, tramé */
         if (q > 31) q = 31;
         out |= (uint16_t)(q << (5 * s));
