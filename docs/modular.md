@@ -949,3 +949,19 @@ l'émulateur, `touches` seul et tous les mods (avec `skipq`, la ligne jaune « S
 bouton) : écran de l'épreuve, résultats, démo ; avec tous les mods, toutes les ops de `touches` sont présentes dans le
 disque produit (sauf la bulle GHOST remplacée par H+M, comme en v89) ; JS = Python. Pas fait : la version américaine
 (`touches` n'y est pas porté).
+
+v92 : **Boss en tenue noire : tête remise dans le bon sens, sans les lunettes cyan** (mod `crew`, `crew.BOSS_MENU`). Sur
+les écrans BOARDER et WEAR, le Boss noir avait « les yeux chelous » : en tournant, deux verres cyan cerclés de blanc
+dépassaient de chaque côté de la tête. Le modèle de fin ED_CHR71 porte, en plus du visage (lunettes rouges peintes,
+nez, bouche : faces en +z), une seconde paire de lunettes, 6 triangles à part (212..217 de la tête, texture u 64..95,
+v 112..143 d'ENDING.FBD : monture blanche, verres cyan), plantée à l'arrière du crâne (z −176..−359). La v57 avait en
+plus tourné la tête d'un demi-tour (`flip`) : à tort. Le modèle de fin regarde vers +z comme les modèles du menu
+(plastron du squelette, u 0..47 : sternum et clavicules, sur les faces en +z ; dos, u 48..95 : colonne, en −z ; bras
+croisés de l'animation du menu du même côté, comme Jicchi / Nick / Kelly) : le visage se retrouvait au-dessus du dos
+et les lunettes cyan devant, au-dessus des bras croisés. Maintenant : plus de `flip` pour Boss (l'option reste dans le
+moteur) et les triangles 212..217 rejoignent les cheveux dans `drop`. Visage aux lunettes rouges devant (comme son
+portrait), sangle peinte derrière. Aucun code du jeu changé, aucun nouveau type d'op, moteurs inchangés ; dans le
+paquet, seuls les paramètres de l'op `crewmenu` d'ED_CHR71 changent (vérifié : `crew.ops()` régénéré = paquet, aux
+lettres rendues par police près). Vérifié dans Beetle PSX (tous les mods) : WEAR, la tête suit le corps sous tous les
+angles (face avec les bras croisés, profil, dos), plus de verres cyan ; BOARDER après validation de la tenue, idem ;
+Boss tatoué inchangé (modèle du jeu). Les courses ne sont pas concernées (BOSS1.FBD, modèle de course du jeu).
