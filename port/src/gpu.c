@@ -560,6 +560,7 @@ static void hd_prepass(Prim *list, int n) {
         for (int d = -1; d <= 1; d++) hd_g[a][d + 1] = expf(-(d - hd_o[a]) * (d - hd_o[a]) / HD_S2);
     }
     hd_pass++; hd_np = 0; hd_nb = 0;
+    struct { int x, y, c; } anc[16]; int nanc = 0;   /* étiquettes ancres des colonnes du HUD (hd2d_colonnes) */
     for (int i = 0; i < n; i++) {
         Prim *p = &list[i]; p->hd = 0; p->nrep = 0; p->rpart = 0; p->tissu = 0;
         if (!p->textured || p->kind > 1) continue;
@@ -593,6 +594,8 @@ static void hd_prepass(Prim *list, int n) {
                 if (!im) continue;
                 int q = p->nrep++; p->rep[q] = im; p->rbg[q] = e->bg[k]; p->ru0[q] = (short)(u0 + R->ox); p->rv0[q] = (short)(v0 + R->oy); p->rw[q] = R->w; p->rh[q] = R->h; p->rf = HF;
                 if (e->bg[k]) p->rpart = 1;
+                if (p->kind == 1 && nanc < 16) for (int c = 0; c < hd2d_ncolonnes; c++)
+                    if (hd2d_colonnes[c].sum == R->sum && hd2d_colonnes[c].w == R->w && hd2d_colonnes[c].h == R->h) { anc[nanc].x = p->v[0].x; anc[nanc].y = p->v[0].y; anc[nanc].c = c; nanc++; break; }
             }
             if (p->nrep && !p->rpart) continue;
         }
@@ -615,6 +618,17 @@ static void hd_prepass(Prim *list, int n) {
         }
         p->hd = hd_np + 1; p->htu0 = tu0; p->htv0 = tv0; p->hntu = tu1 - tu0 + 1; p->hntv = tv1 - tv0 + 1;
         for (int tv = tv0; tv <= tv1; tv++) for (int tu = tu0; tu <= tu1; tu++) hd_ptr[hd_np++] = hd_tile(s, tu, tv);
+    }
+    /* colonnes du HUD (affichage seul) : les cases de la ligne d'une étiquette ancre sont décalées (valeurs SECT1-3 au x de TIME) */
+    for (int a = 0; a < nanc; a++) {
+        const Hd2dColonne *c = &hd2d_colonnes[anc[a].c];
+        for (int i = 0; i < n; i++) {
+            Prim *p = &list[i];
+            if (p->kind != 1 || !p->textured || p->w != c->cw || p->h != c->ch || p->v[0].y != anc[a].y) continue;
+            int k = p->v[0].x - anc[a].x - c->dx;
+            if (k < 0 || k % c->pas || k / c->pas >= c->n) continue;
+            p->v[0].x += c->decal;
+        }
     }
 }
 static void hd_build_part(int t, int N) { for (int i = t; i < hd_nb; i += N) hd_build(&hd_bq[i]); }

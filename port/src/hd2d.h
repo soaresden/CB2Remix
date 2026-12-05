@@ -19,6 +19,13 @@ typedef struct {
 } Hd2dRecette;
 extern const Hd2dRecette hd2d_recettes[];
 extern const int hd2d_nrecettes;
+typedef struct {                  /* colonne du HUD (correction d'affichage : le jeu ne change pas) : sur la ligne d'une
+                                     étiquette ancre (recette sum, w x h), les cases cw x ch posées à x + dx + k pas
+                                     (k < n) sont décalées de decal texels (valeurs SECT1-3 alignées sur celle de TIME) */
+    unsigned sum; short w, h; short cw, ch, dx, pas, n, decal;
+} Hd2dColonne;
+extern const Hd2dColonne hd2d_colonnes[];
+extern const int hd2d_ncolonnes;
 int hd2d_find(unsigned sum, int w, int h);                 /* indice de la recette, -1 si aucune */
 const unsigned short *hd2d_image(int i, int F);            /* image (w F x h F, couleurs 15 bits, 0 = transparent) */
 int hd2d_partiels(const int **out);                        /* indices des recettes partielles (calculés une fois) */

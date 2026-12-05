@@ -536,13 +536,13 @@ SPLITS = {'km|/|h': _kmh, '/|8': lambda x, y: 1 if x + 0.5 >= 11.0 - 0.5 * y els
 LAYERED = {'/|8'}
 
 
-def contain(C, W, H, ro, sdx, sdy, m=0.15):
+def contain(C, W, H, ro, sdx, sdy, m=0.0):
     """rien de coupé : contours ramenés (homothétie, même centre) pour que remplissage + contour + ombre tiennent dans la
-    case W x H (le rendu ne dessine rien hors de l'élément)"""
+    case W x H (le rendu ne dessine rien hors de l'élément) ; une boîte accrochée au texel peut toucher la limite"""
     pts = np.array([p for c in C for p in flatten(c)])
     mx, my = pts.min(0); Mx, My = pts.max(0)
     lo_x, lo_y, hi_x, hi_y = ro + m, ro + m, W - ro - sdx - m, H - ro - sdy - m
-    if mx >= lo_x and my >= lo_y and Mx <= hi_x and My <= hi_y: return C
+    if mx >= lo_x - 1e-3 and my >= lo_y - 1e-3 and Mx <= hi_x + 1e-3 and My <= hi_y + 1e-3: return C
     sx = min(1.0, (hi_x - lo_x) / max(1e-6, Mx - mx)); sy = min(1.0, (hi_y - lo_y) / max(1e-6, My - my))
     nx0 = min(max(mx, lo_x), hi_x - (Mx - mx) * sx); ny0 = min(max(my, lo_y), hi_y - (My - my) * sy)
     return [[(nx0 + (x - mx) * sx, ny0 + (y - my) * sy, on) for x, y, on in c] for c in C]
@@ -571,7 +571,7 @@ def fit_multi(font, text, t, c, alpha, fill):
         suf = fill.copy(); suf[:, :xc] = False
         if suf.sum() < 4 or (fill & ~suf).sum() < 4: return None
         masks = [fill & ~suf, suf]
-    P = []; C = []; segs_pc = []
+    P = []; C = []; segs_pc = []; segs_info = []
     for seg, f, m in zip(segs, fl, masks):
         ys, xs = np.nonzero(m); b0 = (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1); best = None
         tracks = (0,) if len(seg) == 1 else (-0.04, 0, 0.05)
@@ -584,7 +584,7 @@ def fit_multi(font, text, t, c, alpha, fill):
                             Pp, _ = place(f, seg, skew, track, box)
                             v = iou(raster(Pp, W, H) >= 0.5, m)
                             if not best or v > best[0]: best = (v, skew, track, box)
-        Pp, Cc = place(f, seg, best[1], best[2], best[3]); P += Pp; C += Cc; segs_pc.append((Pp, Cc))
+        Pp, Cc = place(f, seg, best[1], best[2], best[3]); P += Pp; C += Cc; segs_pc.append((Pp, Cc)); segs_info.append((seg, best[1], best[2], best[3]))
     if text in LAYERED:
         lab = np.array([[SPLITS[text](x, y) for x in range(W)] for y in range(H)])
         out = []
@@ -593,8 +593,10 @@ def fit_multi(font, text, t, c, alpha, fill):
             if R: out.append(R)
         if len(out) != len(segs_pc): return None
         sc = iou(raster(P, W, H) >= 0.5, fill)
-        return dict(out[0], score=sc, ombre_score=min(r['ombre_score'] for r in out), layers=out)
-    return finish(P, C, t, c, alpha, fill, masks[0])
+        return dict(out[0], score=sc, ombre_score=min(r['ombre_score'] for r in out), layers=out, segs=segs_info)
+    R = finish(P, C, t, c, alpha, fill, masks[0])
+    if R: R['segs'] = segs_info
+    return R
 
 
 def finish(P, C, t, c, alpha, fill, big):
@@ -639,7 +641,7 @@ def _mode(vals):
     return max(cnt, key=lambda k: (cnt[k], -abs(k[0]) - abs(k[1])))
 
 
-def harmonise(recs, rapport):
+def harmonise(recs, polices, rapport):
     """unifie les paramètres de chaque famille : police (contrôle), graisse, rayon du contour, ombre (médiane / mode des
     membres mesurés avec un contour), ombre et couleurs de remplissage (médiane ligne par ligne) par sous-groupe de même
     palette, même hauteur et même teinte ; puis replace les contours dans la case. Écrit les écarts dans rapport."""
@@ -680,10 +682,212 @@ def harmonise(recs, rapport):
             if dr > 2: d.append('remplissage ecart %d/31' % dr)
             if d: ecarts.append('%s %08x : %s' % (R['text'], R['sum'], ', '.join(d)))
             R.update(orad=orad, wg=wg, sdx=sdx, sdy=sdy, shadow=shadow, rows=R['rows_fam'])
-            R['contours'] = contain(R['C0'], R['w'], R['h'], orad + max(0, wg), sdx, sdy)
+        aligne(G, polices, rapport)
+        for R in G: R['contours'] = contain(R['C0'], R['w'], R['h'], orad + max(0, wg), sdx, sdy)
         rapport.append('famille %-10s %3d membres  police %-8s graisse %+.2f  contour %.1f  ombre (%d,%d) %s  %d groupes de couleurs  %d écarts corrigés' % (
             fam, len(G), '+'.join(fonts), wg, orad, sdx, sdy, shadow, len(sg), len(ecarts)))
         for e in ecarts: rapport.append('    ' + e)
+
+
+# ---------------------------------------------------------------- alignement : ligne de base et haut des capitales communs, accrochés au texel
+# Dans le jeu, les glyphes d'une même planche ne sont pas tous à la même hauteur dans leur case (le « 3 » du chrono est
+# plus court que le « 0 », « SECT1 » est un demi-texel plus bas que ses chiffres). Ces écarts ne sont pas reproduits :
+# par groupe (famille, taille de case), les glyphes seuls partagent la ligne de base, le haut des capitales, la pente,
+# et chaque caractère sa boîte en x (médianes) ; un texte garde sa ligne de base et sa hauteur de capitale arrondies,
+# ou celles qu'ALIGNE impose au groupe (étiquettes et valeurs d'une même ligne du HUD). Ligne de base et haut des
+# capitales tombent sur des texels entiers (un pixel entier en x2, x3 et x4 : pas de bord flou), les côtés sur des
+# demi-texels ; les rondes ne dépassent pas (bas et hauts identiques au pixel). Les minuscules sont posées d'après les
+# métriques de la police (hauteur d'x, jambages) ; un jambage qui sortirait de la case est comprimé.
+ALIGNE = {('chrono', 16): (2, 15), ('systeme', 8): (1, 7), ('etiq8', 8): (1, 7), ('petite', 12): (1, 10)}   # (haut des capitales, ligne de base)
+# colonnes du HUD de course (correction d'affichage seule : l'exe décale les cases à l'écran, le jeu ne change pas) : les
+# valeurs des lignes SECT1-3 (cases 8 x 8 à partir de x + 28 de l'étiquette, pas 8) sont posées à x + 34, au même x que
+# la valeur de TIME (étiquette TIME de 32 texels, SECT de 24) ; le bloc RECORD (valeurs à x + 24) est déjà aligné
+COLONNES = [(('SECT1', 'SECT2', 'SECT3'), 'etiq8', 8, 8, 28, 8, 8, 6)]   # (textes ancres, famille, case w, h, dx de la 1re, pas, nombre, décalage)
+
+
+def _arr(v, pas=1.0): return round(v / pas) * pas
+
+
+def _cap(font):
+    """hauteur de capitale et d'x (unités de la police) : haut du H (sinon du 0) et du x"""
+    def top(ch):
+        g = font.cmap.get(ord(ch), 0); ys = [py for c in font.contours(g) for _, py, _ in c]
+        return max(ys) if ys else None
+    cap = top('H') or top('0') or font.upem * 0.7; xh = top('x') or cap * 0.72
+    return cap, xh
+
+
+def cap_texte(font, text, track):
+    """haut des capitales d'un texte (unités de la police) : le plus haut de ses chiffres et majuscules (sinon le haut du
+    texte : rien n'est écrasé au-dessus), et hauteur d'x de la police"""
+    tops = []; allt = []
+    for ch, cs in zip(text, layout_g(font, text, track)):
+        ys = [y for c in cs for _, y, _ in c]
+        if not ys: continue
+        allt.append(min(ys))
+        if ch.isdigit() or ch.isupper(): tops.append(min(ys))
+    cap = -(min(tops) if tops else min(allt) if allt else -font.upem * 0.7)
+    return cap, _cap(font)[1]
+
+
+def layout_g(font, text, track):
+    """contours du texte, glyphe par glyphe (unités de la police, y vers le bas, ligne de base y = 0)"""
+    out = []; x = 0
+    for ch in text:
+        g = font.cmap.get(ord(ch), 0)
+        out.append([[(x + px, -py, on) for px, py, on in c] for c in font.contours(g)])
+        x += font.advance(g) + track * font.upem
+    return out
+
+
+def etendue(font, text, skew, track):
+    """boîte (unités de la police) du texte penché de skew"""
+    pts = [(x - skew * y, y) for cs in layout_g(font, text, track) for c in cs for x, y, _ in c]
+    return min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts)
+
+
+def pose(font, text, skew, track, T):
+    """contours du texte penchés de skew puis passés par T(x, y) -> (X, Y) texels ; renvoie polygones, contours (avec
+    drapeaux sur / hors courbe) et n° de glyphe de chaque contour"""
+    polys = []; C = []; gi = []
+    for k, cs in enumerate(layout_g(font, text, track)):
+        for c in cs:
+            c2 = [(x - skew * y, y, on) for x, y, on in c]
+            C.append([T(x, y) + (on,) for x, y, on in c2]); polys.append([T(x, y) for x, y in flatten(c2)]); gi.append(k)
+    return polys, C, gi
+
+
+def pose_texte(font, text, skew, track, X0, X1, Yc, Yb, cap, lo_y, hi_y):
+    """texte posé d'après ses métriques : capitales de Yc à Yb (ligne de base), x de X0 à X1 (boîte d'encre) ; ce qui
+    dépasse au-dessus des capitales ou au-dessous de la ligne de base et sortirait de la case est comprimé.
+    Renvoie (polygones, contours, n° de glyphe), (compression haute, compression basse)"""
+    mx, my, Mx, My = etendue(font, text, skew, track)
+    s = (Yb - Yc) / cap; sx = (X1 - X0) / max(1e-6, Mx - mx)
+    top, bot = Yb + my * s, Yb + My * s; ka = kd = 1.0
+    if bot > hi_y + 1e-6: kd = max(0.0, (hi_y - Yb) / (bot - Yb))
+    if top < lo_y - 1e-6: ka = max(0.0, (Yc - lo_y) / (Yc - top))
+    def T(x, y):
+        Y = Yb + y * s
+        if Y > Yb: Y = Yb + (Y - Yb) * kd
+        elif Y < Yc: Y = Yc - (Yc - Y) * ka
+        return (X0 + (x - mx) * sx, Y)
+    return pose(font, text, skew, track, T), (ka, kd)
+
+
+def pose_boite(font, text, skew, track, X0, Y0, X1, Y1):
+    """texte dont la boîte d'encre penchée est mise exactement dans (X0, Y0, X1, Y1) : hauts et bas identiques"""
+    mx, my, Mx, My = etendue(font, text, skew, track)
+    sx = (X1 - X0) / max(1e-6, Mx - mx); sy = (Y1 - Y0) / max(1e-6, My - my)
+    return pose(font, text, skew, track, lambda x, y: (X0 + (x - mx) * sx, Y0 + (y - my) * sy))
+
+
+def aplanir(C, gi, lignes, tol):
+    """chaque glyphe dont le bas ou le haut tombe à tol près d'une ligne (base, capitales, x) y est amené exactement :
+    plus de dépassement des rondes, bas et hauts identiques au pixel"""
+    out = list(C)
+    for k in range(max(gi) + 1 if gi else 0):
+        idx = [i for i, g in enumerate(gi) if g == k]
+        pts = [p for i in idx for p in flatten(C[i])]
+        if not pts: continue
+        y0 = min(p[1] for p in pts); y1 = max(p[1] for p in pts)
+        n0 = min(lignes, key=lambda L: abs(L - y0)); n1 = min(lignes, key=lambda L: abs(L - y1))
+        n0 = n0 if abs(n0 - y0) <= tol else y0; n1 = n1 if abs(n1 - y1) <= tol else y1
+        if (n0, n1) == (y0, y1) or n1 - n0 < 0.5 or y1 - y0 < 1e-6: continue
+        a = (n1 - n0) / (y1 - y0)
+        for i in idx: out[i] = [(x, n0 + (y - y0) * a, on) for x, y, on in C[i]]
+    return out
+
+
+def _tol(Yc, Yb): return 0.05 * (Yb - Yc) + 0.15
+
+
+def aligne(G, fonts, rapport):
+    """membres G d'une famille (paramètres déjà unifiés) : contours replacés, par groupe (famille, taille de case)"""
+    groupes = {}
+    for R in G:
+        if R.get('calque') or 'layers' in R or not R.get('pk'): continue
+        groupes.setdefault((R['fam'], R['w'], R['h']), []).append(R)
+    for (fam, W, H), M in sorted(groupes.items()):
+        ro = M[0]['orad'] + max(0, M[0]['wg']); sdx, sdy = M[0]['sdx'], M[0]['sdy']
+        lo_y, hi_y, lo_x, hi_x = ro, H - ro - sdy, ro, W - ro - sdx
+        Yb_max, Yc_min = math.floor(hi_y + 1e-6), math.ceil(lo_y - 1e-6)
+        force = ALIGNE.get((fam, H)); info = {}; notes = []
+        def bornes(Yc, Yb):
+            Yb = int(min(Yb, Yb_max)); Yc = int(max(Yc, Yc_min))
+            if Yb <= Yc: Yc = max(Yc_min, Yb - 1)
+            return Yc, Yb
+        def xb(x0, x1):
+            a = max(_arr(x0, 0.5), lo_x); b = min(_arr(x1, 0.5), hi_x)
+            if b - a < 0.5: a, b = max(lo_x, (a + b) / 2 - 0.25), min(hi_x, (a + b) / 2 + 0.25)
+            return a, b
+        for R in M:                                           # mesures implicites : ligne de base, hauteur de capitale
+            if R.get('box') is None or isinstance(R['pk'], tuple): continue
+            font = fonts[R['pk']]; cap, xh = _cap(font) if len(R['text']) == 1 else cap_texte(font, R['text'], R['track'])
+            mx, my, Mx, My = etendue(font, R['text'], R['skew'], R['track'])
+            x0, y0, x1, y1 = R['box']; sy = (y1 - y0) / max(1e-6, My - my)
+            info[id(R)] = dict(font=font, cap=cap, xh=xh, Yb=y0 - my * sy, Hc=cap * sy, x0=x0, x1=x1, y0=y0, y1=y1)
+        seuls = [R for R in M if id(R) in info and len(R['text']) == 1]
+        textes = [R for R in M if id(R) in info and len(R['text']) > 1]
+        morceaux = [R for R in M if R.get('segs') and id(R) not in info and not R.get('calque')]
+        if seuls:                                             # planche de caractères : paramètres communs du groupe
+            caps = [R for R in seuls if R['text'].isdigit() or R['text'].isupper()] or seuls
+            Yb = _arr(np.median([info[id(R)]['Yb'] for R in caps])); Hc = max(1, _arr(np.median([info[id(R)]['Hc'] for R in caps])))
+            if force: Hc, Yb = force[1] - force[0], force[1]
+            Yc, Yb = bornes(Yb - Hc, Yb)
+            skew = _mode([(R['skew'], 0) for R in seuls])[0]
+            xbox = {}
+            for ch in set(R['text'] for R in seuls):
+                mm = [R for R in seuls if R['text'] == ch]
+                xbox[ch] = xb(np.median([info[id(R)]['x0'] for R in mm]), np.median([info[id(R)]['x1'] for R in mm]))
+            dmax = 0.0
+            for R in seuls:
+                ch = R['text']; I = info[id(R)]; font = I['font']; a, b = xbox[ch]
+                if ch.isdigit() or ch.isupper():              # capitale : boîte commune exactement
+                    _, C, gi = pose_boite(font, ch, skew, 0, a, Yc, b, Yb); box = (a, Yc, b, Yb)
+                elif ch.islower():                            # minuscule : métriques de la police, jambages compris
+                    (_, C, gi), (ka, kd) = pose_texte(font, ch, skew, 0, a, b, Yc, Yb, I['cap'], lo_y, hi_y)
+                    s = (Yb - Yc) / I['cap']; C = aplanir(C, gi, [Yb, Yc, Yb - I['xh'] * s], _tol(Yc, Yb)); box = (a, Yc, b, Yb)
+                    if min(ka, kd) < 0.999: notes.append('%s comprimé %.2f/%.2f' % (ch, ka, kd))
+                else:                                         # ponctuation : sa propre boîte, arrondie au texel
+                    y0, y1 = bornes(_arr(I['y0']), _arr(I['y1']))
+                    if y1 <= y0: y1 = y0 + 1
+                    _, C, gi = pose_boite(font, ch, skew, 0, a, y0, b, y1); box = (a, y0, b, y1)
+                dmax = max(dmax, abs(I['y1'] - box[3]), abs(I['y0'] - box[1]))
+                R.update(C0=C, box=box, skew=skew)
+            rapport.append('    aligné %-12s %2dx%2d : %3d glyphes  capitales y %d-%d  pente %.2f  écart max %.2f texel%s' % (
+                fam, W, H, len(seuls), Yc, Yb, skew, dmax, '  (ALIGNE)' if force else ''))
+        for R in textes:                                      # texte entier : sa ligne de base et ses capitales arrondies
+            I = info[id(R)]; font = I['font']
+            if not any(ch.isalnum() for ch in R['text']):     # ponctuation seule (« ,, » : le signe des secondes) : sa boîte, arrondie
+                y0, y1 = bornes(_arr(I['y0']), _arr(I['y1'])); a, b = xb(I['x0'], I['x1'])
+                _, C, gi = pose_boite(font, R['text'], R['skew'], R['track'], a, y0, b, y1 if y1 > y0 else y0 + 1)
+                R.update(C0=C, box=(a, y0, b, y1)); rapport.append('    aligné %-12s %2dx%2d : %-14s boîte y %d-%d' % (fam, W, H, R['text'], y0, y1)); continue
+            Yb, Hc = (force[1], force[1] - force[0]) if force else (_arr(I['Yb']), max(1, _arr(I['Hc'])))
+            Yc, Yb = bornes(Yb - Hc, Yb); a, b = xb(I['x0'], I['x1'])
+            (_, C, gi), (ka, kd) = pose_texte(font, R['text'], R['skew'], R['track'], a, b, Yc, Yb, I['cap'], lo_y, hi_y)
+            s = (Yb - Yc) / I['cap']; C = aplanir(C, gi, [Yb, Yc, Yb - I['xh'] * s], _tol(Yc, Yb))
+            R.update(C0=C, box=(a, Yc, b, Yb))
+            rapport.append('    aligné %-12s %2dx%2d : %-14s capitales y %d-%d (étaient %.2f-%.2f)%s%s' % (
+                fam, W, H, R['text'], Yc, Yb, I['Yb'] - I['Hc'], I['Yb'], '  (ALIGNE)' if force else '', '  comprimé %.2f/%.2f' % (ka, kd) if min(ka, kd) < 0.999 else ''))
+        if morceaux:                                          # texte en morceaux (places « 1st ») : par morceau, boîte commune au groupe
+            n = min(len(R['segs']) for R in morceaux)
+            for i in range(n):
+                vals = []
+                for R in morceaux:
+                    seg, skew, track, box = R['segs'][i]; pk = R['pk'][i] if isinstance(R['pk'], tuple) else R['pk']
+                    font = fonts[pk]; cap, xh = cap_texte(font, seg, track); mx, my, Mx, My = etendue(font, seg, skew, track)
+                    sy = (box[3] - box[1]) / max(1e-6, My - my); vals.append((box[1] - my * sy, cap * sy))
+                Yb = _arr(np.median([v[0] for v in vals])); Hc = max(1, _arr(np.median([v[1] for v in vals])))
+                Yc, Yb = bornes(Yb - Hc, Yb)
+                for R in morceaux:
+                    seg, skew, track, box = R['segs'][i]; pk = R['pk'][i] if isinstance(R['pk'], tuple) else R['pk']
+                    font = fonts[pk]; cap, xh = cap_texte(font, seg, track); a, b = xb(box[0], box[2])
+                    (_, C, gi), (ka, kd) = pose_texte(font, seg, skew, track, a, b, Yc, Yb, cap, lo_y, hi_y)
+                    s = (Yb - Yc) / cap; C = aplanir(C, gi, [Yb, Yc, Yb - xh * s], _tol(Yc, Yb))
+                    R.setdefault('_C', []).extend(C)
+                rapport.append('    aligné %-12s %2dx%2d : morceau %d (%s)  capitales y %d-%d  %d membres' % (fam, W, H, i, '/'.join(R['segs'][i][0] for R in morceaux), Yc, Yb, len(morceaux)))
+            for R in morceaux: R['C0'] = R.pop('_C')
+        for nte in notes: rapport.append('        ' + nte)
 
 
 # ---------------------------------------------------------------- cache des mesures (hors dépôt)
@@ -698,11 +902,11 @@ def mesure(fonts, text, fk, t, h, cache, plein=False):
     for tx in textes:
         for pk in polices:
             key = (VERSION_MESURE, tx, str(pk), h, t.shape[1], t.shape[0]) + ((True,) if plein else ())
-            if key in cache: R = cache[key]
-            else:
+            R = cache[key] if key in cache else False
+            if R is False or (R and '|' in tx and 'segs' not in R):       # (segs : boîtes des morceaux, ajoutées après les premières mesures)
                 R = fit([fonts[k] for k in pk] if isinstance(pk, tuple) else fonts[pk], tx, t, plein)
                 cache[key] = R; cache['_dirty'] = True
-            if R and (not best or R['score'] > best['score']): best = dict(R, text=tx.replace('|', ''), font=str(pk) if isinstance(pk, tuple) else pk)
+            if R and (not best or R['score'] > best['score']): best = dict(R, text=tx.replace('|', ''), font=str(pk) if isinstance(pk, tuple) else pk, pk=pk)
     return best
 
 
@@ -861,7 +1065,7 @@ def main():
         if not found: print('  absent  %-14s' % nom)
         if cache.get('_dirty') and len(cache) % 25 == 0: pickle.dump(cache, open(cache_path(), 'wb')); cache['_dirty'] = False
     if cache.get('_dirty'): pickle.dump(cache, open(cache_path(), 'wb'))
-    harmonise(recs, rapport)
+    harmonise(recs, fonts, rapport)
     print(NL + 'Familles (paramètres unifiés) :'); print(NL.join(rapport))
     write_c(recs, os.path.join(ICI, '..', 'src', 'hd2d_recettes.c'))
 
@@ -887,6 +1091,17 @@ def write_c(recs, path):
             R['text'], ' (%s)' % R['fam'] if R.get('fam') else ''))
     L.append('};')
     L.append('const int hd2d_nrecettes = %d;' % len(recs))
+    cols = []                                                 # colonnes du HUD : recettes ancres (étiquettes) et décalage des cases de leur ligne
+    for textes, fam, cw, ch, dx, pas, n, decal in COLONNES:
+        for R in recs:
+            if R['text'] in textes and R.get('fam') == fam and not R.get('calque'):
+                cols.append('    { 0x%08xu, %d, %d, %d, %d, %d, %d, %d, %d },   /* %s */' % (R['sum'], R['w'], R['h'], cw, ch, dx, pas, n, decal, R['text']))
+    L.append('')
+    L.append('/* Colonnes du HUD (affichage seul) : sur la ligne d\'une étiquette ancre, les cases cw x ch posées à x + dx, x + dx + pas, ... sont décalées de decal texels. */')
+    L.append('const Hd2dColonne hd2d_colonnes[] = {')
+    L += cols or ['    { 0, 0, 0, 0, 0, 0, 0, 0, 0 },']
+    L.append('};')
+    L.append('const int hd2d_ncolonnes = %d;' % len(cols))
     open(path, 'w', encoding='utf-8', newline=NL).write(NL.join(L) + NL)
     print(path, len(recs), 'recettes')
 
