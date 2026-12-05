@@ -16,7 +16,7 @@ from ttf import Font
 NL = chr(10)
 ICI = os.path.dirname(os.path.abspath(__file__))
 POL = os.path.join(ICI, '..', 'polices')
-FONTS = {'changa': 'ChangaOne-Italic.ttf', 'marker': 'PermanentMarker-Regular.ttf', 'tinos': 'Tinos-Bold.ttf', 'anton': 'Anton-Regular.ttf'}
+FONTS = {'changa': 'ChangaOne-Italic.ttf', 'marker': 'PermanentMarker-Regular.ttf', 'tinos': 'Tinos-Bold.ttf', 'anton': 'Anton-Regular.ttf', 'kalam': 'Kalam-Bold.ttf'}
 
 # (texte, police, endroit dans la mémoire vidéo : page x, page y, profondeur, palette x, palette y, u0, v0, largeur,
 #  hauteur ; empreinte attendue, ou None : toutes les variantes trouvées à cet endroit dont le texte s'ajuste)
@@ -141,9 +141,9 @@ CATALOGUE += [(str(k), 'changa', (384, 256, 0, 800, 460, 128 + 12 * k, 176, 12, 
 CATALOGUE += [(str(k), 'changa', (384, 256, 0, 864, 461, 80 + 8 * k, 60, 8, 16), ATLAS) for k in range(10)]
 CATALOGUE += [('km/h', 'changa', (320, 256, 0, 784, 460, 168, 144, 24, 16), None),
               ('TIME', 'changa', (384, 256, 0, 848, 460, 80, 48, 32, 12), None)]
-# place : gros chiffre au pinceau (Permanent Marker) + petit suffixe penché (Changa One), ajustés chacun dans sa tache
-# (encore trop loin de l'original : pas de contour, suffixe trop grand ; laissées en pixels pour l'instant)
-PLACES = [(t, ('marker', 'changa'), (320, 256, 0, 864, 460, 24 * k, 232, 25, 24), ATLAS)
+# place : gros chiffre au pinceau (Kalam Bold, OFL ; Permanent Marker trop gras) + petit suffixe penché (Changa One),
+# ajustés chacun dans sa partie de la case
+CATALOGUE += [(t, ('kalam', 'changa'), (320, 256, 0, 864, 460, 24 * k, 232, 25, 24), ATLAS)
               for k, t in enumerate(['1|st', '2|nd', '3|rd', '4|TH', '5|TH', '6|TH', '7|TH', '8|TH'])]
 # étiquettes du chrono (24 x 8 texels, lettres étroites et grasses : Anton)
 CATALOGUE += [(t, 'anton', (384, 256, 0, 960, 460, u, v, 24, 8), None)
@@ -386,8 +386,19 @@ def fit_multi(font, text, t, c, alpha, fill):
     grande tache du remplissage, le reste dans les autres taches ; chacun est ajusté dans sa propre boîte"""
     H, W = t.shape; segs = text.split('|'); fl = font if isinstance(font, (list, tuple)) else [font] * len(segs)
     comp = components(fill)
-    if len(comp) < 2: return None
-    masks = [comp[0], np.logical_or.reduce(comp[1:])]
+    # une colonne au bord de la case (bout de la case voisine sur une planche serrée) n'est pas une lettre : écartée
+    edge = [m for m in comp if np.nonzero(m)[1].max() - np.nonzero(m)[1].min() < 1 and np.nonzero(m)[1].min() in (0, W - 1)]
+    for m in edge: fill = fill & ~m; alpha = alpha & ~m
+    comp = [m for m in comp if not any(m is e for e in edge)]
+    if len(comp) < 1: return None
+    # coupe : à droite, les colonnes dont le haut du remplissage reste dans le bas de la case (zone du suffixe) ;
+    # le gros morceau prend tout le reste
+    top = [np.nonzero(fill[:, x])[0].min() if fill[:, x].any() else H for x in range(W)]
+    zone = H - int(round(H * 0.42)); xc = W
+    while xc > 0 and top[xc - 1] >= zone: xc -= 1
+    suf = fill.copy(); suf[:, :xc] = False
+    if suf.sum() < 4 or (fill & ~suf).sum() < 4: return None
+    masks = [fill & ~suf, suf]
     P = []; C = []
     for seg, f, m in zip(segs, fl, masks):
         ys, xs = np.nonzero(m); b0 = (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1); best = None
@@ -402,14 +413,20 @@ def fit_multi(font, text, t, c, alpha, fill):
                             v = iou(raster(Pp, W, H) >= 0.5, m)
                             if not best or v > best[0]: best = (v, skew, track, box)
         Pp, Cc = place(f, seg, best[1], best[2], best[3]); P += Pp; C += Cc
-    s = iou(raster(P, W, H) >= 0.5, fill)
+    s = iou(raster(P, W, H) >= 0.5, fill); wg = 0
+    Q = [[(x * 4, y * 4) for x, y in p] for p in P]
+    f4 = raster(Q, W * 4, H * 4, 2) >= 0.5
+    for g in (-0.25, -0.5, -0.75, -1.0):                    # traits plus fins (police plus grasse que le pinceau du jeu)
+        m = ~dilate(~f4, -g * 4)
+        v = iou(m.reshape(H, 4, W, 4).mean((1, 3)) >= 0.5, fill)
+        if v > s + 0.01: s, wg = v, g
     dark = alpha & ~fill
     bs = (iou(fill, alpha), 0, 0, 0)
     if dark.sum() >= 3:
         for ro in (0, 0.5, 1.0, 1.5):
             for dx in range(0, 3):
                 for dy in range(0, 3):
-                    v = iou(effects(P, W, H, ro, dx, dy), alpha)
+                    v = iou(effects(P, W, H, ro, dx, dy, wg), alpha)
                     if v > bs[0] + 1e-9: bs = (v, ro, dx, dy)
     shadow = tuple(int(round(v)) for v in np.median(c[dark], 0)) if dark.any() else (0, 0, 0)
     stp = (t & 0x8000) != 0
@@ -425,7 +442,7 @@ def fit_multi(font, text, t, c, alpha, fill):
         R0 = [np.array(r, float) for r in rows]
         rows = [tuple(int(round(v)) for v in (R0[max(0, j - 1)] + 2 * R0[j] + R0[min(H - 1, j + 1)]) / 4) for j in range(H)]
     return dict(score=s, ombre_score=bs[0], skew=0, track=0, box=None, contours=C, orad=bs[1], sdx=bs[2], sdy=bs[3],
-                shadow=shadow, rows=rows, stp_f=stp_f, stp_s=stp_s, wg=0)
+                shadow=shadow, rows=rows, stp_f=stp_f, stp_s=stp_s, wg=wg)
 
 
 def c15(c, stp=False):
