@@ -7,58 +7,24 @@
   const S = { disc: null, file: null, models: {}, slots: {}, cur: null, tool: 'brush', hist: [] };
   const log = (t) => { $('#log').textContent += t + '\n'; $('#log').scrollTop = 1e9; };
 
-  // ---------- open disc
-  const drop = $('#drop');
-  drop.onclick = () => $('#file').click();
-  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('hov'); };
-  drop.ondragleave = () => drop.classList.remove('hov');
-  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('hov'); if (e.dataTransfer.files[0]) openFile(e.dataTransfer.files[0]); };
-  $('#file').onchange = (e) => e.target.files[0] && openFile(e.target.files[0]);
-  $('#file2').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) openFile(f); };
-  const _P = {};
-  async function remixPatch(us) { // CB2D delta, gzip + base64 in patches.js (us: the USA version's one)
-    const k = us ? 'REMIX_US' : 'REMIX';
-    if (!_P[k]) { const b = Uint8Array.from(atob(window[k].delta), (c) => c.charCodeAt(0));
-      _P[k] = new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()); }
-    return _P[k];
-  }
-  const u32 = (P, o) => (P[o] | (P[o + 1] << 8) | (P[o + 2] << 16) | (P[o + 3] << 24)) >>> 0;
-  function remixLoc(exe) { // Remix extras (competition textures of Gray / Snowman), null on a non-Remix exe
-    const o = 0x800 + 0x8004f900 - 0x80010000, bcd = (b) => (b >> 4) * 10 + (b & 15);
-    const L = ['gray', 'snow', 'eg', 'es'].reduce((m, k, i) => { const p = o + i * 8; const lba = (bcd(exe[p]) * 60 + bcd(exe[p + 1])) * 75 + bcd(exe[p + 2]) - 150; const size = exe[p + 4] | (exe[p + 5] << 8) | (exe[p + 6] << 16); m[k] = { lba, size }; return m; }, {});
-    return L.eg.size ? L : null;
-  }
-  async function openFile(f) {
+  // ---------- the disc (chosen by the assistant, wizard.js): identified by ident.js, then used by every tool
+  const { remixPatch, remixLoc } = CB2Id, _P = {};
+  async function useDisc(info) { // info: CB2Id.identify(...) of a Cool Boarders 2 disc
     $('#log').textContent = '';
     try {
-      log(t('opening', f.name, (f.size / 1048576).toFixed(0)));
-      const read = async (a, b) => new Uint8Array(await f.slice(a, b).arrayBuffer());
-      const d = await Disc.open(read, f.size, f.name);
-      if (!d.files['/DATA/CHR/FR/1P/FRM1.PMD']) throw new Error(t('notCB2'));
-      S.disc = d; S.file = f; if (window.CB2Music) CB2Music.setDisc(d, f.name); S.slots = {}; S.models = {}; S.cur = null; S.hist = []; S.patchedName = null;
-      log(t('discOK', d.kind.toUpperCase(), Object.keys(d.files).length));
-      if (d.kind === 'iso') log(t('isoNote'));
-      // Remix extras (competition textures of Gray / Snowman)
-      S.state = 'other'; S.cfgOnDisc = null;
-      try {
-        S.cfgOnDisc = await d.readConfig();
-        if (S.cfgOnDisc) { S.state = 'remix'; S.loc = remixLoc(await d.readFile('/SCES_009.92')); throw 0; }
-        const exeName = await d.bootExe(), exe = await d.readFile(exeName);
-        if (exeName === '/SCUS_943.58') { // USA version
-          const P = await remixPatch(true), o = 0x800 + 0x8004f538 - 0x80010000;
-          S.loc = null; S.state = (exe[o] | exe[o + 1] | exe[o + 2] | exe[o + 3]) ? 'remix-us' : exe.length === u32(P, 12) && d.crc32(exe) === u32(P, 8) ? 'original-us' : 'other';
-        } else { S.loc = remixLoc(exe);
-          if (S.loc) S.state = 'remix';
-          else { const P = await remixPatch(); if (exe.length === u32(P, 12) && d.crc32(exe) === u32(P, 8)) S.state = 'original'; } }
-      } catch (e) { if (e !== 0) S.loc = null; }
+      const d = info.disc, f = info.file;
+      S.disc = d; S.file = f; S.info = info; if (window.CB2Music) CB2Music.setDisc(d, f.name); S.slots = {}; S.models = {}; S.cur = null; S.hist = []; S.patchedName = null;
+      S.state = info.state || 'other'; S.cfgOnDisc = info.cfg || null; S.loc = info.loc || null;
       try { S.chr = await d.readFile('/TITLE/CHR.DAT'); S.menu = MenuSkin.scan(S.chr); } catch (e) { S.chr = null; }
       S.menuMaps = {};
       $('#discname').textContent = f.name; discState();
-      $('#drop').style.display = 'none'; $('#discline').style.display = 'flex';
+      $('#discline').style.display = 'flex';
       BD.init(); showTab();
       buildList(); initGL(); await selectSlot(RIDERS[0], RIDERS[0].slots[0]);
     } catch (e) { log(t('error', e.message)); console.error(e); }
   }
+  // the USA disc whose music goes on the European one (a .chd with its CD audio, base disc in .chd too), or null
+  function setUS(info) { S.us = info ? info.disc : null; S.usFile = info ? info.file : null; patchState(); }
 
   // ---------- in-page dialogs
   function dialog(title, body, buttons) { // buttons: [[label, value, primary?]] -> Promise(value | null)
@@ -210,6 +176,7 @@
   function dl(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
 
   // ---------- skin files: only the painted texels are stored (never the game's own pixels)
+  $('#skinPC').onclick = () => $('#saveSkin').click();   // the PC port reads the same .cb2skin.json (customcostumes/)
   $('#saveSkin').onclick = async () => {
     if (!S.cur.dirty) return say(t('noEdit'));
     let prev = ''; try { prev = localStorage.getItem('cb2author') || ''; } catch (e) {}
@@ -374,7 +341,7 @@
       const base = S.file.name.replace(/\.(chd|bin|img|iso)$/i, '');
       const name = d.kind === 'bin' ? S.file.name : base + (withRemix ? ' (Remix v' + window.REMIX_MODS.version + ')' : '') + t('skinsSuffix') + (d.kind === 'iso' ? '.iso' : '.chd');
       dl(blob, name); L(t('downloading', name, (blob.size / 1048576).toFixed(0)));
-    } catch (e) { L(t('error', e.message)); console.error(e); }
+    } catch (e) { L(lowMemory(e) ? t('noMemory') : t('error', e.message)); console.error(e); }
   };
 
   // ---------- board designer
@@ -527,6 +494,24 @@
       },
     };
     $('#bEx').onchange = (e) => { const k = e.target.value; e.target.value = ''; if (!EX[k]) return; endPlace(false); const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); EX[k](x); hist.push(img.slice()); img = new Uint8ClampedArray(x.getImageData(0, 0, W, H).data); draw(); };
+    // board for the PC port (customboards/ next to cb2native.exe): 128 x 64 PNG as drawn, name and style in tEXt chunks
+    function pngText(png, kv) {
+      const crc = (u8) => { let c = ~0; for (const x of u8) { c ^= x; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
+      const latin1 = (str) => Uint8Array.from([...str].map((ch) => (ch.charCodeAt(0) < 256 ? ch.charCodeAt(0) : 63)));
+      const chunks = Object.entries(kv).map(([k, v]) => { const d = new Uint8Array([...latin1(k), 0, ...latin1(v)]), c = new Uint8Array(12 + d.length), dv = new DataView(c.buffer);
+        dv.setUint32(0, d.length); c.set([116, 69, 88, 116], 4); c.set(d, 8); dv.setUint32(8 + d.length, crc(c.subarray(4, 8 + d.length))); return c; });
+      const at = 33, out = new Uint8Array(png.length + chunks.reduce((n, c) => n + c.length, 0));   // after the signature and IHDR
+      out.set(png.subarray(0, at)); let o = at; for (const c of chunks) { out.set(c, o); o += c.length; } out.set(png.subarray(at), o);
+      return out;
+    }
+    $('#bPC').onclick = async () => {
+      endPlace(true);
+      const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(new ImageData(img.slice(), W, H), 0, 0);
+      const name = $('#bName').value.trim() || t('bNameDef'), style = Board.STYLES[+$('#bStyle').value] || Board.STYLES[0];
+      const png = new Uint8Array(await (await new Promise((r) => c.toBlob(r, 'image/png'))).arrayBuffer());
+      const file = name.replace(/[^\w\- ]+/g, '_') + '.cb2board.png';
+      dl(new Blob([pngText(png, { cb2name: name, cb2style: style })], { type: 'image/png' }), file); $('#bPCInfo').textContent = t('pcBoardSaved', file);
+    };
     $('#bExport').onclick = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(new ImageData(img, W, H), 0, 0); c.toBlob((b) => dl(b, 'planche.png')); };
     $('#bSave').onclick = () => {
       endPlace(true);
@@ -541,18 +526,6 @@
   // ---------- soundtrack of the USA version (the player's own CD): European BGM n -> USA track (menus identical,
   // the rest one track later from BGM 13: see docs/pal_vs_usa.md of cb2-decomp)
   const US_MUSIC = {}; for (let k = 2; k <= 20; k++) US_MUSIC[k] = k <= 12 ? k : k + 1;
-  $('#usFile').onchange = async (e) => {
-    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-    $('#usInfo').textContent = t('usReading');
-    try {
-      const read = async (a, b) => new Uint8Array(await f.slice(a, b).arrayBuffer());
-      const u = await Disc.open(read, f.size, f.name);
-      if (u.kind !== 'chd' || !u.files['/SCUS_943.58'] || !u.files['/CDDA/BGMT.DA']) throw new Error(t('usNotUS'));
-      if (S.disc && S.disc.kind !== 'chd') throw new Error(t('usNeedChd'));
-      S.us = u; S.usFile = f; $('#usInfo').textContent = t('usOK', f.name);
-    } catch (err) { S.us = null; $('#usInfo').textContent = t('error', err.message); }
-    patchState();
-  };
   function discState() {
     const p = $('#discstate'); if (!S.disc) return;
     p.className = 'pill ' + (S.state === 'other' ? 'warn' : 'ok');
@@ -563,10 +536,9 @@
   }
   function patchState() {
     const isUS = S.state === 'original-us', wantUS = $('#usMus').checked && !isUS;
-    $('#usPick').hidden = !wantUS;
     $('#patchGo').disabled = !S.disc || S.patching || !(S.state === 'original' || isUS) || (wantUS && !S.us);
     if (S.patching || S.patchedName) return;
-    $('#patchStatus').textContent = !S.disc ? '' : S.cfgOnDisc ? t('patchAlreadyCfg', S.cfgOnDisc) : S.state === 'remix' || S.state === 'remix-us' ? t('patchAlready') : S.state === 'other' ? t('patchSource') : isUS ? '' : t('patchNeed');
+    $('#patchStatus').textContent = !S.disc ? '' : S.cfgOnDisc ? t('patchAlreadyCfg', S.cfgOnDisc) : S.state === 'remix' || S.state === 'remix-us' ? t('patchAlready') : S.state === 'other' ? t('patchSource') : '';
   }
   // ---------- mods, configuration code, ready-to-wear outfits
   const MODS = Seed.IDS.filter((m) => m !== 'lift' && m !== 'sign'), PRESETS = { all: MODS, earn: MODS.filter((m) => m !== 'unlock' && m !== 'special'), none: [] };
@@ -648,6 +620,8 @@
     }
     return sec;
   }
+  // the browser ran out of memory (phones, tablets: a 300 to 700 MB disc), or lost access to the file
+  const lowMemory = (e) => e instanceof RangeError || /memory|allocation|array buffer|quota/i.test(String(e && e.message)) || (e && (e.name === 'NotReadableError' || e.name === 'QuotaExceededError'));
   $('#patchGo').onclick = async () => {
     const st = (x) => ($('#patchStatus').textContent = x); S.patching = true; S.patchedName = null; patchState();
     try {
@@ -655,14 +629,15 @@
       const isUS = S.state === 'original-us', withUS = !isUS && S.cfg.usMusic && S.us, code = Seed.encode(S.cfg);
       let mods;
       if (isUS) mods = await d.applyDelta(await remixPatch(true), (x) => st(t('patchApplying') + ' ' + x));
-      else { mods = await configuredSectors(d, { mods: S.cfg.mods, skins: S.cfg.skins }, st); await d.markConfig(mods, code); }
+      else { mods = await configuredSectors(d, { mods: S.cfg.mods, skins: S.cfg.skins, slots: S.target === 'psx' ? Object.values(S.slots).filter((y) => y.dirty) : [] }, st); await d.markConfig(mods, code); }
       st(t('assembling'));
       const r = withUS ? await d.composeSoundtrack(S.us, mods, US_MUSIC, (x) => st(t('assembling') + ' ' + x)) : await d.build(mods, (x) => st(t('assembling') + ' ' + x));
       const blob = new Blob(r.parts.map((p) => (p instanceof Uint8Array ? p : (p.f ? S.usFile : S.file).slice(p.a, p.b))));
       const base = S.file.name.replace(/\.(chd|iso)$/i, '').replace(/ \(Remix[^)]*\)$/, ''), ext = d.kind === 'iso' ? '.iso' : '.chd';
       const name = d.kind === 'bin' ? S.file.name : base + (isUS ? ' (Remix US v' + window.REMIX_MODS.version + ')' + ext : ' (Remix v' + window.REMIX_MODS.version + ')' + ext);
       dl(blob, name); S.patchedName = name; st(t('patchDone', name) + (isUS ? '' : '\n' + t('cfgCode') + ' : ' + code));
-    } catch (e) { st(e.code === 'source' ? t('patchSource') : t('error', e.message)); console.error(e); }
+      document.dispatchEvent(new CustomEvent('cb2:patched', { detail: { name, code: isUS ? null : code } }));
+    } catch (e) { st(e.code === 'source' ? t('patchSource') : lowMemory(e) ? t('noMemory') : t('error', e.message)); console.error(e); }
     S.patching = false; $('#patchGo').disabled = false;
   };
 
@@ -694,15 +669,15 @@
   });
   I18N.apply();
 
-  // ---------- tabs
-  S.tab = 'patch';
+  // ---------- tools (skins, boards, music, progress) under the assistant: none open until picked
+  S.tab = null;
   function showTab() {
     document.querySelectorAll('.tabs .tab').forEach((x) => { x.classList.toggle('on', x.dataset.tab === S.tab); x.setAttribute('aria-selected', x.dataset.tab === S.tab); });
-    for (const id of ['patch', 'work', 'boards', 'music', 'prog']) $('#' + id).classList.toggle('show', (!!S.disc || id === 'prog') && (id === 'work' ? 'skins' : id) === S.tab);
-    $('#needdisc').style.display = S.disc || S.tab === 'prog' ? 'none' : 'block';
-    if (S.tab === 'skins' && S.cur) setTimeout(() => window.dispatchEvent(new Event('resize')), 0);
+    for (const id of ['music', 'prog']) $('#' + id).classList.toggle('show', (!!S.disc || id === 'prog') && id === S.tab);
+    $('#needdisc').style.display = S.tab && !S.disc && S.tab !== 'prog' ? 'block' : 'none';
     patchState();
   }
-  document.querySelectorAll('.tabs .tab').forEach((b) => (b.onclick = () => { S.tab = b.dataset.tab; showTab(); }));
+  document.querySelectorAll('.tabs .tab').forEach((b) => (b.onclick = () => { S.tab = S.tab === b.dataset.tab ? null : b.dataset.tab; showTab(); }));
   showTab();
+  window.CB2App = { S, useDisc, setUS, renderMods, patchState, discState, cfgChanged, MODS };
 })();

@@ -98,7 +98,7 @@
     const h = document.createElement('h4'); h.textContent = tr('settings'); s.appendChild(h);
     const t2 = document.createElement('table'); t2.className = 'ptab'; const tb2 = t2.createTBody();
     TABS.forEach(([tab, lines]) => lines.forEach(([bit, name], i) => { const r = tb2.insertRow(); r.insertCell().textContent = i ? '' : tab; r.insertCell().textContent = name;
-      const on = bit === 32 ? !(st.riders & 0x8000) : ((st.flags >>> bit) & 1) ^ (((INV >>> bit) & 1) ? 1 : 0) ? false : true;   // 32: the title's signature (bit 15 of 0x80057440, v84) const c = r.insertCell(); c.textContent = on ? tr('on') : tr('off'); c.className = on ? 'ok' : ''; }));
+      const on = bit === 32 ? !(st.riders & 0x8000) : ((st.flags >>> bit) & 1) ^ (((INV >>> bit) & 1) ? 1 : 0) ? false : true;   /* 32: the title's signature (bit 15 of 0x80057440, v84) */ const c = r.insertCell(); c.textContent = on ? tr('on') : tr('off'); c.className = on ? 'ok' : ''; }));
     s.appendChild(t2);
   }
   let last = null;
