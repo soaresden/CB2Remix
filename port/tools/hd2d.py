@@ -16,11 +16,10 @@ from ttf import Font
 NL = chr(10)
 ICI = os.path.dirname(os.path.abspath(__file__))
 POL = os.path.join(ICI, '..', 'polices')
-FONTS = {'changa': 'ChangaOne-Italic.ttf', 'marker': 'PermanentMarker-Regular.ttf', 'tinos': 'Tinos-Bold.ttf'}
+FONTS = {'changa': 'ChangaOne-Italic.ttf', 'marker': 'PermanentMarker-Regular.ttf', 'tinos': 'Tinos-Bold.ttf', 'anton': 'Anton-Regular.ttf'}
 
 # (texte, police, endroit dans la mémoire vidéo : page x, page y, profondeur, palette x, palette y, u0, v0, largeur,
 #  hauteur ; empreinte attendue, ou None : toutes les variantes trouvées à cet endroit dont le texte s'ajuste)
-# (TOTAL, SECT1..3 : étiquettes de 24 x 8 texels, illisibles une fois redessinées : laissées d'origine)
 CATALOGUE = [
     ('FREE STYLE', 'changa', (512, 256, 0, 768, 451, 0, 0, 128, 24), None),
     ('HALFPIPE', 'changa', (512, 0, 0, 768, 452, 0, 176, 112, 24), None),
@@ -144,7 +143,7 @@ CATALOGUE += [
     ('GRAB', 'marker', (320, 0, 0, 944, 466, 80, 120, 40, 16), None),
     ('DISTANCE', 'marker', (320, 0, 0, 944, 466, 120, 120, 40, 16), None),
     ('LANDING', 'marker', (320, 0, 0, 944, 466, 160, 120, 40, 16), None),
-    # ('Pts' jaune : le dégradé redessiné sort terne, laissé d'origine)
+    ('Pts', 'marker', (320, 256, 0, 976, 465, 240, 144, 16, 12), None),
     ('pts', 'marker', (320, 0, 0, 896, 465, 232, 24, 24, 12), None),
 ]
 CATALOGUE += [(str(k), 'changa', (384, 256, 0, 800, 460, 128 + 12 * k, 176, 12, 16), ATLAS) for k in range(10)]
@@ -154,9 +153,12 @@ CATALOGUE += [('km/h', 'changa', (320, 256, 0, 784, 460, 168, 144, 24, 16), None
               ('TIME', 'changa', (384, 256, 0, 848, 460, 80, 48, 32, 12), None)]
 CATALOGUE += [(t, 'changa', (320, 256, 0, 864, 460, 24 * k, 232, 25, 24), ATLAS)
               for k, t in enumerate(['1st', '2nd', '3rd', '4TH', '5TH', '6TH', '7TH', '8TH'])]
+# étiquettes du chrono (24 x 8 texels, lettres étroites et grasses : Anton)
+CATALOGUE += [(t, 'anton', (384, 256, 0, 960, 460, u, v, 24, 8), None)
+              for t, u, v in [('TOTAL', 168, 36), ('SECT1', 168, 44), ('SECT2', 168, 52), ('SECT3', 112, 52)]]
 # petite police manuscrite (planche ASCII 16 x 8 x 12, à partir de l'espace) : chiffres, ponctuation utile, majuscules
 CATALOGUE += [(ch, 'marker', (320, 256, 0, 992, 460, (ord(ch) % 16) * 8, (ord(ch) - 32) // 16 * 12, 8, 12), ATLAS)
-              for ch in '0123456789:.-/!?' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']
+              for ch in '123456789:.-/!?' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']   # (le 0 de Permanent Marker fait une goutte : laissé d'origine)
 
 F = ['x', 'y', 'w', 'h', 'px', 'py', 'dp', 'cx', 'cy', 'u0', 'v0', 'u1', 'v1', 'kind', 'semi', 'raw', 'r', 'g', 'b']
 
@@ -294,24 +296,21 @@ def effects(P, W, H, ro, dx, dy, wg=0):
 
 
 def split_fill(c, alpha):
-    """remplissage = pixels de la couleur de l'intérieur de leur ligne ; le bord d'une autre couleur (contour rouge,
-    ombre sombre) n'en fait pas partie. Intérieur : pixels dont les 8 voisins sont opaques."""
-    H, W = alpha.shape
-    a = np.pad(alpha, 1)
-    inner = alpha.copy()
-    for dy in (-1, 0, 1):
-        for dx in (-1, 0, 1):
-            inner &= a[1 + dy:1 + dy + H, 1 + dx:1 + dx + W]
-    if inner.sum() < 4:                                       # traits trop fins : ancienne règle (canal le plus fort)
-        return alpha & (c.max(-1) > 8.5)
-    glob = np.median(c[inner], 0)
-    ref = np.zeros((H, 3))
-    for j in range(H):
-        ref[j] = np.median(c[j][inner[j]], 0) if inner[j].sum() >= 2 else glob
-    d = np.abs(c - ref[:, None, :]).max(-1)
-    fill = alpha & (inner | (d <= 6))
-    if fill.sum() < 0.25 * alpha.sum(): return alpha & (c.max(-1) > 8.5)
-    return fill
+    """remplissage = pixels clairs ; le contour / l'ombre (sombres, même rouges : luminance) n'en font pas partie.
+    Seuil d'Otsu sur la luminance des pixels opaques ; s'il n'y a pas deux groupes nets : canal le plus fort > 8,5."""
+    old = alpha & (c.max(-1) > 8.5)
+    lum = c @ np.array([0.30, 0.59, 0.11])
+    v = np.sort(lum[alpha])
+    if len(v) < 8: return old
+    best = None
+    for k in range(1, len(v)):
+        if v[k] == v[k - 1]: continue
+        a, b = v[:k], v[k:]
+        w = len(a) * len(b) * (a.mean() - b.mean()) ** 2
+        if not best or w > best[0]: best = (w, (v[k - 1] + v[k]) / 2, a.mean(), b.mean())
+    if not best or best[3] < 2 * max(best[2], 0.5): return old
+    fill = alpha & (lum > best[1])
+    return fill if fill.sum() >= 4 else old
 
 
 def fit(font, text, t):
