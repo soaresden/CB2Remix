@@ -8,7 +8,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-Settings cfg = { 0, 0, 0, 10, 0, 1, 1, 1, 1, 0, 1 };
+Settings cfg = { 0, 0, 0, 10, 0, 1, 1, 1, 1, 0, 1, 0, 0 };
 int menu_open, menu_tab, menu_cursor;
 static int remix;
 
@@ -95,6 +95,8 @@ int menu_lines(MenuLine *out) {
         snprintf(out[n].label, 64, "Perspective des textures"); snprintf(out[n++].value, 40, "%s", cfg.persp ? "corrigée" : "d'origine (gondole)");
         snprintf(out[n].label, 64, "Textes redessinés (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.hd2d ? "oui (vectoriels)" : "non (pixels)");
         snprintf(out[n].label, 64, "Textures (en x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.hdtex ? "lissées (essai)" : "d'origine (pixels)");
+        snprintf(out[n].label, 64, "Neige poudreuse (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.snow ? "oui" : "non (texture d'origine)");
+        snprintf(out[n].label, 64, "Éclairage réaliste (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.light ? "oui (occlusion, brume)" : "non");
         snprintf(out[n].label, 64, "Images par seconde"); snprintf(out[n++].value, 40, "%s", cfg.interp ? "fluides (interpolées)" : "d'origine (25 en course)");
         snprintf(out[n].label, 64, "Taille de la fenêtre"); snprintf(out[n++].value, 40, "%s", SCALE[cfg.scale]);
     } else {
@@ -124,8 +126,10 @@ int menu_input(int k) {           /* renvoie 1 si un réglage d'affichage a chan
             case 5: cfg.persp ^= 1; break;
             case 6: cfg.hd2d ^= 1; break;
             case 7: cfg.hdtex ^= 1; break;
-            case 8: cfg.interp ^= 1; break;
-            case 9: cfg.scale = (cfg.scale + 4 + d) % 4; break;
+            case 8: cfg.snow ^= 1; break;
+            case 9: cfg.light ^= 1; break;
+            case 10: cfg.interp ^= 1; break;
+            case 11: cfg.scale = (cfg.scale + 4 + d) % 4; break;
             }
             changed = 1;
         } else {
@@ -156,6 +160,8 @@ void settings_load(const char *dir) {
         else if (!strcmp(k, "interpolation")) cfg.interp = !!v;
         else if (!strcmp(k, "textures_hd")) cfg.hdtex = !!v;
         else if (!strcmp(k, "textes_redessines")) cfg.hd2d = !!v;
+        else if (!strcmp(k, "neige_poudreuse")) cfg.snow = !!v;
+        else if (!strcmp(k, "eclairage_realiste")) cfg.light = !!v;
         else if (!strcmp(k, "resolution")) cfg.res = v >= 1 && v <= 4 ? v - 1 : 1;
     }
     fclose(f);
@@ -163,6 +169,6 @@ void settings_load(const char *dir) {
 void settings_save(void) {
     if (!ini_path[0]) return;
     FILE *f = fopen(ini_path, "w"); if (!f) return;
-    fprintf(f, "plein_ecran=%d\nformat=%d\nlissage=%d\nvolume=%d\ntaille=%d\nresolution=%d\nsous_pixel=%d\nperspective=%d\ninterpolation=%d\ntextures_hd=%d\ntextes_redessines=%d\n", cfg.fullscreen, cfg.aspect, cfg.smooth, cfg.volume, cfg.scale, cfg.res + 1, cfg.subpix, cfg.persp, cfg.interp, cfg.hdtex, cfg.hd2d);
+    fprintf(f, "plein_ecran=%d\nformat=%d\nlissage=%d\nvolume=%d\ntaille=%d\nresolution=%d\nsous_pixel=%d\nperspective=%d\ninterpolation=%d\ntextures_hd=%d\ntextes_redessines=%d\nneige_poudreuse=%d\neclairage_realiste=%d\n", cfg.fullscreen, cfg.aspect, cfg.smooth, cfg.volume, cfg.scale, cfg.res + 1, cfg.subpix, cfg.persp, cfg.interp, cfg.hdtex, cfg.hd2d, cfg.snow, cfg.light);
     fclose(f);
 }

@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdio.h>
 #include "hd2d.h"
+#include "fx.h"
 
 static u16 vram_buf[1024 * 512];
 u16 *gpu_vram = vram_buf;
@@ -159,7 +160,7 @@ static inline int shade(const RState *s, int dx, int dy, int r, int g, int b, in
 
 /* ------------------------------------------------------------------ primitives (triangles et rectangles) */
 #define FP 256                        /* sommets des polygones en 1/256 de pixel */
-typedef struct { int x, y, r, g, b, u, v; int fx, fy; float z; u32 id; } Vtx;   /* x, y entiers ; fx, fy en 1/FP ; z profondeur (0 : inconnue) ; id : identité du sommet (0 : aucune) */
+typedef struct { int x, y, r, g, b, u, v; int fx, fy; float z; u32 id; FxV fe; } Vtx;   /* x, y entiers ; fx, fy en 1/FP ; z profondeur (0 : inconnue) ; id : identité du sommet (0 : aucune) ; fe : pour les effets (fx.c) */
 int gpu_subpixel = 1, gpu_perspective = 1;
 u32 gpu_flips;                    /* changements de l'image affichée (images réellement dessinées par le jeu) */
 typedef struct {
@@ -171,6 +172,7 @@ typedef struct {
     int w, h, flipx, flipy, col;      /* rectangle : v[0] = coin, couleur, UV ; remplissage : col */
     int hd, htu0, htv0, hntu, hntv;   /* textures HD : hd_ptr[hd - 1 ...] = tuiles agrandies (0 : aucune) */
     const u16 *rep; int ru0, rv0, rw, rh;   /* élément redessiné (textes) : image HF fois plus fine de l'élément */
+    int mat;                          /* matière pour les effets (fx.c) : 1 neige */
 } Prim;
 
 /* ------------------------------------------------------------------ textures HD (contours « vectorisés »)
@@ -432,6 +434,8 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
                  (x0 - x2) * (py - y2) - (y0 - y2) * (px - x2),
                  (x1 - x0) * (py - y0) - (y1 - y0) * (px - x0) };
     double inv = 1.0 / (double)(w[0] + w[1] + w[2]);   /* = aire (constante) */
+    FxG *G = S > 1 ? fx_cur : 0; FxTri ft; int fxi = 0;   /* effets : tampon d'informations de la cible (fx.c), */
+    const s64 w0[3] = { w[0], w[1], w[2] };              /* préparé au premier pixel de ce cœur */
     double at[6][3]; int na = 0;
     if (gouraud) for (int k = 0; k < 3; k++) {
         double a0 = k == 0 ? p0->r : k == 1 ? p0->g : p0->b, a1 = k == 0 ? p1->r : k == 1 ? p1->g : p1->b, a2 = k == 0 ? p2->r : k == 1 ? p2->g : p2->b;
@@ -481,7 +485,13 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
                     } else if (textured) { u = (int)val[ia_u]; v = (int)val[ia_u + 1]; if (hd) got = hd_tex(p, val[ia_u], val[ia_u + 1], &tx); }
                     if (textured && !got) tx = texel(s, u, v);
                     u16 c; int sm;
-                    if (shade_t(s, nx, ny, r, g, b, tx, textured, raw, semi, dth, &c, &sm)) plot(s, d, c, sm);
+                    if (shade_t(s, p->mat ? X : nx, p->mat ? Y : ny, r, g, b, tx, textured, raw, semi, dth, &c, &sm)) {
+                        plot(s, d, c, sm);
+                        if (G) {
+                            if (!fxi) { const float zz[3] = { p0->z, p1->z, p2->z }; const FxV *fe[3] = { &p0->fe, &p1->fe, &p2->fe }; fx_tri_begin(&ft, zz, fe, p->mat, w0, A, B, inv, S); fx_defer(&ft, t, X1, Y1, X2, Y2); fxi = 1; }
+                            fx_px(G, &ft, (size_t)Y * stride + X, X - X1, Y - Y1, sm);
+                        }
+                    }
                     for (int k = 0; k < na; k++) val[k] += at[k][1];
                     if (++sub == S) { sub = 0; nx++; }
                 }
@@ -494,7 +504,7 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
 
 /* Rectangle (sprite) : chaque pixel d'origine devient un bloc S x S (même texel). */
 static void rect_target(u16 *buf, int stride, int S, const Prim *p, int t, int N) {
-    const RState *s = &p->st; const Vtx *o = &p->v[0];
+    const RState *s = &p->st; const Vtx *o = &p->v[0]; FxG *G = S > 1 ? fx_cur : 0;
     int nx1 = o->x, nx2 = o->x + p->w - 1, ny1 = o->y, ny2 = o->y + p->h - 1;
     if (nx1 < s->cx1) nx1 = s->cx1; if (nx2 > s->cx2) nx2 = s->cx2; if (ny1 < s->cy1) ny1 = s->cy1; if (ny2 > s->cy2) ny2 = s->cy2;
     if (nx1 > nx2 || ny1 > ny2) return;
@@ -510,7 +520,7 @@ static void rect_target(u16 *buf, int stride, int S, const Prim *p, int t, int N
                     double fu = p->flipx ? uu + 1 - (a + 0.5) / S : uu + (a + 0.5) / S;
                     u16 tx, c; int sm;
                     if (!hd_tex(p, fu, fv, &tx)) tx = texel(s, uu, vv);
-                    if (shade_t(s, nx, ny, o->r, o->g, o->b, tx, 1, p->raw, p->semi, 0, &c, &sm)) plot(s, d, c, sm);
+                    if (shade_t(s, nx, ny, o->r, o->g, o->b, tx, 1, p->raw, p->semi, 0, &c, &sm)) { plot(s, d, c, sm); if (G && !sm) fx_clr(G, d - buf, 1); }
                 }
             }
         }
@@ -525,19 +535,20 @@ static void rect_target(u16 *buf, int stride, int S, const Prim *p, int t, int N
             u16 c; int sm;
             if (!shade(s, nx, ny, o->r, o->g, o->b, uu, vv, p->textured, p->raw, p->semi, p->dth, &c, &sm)) continue;
             for (int i = 0; i < S; i++) plot(s, d + i, c, sm);
+            if (G && !sm) fx_clr(G, d - buf, S);
         }
     }
 }
 
 /* Remplissage (commande 02h) : ignore zone de dessin et masque ; coordonnées repliées sur la mémoire vidéo. */
 static void fill_target(u16 *buf, int stride, int S, const Prim *p, int t, int N) {
-    int x = p->v[0].x, y = p->v[0].y; u16 col = (u16)p->col;
+    int x = p->v[0].x, y = p->v[0].y; u16 col = (u16)p->col; FxG *G = S > 1 ? fx_cur : 0;
     for (int j = 0; j < p->h; j++) {
         int ny = (y + j) & 511;
         for (int b = 0; b < S; b++) {
             int Y = ny * S + b; if (!OWN(Y)) continue;
             u16 *row = buf + (size_t)Y * stride;
-            for (int i = 0; i < p->w; i++) { int nx = (x + i) & 1023; for (int a = 0; a < S; a++) row[nx * S + a] = col; }
+            for (int i = 0; i < p->w; i++) { int nx = (x + i) & 1023; for (int a = 0; a < S; a++) row[nx * S + a] = col; if (G) fx_clr(G, (size_t)Y * stride + nx * S, S); }
         }
     }
 }
@@ -555,7 +566,7 @@ static Prim *batch; static int nbatch, batch_cap;
 static int nthreads = 1;
 static const Prim *run_list; static int run_n; static u16 *run_buf;
 
-static void run_part(int t, int N) { for (int i = 0; i < run_n; i++) draw_prim(run_buf, HSTRIDE, gpu_scale, &run_list[i], t, N); }
+static void run_part(int t, int N) { for (int i = 0; i < run_n; i++) draw_prim(run_buf, HSTRIDE, gpu_scale, &run_list[i], t, N); if (fx_cur) fx_resolve(t, N); }
 static void (*volatile job)(int t, int N) = run_part;
 
 #ifdef _WIN32
@@ -601,8 +612,11 @@ static void render_list(Prim *list, int n, u16 *buf) {
     if ((gpu_hdtex || gpu_hd2d) && gpu_scale > 1) { hd_prepass(list, n); if (hd_nb) run_job(hd_build_part); }
     else for (int i = 0; i < n; i++) { list[i].hd = 0; list[i].rep = 0; }
     run_list = list; run_n = n; run_buf = buf;
+    fx_begin(buf, gpu_scale);
     run_job(run_part);
+    fx_end();
 }
+void gpu_parallel(void (*f)(int, int)) { threads_start(); run_job(f); }
 
 /* dessine le lot en attente dans la mémoire agrandie */
 void gpu_flush(void) {
@@ -930,11 +944,19 @@ static void tri(Vtx v0, Vtx v1, Vtx v2, int gouraud, int textured, int raw, int 
     p.dth = dither && (gouraud || (textured && !raw));
     p.persp = textured && gpu_perspective && v0.z > 0 && v1.z > 0 && v2.z > 0;
     rstate(&p.st);
+    p.mat = 0;
+    if (fx_snow && gpu_scale > 1) {                   /* effets : la neige est reconnue à ses texels et ses couleurs */
+        FxPoly f = { textured, raw, semi, gouraud, pg_x, pg_y, pg_depth, clut_x, clut_y, (int)(tw_mask_x | tw_mask_y) };
+        f.has3d = 1;
+        for (int i = 0; i < 3; i++) { const Vtx *q = &p.v[i]; f.u[i] = q->u; f.v[i] = q->v; f.r[i] = q->r; f.g[i] = q->g; f.b[i] = q->b; if (!(q->z > 0 && q->fe.ok)) f.has3d = 0; }
+        p.mat = fx_classify(&f);
+        if (p.mat) fx_fix(&p.v[0].fe, &p.v[1].fe, &p.v[2].fe, gpu_flips);
+    }
     submit(&p);
 }
 
 static inline int sx11(u32 v) { return ((s32)(v << 21)) >> 21; }
-static void vtx_xy(Vtx *v, u32 w) { v->x = sx11(w) + off_x; v->y = sx11(w >> 16) + off_y; v->fx = v->x * FP; v->fy = v->y * FP; v->z = 0; v->id = 0; }
+static void vtx_xy(Vtx *v, u32 w) { v->x = sx11(w) + off_x; v->y = sx11(w >> 16) + off_y; v->fx = v->x * FP; v->fy = v->y * FP; v->z = 0; v->id = 0; v->fe.ok = 0; }
 /* sommet de polygone : position exacte, profondeur et identité s'il vient d'une projection du GTE */
 static void vtx_poly(Vtx *v, u32 w) {
     vtx_xy(v, w);
@@ -972,6 +994,7 @@ static void poly_pick(Vtx *v, const u32 *words, int n) {
         }
         v[i].z = e->z >= 1 ? e->z : 0;
         v[i].id = gpu_interp ? e->id : 0;
+        v[i].fe.vx = e->vx; v[i].fe.vy = e->vy; v[i].fe.vz = e->z; v[i].fe.m[0] = e->m[0]; v[i].fe.m[1] = e->m[1]; v[i].fe.m[2] = e->m[2]; v[i].fe.ok = 1;
     }
     float zmin = 0, zmax = 0;
     for (int i = 0; i < n; i++) { if (v[i].z <= 0) { zmin = 0; break; } if (!i || v[i].z < zmin) zmin = v[i].z; if (v[i].z > zmax) zmax = v[i].z; }
@@ -1050,6 +1073,7 @@ static void copy_vram(void) {
     int sx = cmd[1] & 0x3ff, sy = (cmd[1] >> 16) & 0x1ff, dx = cmd[2] & 0x3ff, dy = (cmd[2] >> 16) & 0x1ff;
     int w = ((cmd[3] - 1) & 0x3ff) + 1, h = (((cmd[3] >> 16) - 1) & 0x1ff) + 1;
     rec_vram_write(dx, dy, w, h);
+    if (gpu_hvram) { gpu_flush(); fx_clear_rect(gpu_hvram, gpu_scale, dx, dy, w, h); }
     static u16 *tmp; static size_t tmp_n;
     int S = gpu_scale;
     size_t need_n = (size_t)w * h * (gpu_hvram ? S * S : 1);
@@ -1106,6 +1130,7 @@ static void exec(void) {
         load_x = cmd[1] & 0x3ff; load_y = (cmd[1] >> 16) & 0x1ff;
         load_w = ((cmd[2] - 1) & 0x3ff) + 1; load_h = (((cmd[2] >> 16) - 1) & 0x1ff) + 1; load_i = 0; load_active = 1;
         rec_vram_write(load_x, load_y, load_w, load_h);
+        if (gpu_hvram) fx_clear_rect(gpu_hvram, gpu_scale, load_x, load_y, load_w, load_h);
     }
     else if (op >= 0xc0 && op < 0xe0) {
         store_x = cmd[1] & 0x3ff; store_y = (cmd[1] >> 16) & 0x1ff;

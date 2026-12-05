@@ -35,6 +35,34 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
   corrigé que si tous ses sommets ont une profondeur (quadrilatère entier, sinon la texture casserait le long de la
   diagonale) et si ses profondeurs restent cohérentes (rapport de 8 au plus, de 2,5 quand un sommet avait plusieurs
   candidats : sinon la montagne du fond du Big Air tourbillonnait) ; les UV restent dans ceux du polygone ;
+- **neige poudreuse** et **éclairage réaliste** (réglages du même nom, x2 à x4, coupés par défaut ; `--neige`,
+  `--eclairage` en test ; `src/fx.c`) : effets de l'image agrandie seulement (mémoire vidéo d'origine et état du jeu
+  intacts : `--hash` identique avec ou sans). Pendant le dessin, chaque pixel opaque note à part sa profondeur (1/z) et
+  sa matière ; la table du GTE garde aussi, par sommet, sa position dans l'espace de la caméra et dans le modèle.
+  *Neige* : polygones reconnus à leurs texels (blancs, gris ou bleutés, peu saturés) et à leurs couleurs de sommets ;
+  grands triangles seulement (pas le casque du rider), le ciel (dôme centré sur la caméra) écarté. Par triangle, la
+  normale, la caméra et le soleil sont ramenés dans les coordonnées du modèle ; en chaque pixel, la position exacte
+  sur la surface donne un relief (bruit de gradient, 3 tailles tournées : mottes, grains, grain fin) éclairé par le
+  soleil et le ciel, un grain de blancheur et des paillettes (un cristal par cellule, avec sa facette au hasard : il
+  brille quand elle renvoie le soleil vers l'œil, donc selon le regard, pas au hasard). L'ombrage *module la couleur
+  du jeu* (neige blanche du White Resort, bleu-gris de Freezing Point… : la teinte moyenne d'une zone reste la même à
+  1 ou 2 près sur 255) ; un creux tire à peine vers le bleu ; paillettes au-dessus du blanc avec un petit halo. Le
+  bruit est collé à la surface (pas de « nage » quand la caméra bouge) ; chaque détail s'efface avant d'être plus fin
+  que 2 pixels (pas de scintillement) ; le tramage de la neige est fait au pixel agrandi (la grille 4 x 4 de la console
+  disparaît). Les morceaux du décor ont chacun leur repère : un triangle à cheval sur deux morceaux (sommets dans deux
+  repères) est refait dans le repère de l'un d'eux grâce au passage caméra -> modèle noté sur les triangles cohérents
+  de la même image. Calcul différé : un pixel de neige ne note que le numéro de son triangle, seuls les pixels restés
+  visibles sont calculés à la fin du lot, et en x3 / x4 un calcul sert un bloc de 2 x 1 / 2 x 2 pixels agrandis.
+  *Éclairage* : occlusion ambiante tirée de la profondeur (grille d'un point tous les 2 à 4 pixels, 8 échantillons
+  en spirale comparés au plan de la surface : un sol plat ne s'ombre pas lui-même, un objet posé dessus oui ; flou qui
+  respecte les profondeurs), brume selon la distance, couleur suivie sur le ciel. La retouche d'une image déjà
+  retouchée (le jeu dessine une image toutes les 2 VBlank) est reprise telle quelle. Le rider et ce qu'il porte (planche
+  blanche, gerbes) sont reconnus à leur échelle modèle -> caméra (~0,17 contre 0,5 à 1 pour le décor) : ni relief ni
+  occlusion sur eux. Limites : le sol redécoupé par le jeu tout près de la caméra (sommets sans GTE) garde la texture
+  d'origine ; les plaques de neige collées au rider n'ont que la couleur de la neige. Mémoire : 2 tampons de 64 Mo en x4.
+  Mesuré pendant une descente du Big Air (processeur 16 cœurs, déjà chargé par d'autres programmes : chiffres à
+  ±20 %) : en x4, 100 à 125 VBlank/s avec les deux effets (120 à 175 sans) ; en images fluides, 50 à 57 images
+  interpolées/s en x4 (55 à 74 sans, même bruit de mesure) et 82/s en x3 (111 sans).
 - **images fluides** (réglage « Images par seconde ») : en course, le jeu ne calcule et ne dessine qu'une image toutes
   les 2 VBlank (25 images/s, physique réglée « par image », donc impossible à accélérer). L'émulation garde sa cadence
   et l'affichage suit le rafraîchissement de l'écran (60 Hz ou plus, attente par `DwmFlush`) : chaque image du jeu est
