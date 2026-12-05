@@ -25,6 +25,7 @@
  *   --no-perspective     textures plaquées sans perspective, comme la console
  *   --hdtex / --no-hdtex textures lissées en x2..x4 (essai) / d'origine
  *   --no-textes          textes du jeu d'origine (sinon redessinés en vectoriel en x2..x4)
+ *   --no-ciel            fond des courses d'origine (sinon panorama redessiné en x2..x4, ciel.c)
  *   --dump-2d F:fichier  outil : éléments 2D texturés de l'image F et mémoire vidéo (pour tools/hd2d.py)
  *   --no-subpixel        sommets entiers comme la console (sinon positions exactes du GTE)
  *   --scale N            résolution interne x1..x4 (sinon cb2native.ini ; x1 en test)
@@ -44,6 +45,7 @@
 #include <setjmp.h>
 #include "psx.h"
 #include "menu.h"
+#include "ciel.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -624,7 +626,7 @@ static void win_poll(void) {                  /* messages, manette, réglages du
     int res = classic ? 1 : cfg.res + 1;
     if (gpu_scale != res) { gpu_set_scale(res); grab(); }   /* changé dans le menu ou par F2 */
     gpu_subpixel = cfg.subpix && !classic; gpu_perspective = cfg.persp && !classic; gpu_interp = cfg.interp;
-    gpu_hdtex = cfg.hdtex && !classic; gpu_hd2d = cfg.hd2d && !classic;
+    gpu_hdtex = cfg.hdtex && !classic; gpu_hd2d = cfg.hd2d && !classic; ciel_on = ciel_cfg && !classic;
     if (want_wide() != win_wide) apply_window();   /* option 16:9 changée (menu ou écran REMIX du jeu) : la fenêtre suit */
     /* images fluides : l'émulation garde sa cadence (50 VBlank par seconde), l'affichage suit l'écran
      * (60 Hz ou plus) et redessine la dernière image du jeu à l'instant voulu, sommets interpolés */
@@ -906,6 +908,7 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--no-hdtex")) nohd = 1;
         else if (!strcmp(argv[i], "--hdtex")) cfg.hdtex = 1;
         else if (!strcmp(argv[i], "--no-textes")) nohd2d = 1;
+        else if (!strcmp(argv[i], "--no-ciel")) ciel_sync = -1;
         else if (!strcmp(argv[i], "--interp")) interp_opt = 1;
         else if (!strcmp(argv[i], "--ibench")) interp_opt = ibench = gpu_interp_display = 1;     /* test : 2 images interpolées par VBlank */
         else if ((!strcmp(argv[i], "--ishot") || !strcmp(argv[i], "--tshot")) && i + 1 < argc && nishots < 256) {
@@ -1027,6 +1030,8 @@ int main(int argc, char **argv) {
     if (nohd2d) cfg.hd2d = 0;
     gpu_hd2d = cfg.hd2d;
     if (headless >= 0) cfg.interp = interp_opt;
+    if (ciel_sync < 0) ciel_cfg = 0;          /* --no-ciel */
+    ciel_on = ciel_cfg; ciel_sync = headless >= 0;
     gpu_interp = cfg.interp;
     if (skip_opt) cfg.skip_intro = 1;
     skip_intro = cfg.skip_intro && cb2_version == CB2_EUROPE;   /* lu au lancement ; adresses européennes seulement */
