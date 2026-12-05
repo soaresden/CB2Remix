@@ -12,6 +12,7 @@
 #include "fx.h"
 #include "ciel.h"
 #include "large.h"
+#include "costumes.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -30,7 +31,7 @@ static double derniere_ms;
 
 /* ce dont dépend l'aperçu : refait quand ça change */
 extern int gpu_arbres;                     /* arbres redessinés (gpu.c / arbres.c) */
-typedef struct { int ligne, flips, scale, hdtex, hd2d, arbres, ciel, snow, light, subpix, persp, interp, smooth, wide, course, large; u32 frames; } Cle;
+typedef struct { int ligne, flips, scale, hdtex, hd2d, arbres, ciel, snow, light, subpix, persp, interp, smooth, wide, course, large, tissus; u32 frames; } Cle;
 static Cle cle = { -1 };
 static int relance_n; static double relance_t;      /* panorama du ciel en calcul (fenêtre : en arrière-plan) : on refait l'aperçu un peu plus tard */
 
@@ -123,7 +124,7 @@ static int rendre_large(int c) {
 }
 
 void apercu_maj(int ligne, int wide, int en_course) {
-    Cle k = { ligne, (int)gpu_flips, gpu_scale, gpu_hdtex, gpu_hd2d, gpu_arbres, ciel_on, fx_snow, fx_light, gpu_subpixel, gpu_perspective, cfg.interp, cfg.smooth, wide, en_course, large_on, P->frames };
+    Cle k = { ligne, (int)gpu_flips, gpu_scale, gpu_hdtex, gpu_hd2d, gpu_arbres, ciel_on, fx_snow, fx_light, gpu_subpixel, gpu_perspective, cfg.interp, cfg.smooth, wide, en_course, large_on, costumes_on, P->frames };
     if (!memcmp(&k, &cle, sizeof k)) {
         if (relance_n && maintenant() - relance_t > 700) relance_n--; else return;   /* le fond HD se calculait : on réessaie */
     } else relance_n = 0;
@@ -220,6 +221,17 @@ void apercu_maj(int ligne, int wide, int en_course) {
         etiq_actuel = s_arb ? 1 : 0;
         if (!(r1 & 2)) snprintf(note, sizeof note, "Pas d'arbre dans cette image (visible en course).");
         else snprintf(note, sizeof note, S == 1 ? "Aperçu en x2 : sans effet en résolution x1." : "Détail agrandi : sapins et haies redessinés (aiguilles, neige), mêmes couleurs.");
+        break; }
+    case 16: {                                     /* tissus HD des costumes (costumes.c) */
+        int s_tis = costumes_on;
+        costumes_on = 1; r1 = rendre(S2, -1, -1, -1, -1, -1, 0, RR_WHAT_TISSU, 1, box);
+        if (r1 & 2) boite_cadre(box, 0.2, 0.35, 1.3, &cx, &cy, &z); else { cx = 0.5; cy = 0.5; z = 0.3; }
+        if (r1) recadrer(&cote[1], cx, cy, z);
+        costumes_on = 0; r0 = rendre(S2, -1, -1, -1, -1, -1, 0, 0, 1, 0); if (r0) recadrer(&cote[0], cx, cy, z);
+        costumes_on = s_tis;
+        etiq_actuel = s_tis ? 1 : 0;
+        if (!(r1 & 2)) snprintf(note, sizeof note, "Pas de rider reconnu dans cette image (visible à l'écran des riders et en course).");
+        else snprintf(note, sizeof note, S == 1 ? "Aperçu en x2 : sans effet en résolution x1." : "Détail agrandi : mailles, fils de la toile, grain du nylon sur les vêtements, mêmes couleurs.");
         break; }
     case 10:                                        /* neige poudreuse */
         r1 = rendre(S2, -1, -1, -1, 1, -1, RR_SNOW, RR_WHAT_SNOW, 1, box);

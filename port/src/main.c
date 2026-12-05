@@ -30,6 +30,7 @@
  *   --no-ciel            fond des courses d'origine (sinon panorama redessiné en x2..x4, ciel.c)
  *   --dump-2d F:fichier  outil : éléments 2D texturés de l'image F et mémoire vidéo (pour tools/hd2d.py)
  *   --dump-3d F:fichier  outil : pareil, triangles du décor 3D compris (kind 3 ; pour tools/arbres.py)
+ *   --tissus-hd / --no-tissus-hd tissus HD des costumes des riders en x2..x4 (costumes.c ; en test : coupés sauf --tissus-hd)
  *   --no-subpixel        sommets entiers comme la console (sinon positions exactes du GTE)
  *   --poke F:ADR:VAL     écrit le mot de 16 bits VAL (hexadécimal) à l'adresse ADR de la RAM à l'image F (essais :
  *                        parcours débloqués…)
@@ -59,16 +60,21 @@
  *   --record F-G:dossier[:LxH]  enregistre les images F à G : video.rgb (rgb24, 60 i/s, toile 1920 x 1080 par défaut,
  *                        4:3 au milieu ou 16:9 plein cadre selon la scène, images interpolées avec --interp) + audio.wav
  *                        (mixage final) + info.txt ; montage : tools/promo.py (record.c)
+ *   --perso dossier      tenues et planches perso de dossier/customcostumes et dossier/customboards (en fenêtre : ceux
+ *                        d'à côté de l'exe ; en test, seulement avec cette option) ; --perso-dump F : secteurs servis
+ *                        à la place de ceux du disque, et carte vue par le jeu (F.mcd), pour les comparer au site (custom.c)
  */
 #include <setjmp.h>
 #include "psx.h"
 #include "menu.h"
 #include "ciel.h"
 #include "fx.h"
+#include "costumes.h"
 #include "large.h"
 #include "apercu.h"
 #include "record.h"
 #include "vitesse.h"
+#include "custom.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -595,10 +601,11 @@ static void draw_menu(HDC dc, int cw, int ch) {
         txt(dc, x, y, n);
         x += sz.cx + lh;
     }
-    MenuLine L[16]; int n = menu_lines(L);
+    MenuLine L[MENU_NL]; int n = menu_lines(L);
     int fh = lh * 3 / 5;                                /* police du pied */
     /* onglet AFFICHAGE : aperçu « sans / avec » de la ligne choisie (apercu.c), dans la place laissée à droite des lignes */
-    int vx = px + pw - lh, apercu = menu_tab == 6, ax0 = 0, ax1 = 0;
+    int perso = menu_tab == menu_tab_perso();      /* onglet PERSO : aperçu de la planche ou de la tenue (custom.c) */
+    int vx = px + pw - lh, apercu = menu_tab == 6 || perso, ax0 = 0, ax1 = 0;
     if (apercu) {
         int maxw = 0; for (int i = 0; i < n; i++) { int w = txt_w(dc, L[i].label) + txt_w(dc, L[i].value); if (w > maxw) maxw = w; }
         int colw = pw - 2 * lh - maxw - lh; if (colw > pw / 2) colw = pw / 2;
@@ -617,12 +624,14 @@ static void draw_menu(HDC dc, int cw, int ch) {
         SetTextColor(dc, on ? RGB(90, 230, 120) : !strcmp(L[i].value, "OFF") ? RGB(240, 90, 80) : RGB(240, 200, 40));
         txt(dc, vx - txt_w(dc, L[i].value), y, L[i].value);
     }
-    if (apercu) {
+    if (apercu && perso) custom_dessine(dc, ax0, ytop, ax1, ybas, menu_cursor);
+    else if (apercu) {
         apercu_maj(menu_cursor, want_wide(), race_now());
         apercu_dessine(dc, ax0, ytop, ax1, py + ph - lh / 3 - fh * 2 - fh / 2 - lh / 2 - (menu_auto_status[0] ? fh * 2 : 0), font_txt, font_small, cfg.smooth);   /* au-dessus de la ligne de la qualité automatique */
     }
     SelectObject(dc, font_small); SetTextColor(dc, RGB(130, 140, 170));
     const char *h1 = menu_tab < 6 ? "Effet à la scène suivante (16:9 et chocs : tout de suite). Sauvé avec la carte mémoire."
+                   : perso ? "Tenues : effet à la scène suivante. Planche : carte vue par le jeu (le fichier .mcd n'est pas modifié)."
                    : menu_tab == 8 ? "F5 (R3 + LB) : sauvegarde rapide    Maj+F5, F9 (R3 + RB) : la recharger    (carte mémoire non comprise)"
                                   : "F2 (stick droit) : graphismes d'origine / nouveaux    Alt+Entrée, F11 : plein écran    Tab : accéléré";
     const char *h2 = "Haut/Bas : choisir    Gauche/Droite, Entrée (A) : changer    Q/E (LB/RB) : onglet    Échap, F1 (L3+R3) : fermer";
@@ -812,6 +821,7 @@ static void win_poll(void) {                  /* messages, manette, réglages du
     fx_snow = cfg.snow && !classic && !(aq_mask & AQ_SNOW); fx_light = cfg.light && !classic && !(aq_mask & AQ_LIGHT);
     { extern int gpu_arbres; gpu_arbres = cfg.arbres && !classic; }
     fx_speed = cfg.speed && !classic; vit_gte_on = fx_speed && gpu_scale > 1;
+    costumes_on = cfg.tissus && !classic;   /* tissus HD des costumes (costumes.c) */
     if (want_wide() != win_wide) apply_window();   /* option 16:9 changée (menu ou écran REMIX du jeu) : la fenêtre suit */
     /* images fluides : l'émulation garde sa cadence (50 VBlank par seconde), l'affichage suit l'écran
      * (60 Hz ou plus) et redessine la dernière image du jeu à l'instant voulu, sommets interpolés */
@@ -883,6 +893,7 @@ static void wl_open(const char *dir, const char *disc) {
             "sous-pixel %d, perspective %d, format %d, plein écran %d, neige %d, éclairage %d\n", __DATE__, __TIME__, ts, (unsigned)si.dwNumberOfProcessors,
             disc, cfg.res + 1, cfg.interp, cfg.subpix, cfg.persp, cfg.aspect, cfg.fullscreen, cfg.snow, cfg.light);
     fprintf(wlog, "format du disque : %s\n", cd_disc_kind());
+    custom_journal(wlog);                              /* tenues et planches perso : fichiers lus, erreurs */
     if (cd_disc_info()[0]) fprintf(wlog, "attention : %s%s\n", cd_disc_info(), cd_music_ready() ? " ; musiques de l'autre version jouées"
                                    : " ; pour avoir de la musique, mettre l'autre version du jeu (.chd ou .bin/.cue) à côté (onglet SON)");
     fflush(wlog);
@@ -1011,7 +1022,7 @@ typedef struct { int from, to; u16 b; } Press;
 typedef struct { int frame; char path[260]; } Shot;
 
 /* options du mode test (--headless) */
-static const char *hashf, *wav, *music_cli; static int headless = -1, ibench, toc, vbench;
+static const char *hashf, *wav, *music_cli, *perso_dir, *perso_dump; static int headless = -1, ibench, toc, vbench;
 static struct { int f, t; double a; char path[260]; } ishots[256]; static int nishots;   /* test : --ishot F:alpha:img.png, --tshot F:retard:img.png */
 static Press press[256]; static int npress, hz_from, hz_to = -1; static u32 hz_seed = 1; static Shot shots[256]; static int nshots; static Shot d2f[64]; static int nd2;
 static int mk_f[16], mk_t[16], mk_c[16], nmk;           /* test : --menu-key F:onglet:ligne (comme Entrée dans le menu) */
@@ -1111,7 +1122,7 @@ static void hl_vblank(void) {
 int main(int argc, char **argv) {
     P = &machine;
     const char *collectf = 0, *gendir = 0, *proff = 0, *coverf = 0;
-    const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, fx_on = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0, arbres_opt = 0;
+    const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, fx_on = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0, arbres_opt = 0, tissus_opt = 0;
     int skip_opt = 0, jauge_opt = 0, format_opt = -1, wide_opt = 0; (void)jauge_opt;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bios") && i + 1 < argc) bios = argv[++i];
@@ -1119,6 +1130,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--toc")) toc = 1;
         else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav = argv[++i];
         else if (!strcmp(argv[i], "--card") && i + 1 < argc) cardf = argv[++i];
+        else if (!strcmp(argv[i], "--perso") && i + 1 < argc) perso_dir = argv[++i];
+        else if (!strcmp(argv[i], "--perso-dump") && i + 1 < argc) perso_dump = argv[++i];
         else if (!strcmp(argv[i], "--musiques-de") && i + 1 < argc) music_cli = argv[++i];
         else if (!strcmp(argv[i], "--menu-shot") && i + 2 < argc) { mtab = atoi(argv[++i]); mshot = argv[++i]; }
 #ifdef _WIN32
@@ -1158,6 +1171,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--arbres")) arbres_opt = 1;
         else if (!strcmp(argv[i], "--no-arbres")) arbres_opt = -1;
         else if (!strcmp(argv[i], "--no-textes")) nohd2d = 1;
+        else if (!strcmp(argv[i], "--tissus-hd")) tissus_opt = 1;
+        else if (!strcmp(argv[i], "--no-tissus-hd")) tissus_opt = -1;
         else if (!strcmp(argv[i], "--no-ciel")) ciel_sync = -1;
         else if (!strcmp(argv[i], "--poke") && i + 1 < argc && npoke < 32) {
             char *e; pokes[npoke].f = (int)strtol(argv[++i], &e, 10);
@@ -1277,6 +1292,8 @@ int main(int argc, char **argv) {
     if (music_cli) { snprintf(cfg_music_path, sizeof cfg_music_path, "%s", music_cli); cfg.music = 1; }   /* musiques de l'autre version */
     if (cfg.music && !version_music_apply()) fprintf(stderr, "musiques : autre version introuvable (%s)\n", cfg_music_path[0] ? cfg_music_path : "pas de chemin");
     regions_apply();                                  /* écran titre, panneaux, musique de chargement de l'autre version */
+    custom_init(perso_dir ? perso_dir : headless < 0 ? dir : 0);   /* tenues et planches perso (custom.c) */
+    if (perso_dump && !custom_dump(perso_dump)) fprintf(stderr, "--perso-dump %s : écriture impossible\n", perso_dump);
     if (scale_opt) cfg.res = (scale_opt < 1 ? 1 : scale_opt > 4 ? 4 : scale_opt) - 1;
     else if (headless >= 0) cfg.res = 0;
     gpu_set_scale(cfg.res + 1);
@@ -1293,6 +1310,9 @@ int main(int argc, char **argv) {
     { extern int gpu_arbres; gpu_arbres = cfg.arbres; }
     if (headless >= 0) { cfg.snow = fx_on & 1; cfg.light = fx_on >> 1 & 1; cfg.speed = fx_on >> 2 & 1; }
     else if (fx_on & 4) cfg.speed = 1;
+    if (headless >= 0) cfg.tissus = 0;
+    if (tissus_opt) cfg.tissus = tissus_opt > 0;
+    costumes_on = cfg.tissus;
     fx_snow = cfg.snow; fx_light = cfg.light;
     fx_speed = cfg.speed; vit_gte_on = fx_speed && gpu_scale > 1;
     if (headless >= 0) cfg.interp = interp_opt;
