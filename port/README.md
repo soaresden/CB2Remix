@@ -92,7 +92,7 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
   PIPE PARK GAME, lus et écrits en direct dans la mémoire du jeu : 16:9 et chocs tout de suite, les autres à la scène
   suivante), l'affichage (plein écran, format auto/4:3/16:9 — auto suit l'option 16:9 du Remix —, lissage, résolution
   interne, taille de fenêtre, fonds des courses réalistes ou d'origine, neige poudreuse, éclairage réaliste), le volume,
-  l'onglet CONFORT (passer l'intro, jauge de charge des figures, sauvegarde rapide) et l'onglet VERSIONS (contenus de
+  l'onglet CONFORT (passer l'intro, jauge de charge des figures, sauvegarde rapide, musique des menus continue) et l'onglet VERSIONS (contenus de
   l'autre version, plus bas). Réglages gardés dans `cb2native.ini`. La fenêtre prend le format de
   l'image (16:9 : même hauteur, plus large) ; en 16:9, seules les courses (3D calculée en 16:9 par le jeu) prennent toute
   la largeur : chargements, vidéos, écran titre et menus restent en 4:3, avec des bandes noires sur les côtés ;
@@ -128,6 +128,15 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
   rendent la main tout de suite ; la mémoire du jeu n'est pas retouchée et le reste du démarrage est le même (lecture de
   la carte mémoire, table des fichiers, réglages). Les fichiers que le jeu lit d'habitude pendant l'intro (environ
   6 s au rythme du lecteur) se lisent en accéléré (comme Tab) jusqu'à l'écran titre : 3 s environ après le lancement ;
+- **musique des menus continue** (onglet CONFORT, activée par défaut, clé `musique_menus_continue`) : le jeu relance
+  la musique d'un menu depuis le début à chaque changement d'écran (piste 2 au menu des modes, piste 3 sur les écrans
+  du rider, de la tenue, de la planche et du parcours ; à chaque retour d'une course, après chaque écoute à la radio).
+  Quand il redemande Play depuis le début d'une de ces deux pistes, le lecteur reprend là où elle en serait si elle
+  n'avait jamais été coupée (dernier secteur joué + temps écoulé, en boucle sur la durée de la piste), sauf si elle
+  venait de finir (le jeu la reboucle : départ du début). Les rapports de position restent vrais : le jeu voit la fin
+  de la piste au bon moment. La radio de l'écran du choix (Free Style) ne change que la musique de la course (« The
+  Siren » = piste 4, « Two Point Five » = piste 5…, RANDOM = liste mélangée des pistes 4 à 12) : les menus gardent
+  leur piste 3 (`src/cdrom.c`) ;
 - **journal** `cb2native.log` à côté de l'exe (refait à chaque lancement) : réglages, cadence toutes les 5 s (images du
   jeu et affichées par seconde, pire écart, temps d'affichage, taille de la fenêtre), saccades de plus de 100 ms, et
   blocages (plus de 2 s sans image : adresse du processeur émulé, fonction lisible en cours), notés par une
