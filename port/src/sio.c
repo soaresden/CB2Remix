@@ -13,7 +13,9 @@ static int irq_flag, ack_pending;
 static int dev, idx;
 
 /* ------------------------------------------------------------------ carte mémoire */
-static u8 card[128 * 1024];
+static u8 card[128 * 1024];               /* la carte vue par le jeu */
+static u8 card_real[128 * 1024];          /* celle du joueur (le fichier .mcd) */
+static u8 card_virt[1024];                /* secteurs de la vue qui ne viennent pas du joueur (planche perso) : jamais écrits */
 static char card_path[700];
 static u8 card_flag = 0x08;               /* bit 3 : carte neuve (pas encore écrite depuis la mise en route) */
 static u8 card_cmd, card_msb, card_lsb, card_chk, card_prev, card_buf[128];
@@ -33,14 +35,24 @@ static void card_format(void) {
 void card_open(const char *path) {
     snprintf(card_path, sizeof card_path, "%s", path);
     FILE *f = fopen(path, "rb");
-    if (f && fread(card, 1, sizeof card, f) == sizeof card) { fclose(f); return; }
+    if (f && fread(card, 1, sizeof card, f) == sizeof card) { fclose(f); memcpy(card_real, card, sizeof card); return; }
     if (f) fclose(f);
-    card_format();
+    card_format(); memcpy(card_real, card, sizeof card);
     f = fopen(path, "wb"); if (f) { fwrite(card, 1, sizeof card, f); fclose(f); }
 }
 
+/* planche perso (custom.c) : la carte du joueur (0 : pas de carte), et la carte montrée au jeu (0 : celle du joueur).
+ * Les secteurs de la vue qui diffèrent de la carte du joueur restent en mémoire : si le jeu les réécrit, la vue change,
+ * pas le fichier ; les autres écritures (sauvegardes du jeu) vont dans la carte du joueur comme d'habitude. */
+u8 *card_player(void) { return card_path[0] ? card_real : 0; }
+void card_view(const u8 *view) {
+    memcpy(card, view ? view : card_real, sizeof card);
+    for (int s = 0; s < 1024; s++) card_virt[s] = view && memcmp(card + s * 128, card_real + s * 128, 128) != 0;
+}
+
 static void card_save_sector(u32 s) {
-    if (!card_path[0]) return;
+    if (!card_path[0] || card_virt[s]) return;
+    memcpy(card_real + s * 128, card + s * 128, 128);
     FILE *f = fopen(card_path, "r+b"); if (!f) return;
     fseek(f, (long)s * 128, SEEK_SET); fwrite(card + s * 128, 1, 128, f); fclose(f);
 }

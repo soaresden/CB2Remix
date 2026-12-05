@@ -346,12 +346,38 @@ dans le même dossier ; sans argument l'exe prend un `.chd`, sinon un `.cue`, un
 ### Kit pour les joueurs (zip d'une version GitHub)
 
 `python tools/kit.py` (après `build.sh`) → `build/CoolBoarders2_PC_<commit>.zip` : `cb2native.exe`, `kit/RUNME.bat`,
-`kit/RUNME.ps1`, `kit/LISEZMOI.txt` (FR/EN) et `VERSION.txt`, **sans aucune donnée du jeu** (le script refuse disques,
+`kit/RUNME.ps1`, `kit/LISEZMOI.txt` (FR/EN), `VERSION.txt` et les dossiers vides `customcostumes/` et `customboards/`
+(chacun avec son `LISEZMOI.txt`), **sans aucune donnée du jeu** (le script refuse disques,
 BIOS, images, sons). `RUNME.bat` appelle `RUNME.ps1` (Windows PowerShell 5.1, BOM ajouté par `kit.py`) : il trouve
 le disque (argument glissé, dernier disque joué retenu dans `disque.txt`, disques du dossier en écartant BIOS et pistes
 d'un `.cue`, Remix d'abord ; liste de choix s'il y en a plusieurs, sinon fenêtre « Ouvrir »), demande le BIOS s'il
 manque (512 Ko, copié sous le nom attendu par l'exe), puis lance l'exe. `RUNME.ps1 -Essai` écrit ce qu'il ferait,
 sans fenêtre ni lancement (tests).
+
+### Tenues et planches perso (`src/custom.c`)
+
+Deux dossiers à côté de l'exe, lus au lancement (onglet PERSO du menu F1 : ce qui est chargé, aperçu ; les fichiers
+lus et les erreurs vont dans `cb2native.log`) :
+
+- `customcostumes/*.cb2skin.json` : les tenues du site du Remix (format des fichiers « Enregistrer la tenue » et de
+  `skins/*.cb2skin.json` : v1 `png` 128 x 256, v2 `recipe`). Le calcul du site (`configuredSectors` de `app.js` :
+  `fromRGBA` + `writeFBD`, texture de Compétition de Gray et Snowman sur un disque du Remix, textures de l'écran
+  WEAR dans `TITLE/CHR.DAT`) est porté en C avec les arrondis de JavaScript ; les secteurs obtenus sont servis à la
+  place de ceux du disque (`cdrom.c`), le `.chd` n'est jamais modifié. Chaque tenue s'active ou se coupe dans
+  l'onglet PERSO (`tenue_coupee=` dans `cb2native.ini`).
+- `customboards/` : planche PNG 128 x 64 (`*.cb2board.png` ou l'« Exporter PNG » de l'éditeur du site ; tEXt
+  facultatifs `cb2name`, `cb2style` = Free Style / All-Around / Alpine, `cb2type` = Type-1..3 ; autre taille :
+  recadrée comme le site), carte mémoire du site (128 Ko) ou sauvegarde brute de 16 Ko. Celle choisie dans l'onglet
+  PERSO (`planche_perso=` dans `cb2native.ini` ; la première par défaut) est écrite comme `Board.writeFile` dans une
+  copie de la carte du joueur que voit le jeu (`sio.c`) : c'est la planche « Original » (`BESCES-00992BOARD1`,
+  `BASCUS-94358BOARD1` sur le disque américain). Les secteurs qui diffèrent de la carte du joueur ne sont jamais
+  écrits dans son `.mcd`. Dans le jeu : OPTIONS > BOARD EDIT, puis l'outil Load de l'éditeur.
+
+Dossiers vides ou absents : même `--hash` qu'avant. En test (`--headless`), les dossiers ne sont lus qu'avec
+`--perso dossier/` ; `--perso-dump f` écrit les secteurs servis (`[u32 lba][2048 octets]`, triés) et la carte vue par
+le jeu (`f.mcd`, et `f.K.mcd` pour chaque planche) : comparés octet pour octet au moteur du site (node, `app.js` /
+`board.js`) : 6 et 39 tenues sur le disque européen d'origine, 39 tenues sur un Remix complet (2 367 secteurs, 0 écart),
+5 planches de formats différents.
 
 ### Formats du disque
 
@@ -391,7 +417,7 @@ rapide (stick droit enfoncé + LB) ; Maj+F5 ou F9 : la recharger (stick droit en
 
 Tests sans fenêtre : `cb2native.exe --headless 3000 --press 2200-2206:START --shot 2300:titre.png --wav son.wav disque.chd`
 (`--toc` : format et table des pistes du disque, puis sortie ; `--no-cd-audio` coupe la musique pour n'écouter que les voix du SPU, `--trace` journalise CD / SPU / carte,
-`--card f.mcd` branche une carte, `--musiques-de autre.chd` joue les musiques de l'autre version, `--menu-key F:onglet:ligne` actionne une ligne du menu à l'image F,
+`--card f.mcd` branche une carte, `--perso dossier/` lit ses tenues et planches perso, `--musiques-de autre.chd` joue les musiques de l'autre version, `--menu-key F:onglet:ligne` actionne une ligne du menu à l'image F,
 `--menu-shot onglet img.png` capture le menu à la fin, `--scale N` rend en xN ; sans fenêtre, x1 par défaut ; `--no-subpixel` garde les sommets entiers, `--no-perspective` le placage affine, `--no-ciel` les fonds d'origine (pixels) ;
 `--savestate F:etat` prend une sauvegarde rapide juste après l'image F, `--loadstate etat` part d'une sauvegarde
 rapide et reprend à son image (`--hash` : même empreinte que la partie continue) ; `--passer-intro`, `--jauge`,

@@ -138,6 +138,8 @@ static int inflate_raw(const u8 *src, size_t n, u8 *out, size_t on) {
     return (int)d.op;
 }
 
+int chd_inflate(const u8 *src, size_t n, u8 *out, size_t on) { return inflate_raw(src, n, out, on); }   /* images PNG (custom.c) */
+
 /* ------------------------------------------------------------------ LZMA brut (lc=3 lp=0 pb=2), d'après LzmaSpec */
 typedef struct { const u8 *s; size_t n, p; u32 range, code; } Rc;
 static int rc_bit(Rc *r, u16 *pr) {

@@ -1,0 +1,8 @@
+TENUES PERSO
+Mets ici des tenues .cb2skin.json : celles du Prêt-à-porter du site du Remix (« Enregistrer la tenue »,
+https://soaresden.github.io/Cb2Remix/remix/). Elles sont lues au lancement du jeu et visibles dans l'onglet PERSO du
+menu (F1), où chacune peut être activée ou coupée. Ton disque n'est jamais modifié.
+
+CUSTOM OUTFITS
+Put .cb2skin.json outfits here (the Remix site's Ready-to-wear, "Save outfit"). They are read when the game starts and
+listed in the PERSO tab of the menu (F1), where each one can be switched on or off. Your disc is never changed.
