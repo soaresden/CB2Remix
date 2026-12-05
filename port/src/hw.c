@@ -93,14 +93,21 @@ static void tmr1_hblank(void) {
 }
 
 /* ------------------------------------------------------------------ balayage : lignes, VBlank, images */
+/* PAL : 314 lignes, VBlank à la ligne 288, 50 images/s ; NTSC (disque américain) : 263 lignes, VBlank à 240, 60/s */
+int hw_hz = 50, hw_vbl_line = 288;
+static u32 line_cyc = LINE_CYCLES, nlines = LINES_PER_FRAME;
+void hw_set_ntsc(int on) {
+    hw_hz = on ? 60 : 50; hw_vbl_line = on ? 240 : 288;
+    nlines = on ? 263 : LINES_PER_FRAME; line_cyc = on ? CPU_HZ / 60 / 263 : LINE_CYCLES;
+}
 void hw_tick(void) {
     u64 now = P->cpu.cycles;
     while (now >= P->next_line) {
-        P->next_line += LINE_CYCLES;
+        P->next_line += line_cyc;
         P->line++;
         tmr1_hblank();
-        if (P->line == 288) { irq_raise(IRQ_VBLANK); gpu_vblank(); P->frame_done = 1; P->frames++; }
-        if (P->line >= LINES_PER_FRAME) P->line = 0;
+        if (P->line == hw_vbl_line) { irq_raise(IRQ_VBLANK); gpu_vblank(); P->frame_done = 1; P->frames++; }
+        if (P->line >= (int)nlines) P->line = 0;
     }
     for (int i = 0; i < EV_COUNT; i++)
         if (sched_at[i] && now >= sched_at[i]) { sched_at[i] = 0; if (i == EV_CD) cd_tick(); else if (i == EV_SIO) sio_tick(); }
@@ -115,7 +122,7 @@ void hw_reset(void) {
     memset(P->dma_madr, 0, sizeof P->dma_madr); memset(P->dma_bcr, 0, sizeof P->dma_bcr); memset(P->dma_chcr, 0, sizeof P->dma_chcr);
     P->dpcr = 0x07654321; P->dicr = 0;
     memset(P->tmr, 0, sizeof P->tmr);
-    P->line = 0; P->next_line = LINE_CYCLES; P->frame_done = 0; next_spu = 768;
+    P->line = 0; P->next_line = line_cyc; P->frame_done = 0; next_spu = 768;
     memset(sched_at, 0, sizeof sched_at);
     spu_reset(); mdec_reset(); gpu_reset(); cd_reset(); sio_reset();
 }
@@ -211,3 +218,6 @@ void io_write(u32 a, u32 v, int size) {
     if (a == 0x1f801820) { mdec_write(0, v); return; }
     if (a == 0x1f801824) { mdec_write(1, v); return; }
 }
+
+/* sauvegarde rapide : événements planifiés et cadence du SPU (le reste est dans P) */
+void hw_state(StIo io) { io(sched_at, sizeof sched_at); io(&next_spu, sizeof next_spu); }

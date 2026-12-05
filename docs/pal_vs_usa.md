@@ -28,6 +28,25 @@ Toutes les autres pistes sont propres à chaque version ; les musiques américai
 (niveau moyen 1,5 à 3 fois plus élevé). Seule l'européenne contient le code `CdGetToc2` et la chaîne `track=%d,%d` : elle
 lit la table des pistes du CD.
 
+### Comment les deux versions lancent leurs musiques (vu dans le portage natif, décembre 2026)
+
+- Fonction « joue la plage N » : 0x800171B4 en Europe, 0x80017074 aux USA. Numéros fixes passés par les overlays :
+  menus 3 (MAIN_SEL) et 2 (MODE_SEL) dans les deux versions ; 16 / 17 (courses) et 18 (ENDING) en Europe = 17 / 18 et
+  19 aux USA. Liste des courses (mode 5, mélangée) : plages 4 à 12 dans les deux versions (liste par défaut
+  0x80048030 en Europe, 0x80047CF8 aux USA). Le Big Air lance la 13 européenne = 14 américaine (même enregistrement).
+  La plage 13 américaine (`BGML`) n'est lancée par aucun numéro fixe et n'est pas dans la liste des courses.
+- Au lecteur : `Setloc` sur le début de la plage (position du fichier `/CDDA/BGMx.DA`, INDEX 01) puis `Play` sans
+  paramètre, mode 0x04 (rapports de position, sans arrêt automatique en fin de plage) ; la fin est vue quand la
+  position rapportée dépasse la fin de la plage (une seconde plus tôt si 0x80048044 est mis, en Europe), et le jeu
+  relance alors la plage (boucle) ou la suivante de la liste.
+- Durées très différentes d'une version à l'autre pour le même rôle (menu 3 : 203 s en Europe, 125 s aux USA).
+- Niveaux : mesurer le niveau efficace avec un pas régulier ne marche pas (un secteur sur 24 = 0,32 s, souvent un
+  temps de la mesure : 5 718 ou 5 109 pour la même plage selon le départ, 4 821 avec un sur 5) ; tirer les places au
+  hasard. Les plages de course américaines restent 1,5 à 3 fois plus fortes.
+- Le portage natif joue les deux versions (`port/README.md`) et peut jouer, pendant une partie sur un disque, les
+  musiques de l'autre (correspondance ci-dessus, positions rendues au jeu à la même proportion de la plage, niveau
+  égalisé plage par plage).
+
 ## Code
 
 | Binaire | Fonctions | Code identique |

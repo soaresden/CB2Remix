@@ -345,6 +345,13 @@ int chd_read_frame(Chd *c, u32 frame, u8 *out) {
     return 1;
 }
 
+void chd_close(Chd *c) {
+    if (!c) return;
+    fclose(c->f); free(c->typ); free(c->len); free(c->off); free(c->src);
+    for (int k = 0; k < 8; k++) free(c->cache[k].data);
+    free(c);
+}
+
 Chd *chd_open(const char *path, ChdTrack *tracks, int *ntracks) {
     FILE *f = fopen(path, "rb"); if (!f) return 0;
     u8 h[124];

@@ -32,7 +32,6 @@ h1{margin:0 0 14px;font:400 clamp(2rem,5vw,3.3rem)/1.04 var(--display);text-wrap
 .btn{display:inline-flex;align-items:center;gap:8px;padding:11px 18px;border-radius:12px;font-weight:800;text-decoration:none;border:1px solid var(--line2);color:var(--snow);background:rgba(244,251,255,.06)}
 .btn.main{background:var(--acc);border-color:var(--acc);color:#101b2b}
 .tv{border-radius:18px;padding:12px;background:linear-gradient(160deg,#27466e,#152a46);box-shadow:0 24px 60px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.18);margin:0}
-.tv img{display:block;width:100%;border-radius:10px;image-rendering:pixelated;aspect-ratio:5/4;object-fit:cover;background:#000}
 .tv figcaption{font-size:.8rem;color:var(--mut);margin-top:8px;text-align:center}
 .mountains{position:absolute;left:0;right:0;bottom:-1px;width:100%;height:160px;z-index:1}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:26px 0}
@@ -43,6 +42,26 @@ h1{margin:0 0 14px;font:400 clamp(2rem,5vw,3.3rem)/1.04 var(--display);text-wrap
 .big{font:400 2rem var(--display);color:var(--acc);line-height:1.1}
 .note{border:1px solid var(--line);border-radius:14px;padding:14px 18px;color:var(--mut);margin:0 0 30px}
 footer{color:var(--mut);font-size:.85rem;padding:20px 0 40px;text-align:center}
+.tv{position:relative}
+.slides{position:relative;aspect-ratio:4/3;border-radius:10px;overflow:hidden;background:#000}
+.slides img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;image-rendering:pixelated;opacity:0;transition:opacity .8s}
+.slides img.on{opacity:1}
+.dots{display:flex;justify-content:center;gap:6px;margin-top:8px}
+.dots button{width:9px;height:9px;padding:0;border-radius:50%;border:0;background:var(--line2);cursor:pointer}
+.dots button.on{background:var(--acc)}
+h2.sec{font:400 1.4rem var(--display);margin:34px 0 14px;letter-spacing:.02em} h2.sec span{color:var(--acc)}
+.keys{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.key{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;color:#c9daec}
+.key kbd{display:inline-block;min-width:34px;text-align:center;font:800 .85rem var(--body);color:var(--snow);background:#24406a;border:1px solid var(--line2);border-bottom-width:3px;border-radius:7px;padding:3px 7px;margin:0 4px 6px 0}
+.key b{display:block;color:var(--snow);margin-bottom:2px}
+.road{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.step{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;color:#c9daec}
+.step b{display:block;color:var(--snow);margin-bottom:4px}
+.tag{display:inline-block;font:800 .7rem var(--body);letter-spacing:.08em;text-transform:uppercase;border-radius:999px;padding:2px 9px;margin-bottom:8px}
+.tag.go{background:rgba(255,122,26,.18);color:#ffb27a}.tag.ok{background:rgba(95,211,141,.16);color:var(--ok)}
+.how{counter-reset:h;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:26px}
+.how .step:before{counter-increment:h;content:counter(h);display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--acc);color:#101b2b;font:400 .9rem var(--display);margin-bottom:8px}
+@media (max-width:860px){.keys{grid-template-columns:repeat(2,minmax(0,1fr))}.road,.how{grid-template-columns:1fr}}
 @media (max-width:860px){.hero-in{grid-template-columns:1fr;padding-bottom:120px}.grid{grid-template-columns:1fr}}
 </style>
 </head>
@@ -54,7 +73,7 @@ footer{color:var(--mut);font-size:.85rem;padding:20px 0 40px;text-align:center}
       <div class="lang"><button data-l="fr" class="on">FR</button><button data-l="en">EN</button></div></div>
     <div class="hero-in">
       <div>
-        <p class="kicker" data-t="kicker">PlayStation · PAL SCES-00992</p>
+        <p class="kicker" data-t="kicker">PlayStation · PAL SCES-00992 · US SCUS-94358 en cours</p>
         <h1 data-t="h1">Le jeu <span>décompilé</span>, porté sur PC</h1>
         <p class="lead" data-t="lead">Cool Boarders 2 lu instruction par instruction et réécrit en C. Avec ça, le jeu tourne nativement sous Windows en haute résolution et en 16:9, avec des images fluides. Le Remix ajoute nos mods par-dessus.</p>
         <div class="btns">
@@ -63,7 +82,14 @@ footer{color:var(--mut);font-size:.85rem;padding:20px 0 40px;text-align:center}
           <a class="btn" href="https://github.com/soaresden/Cb2Remix/tree/remix" data-t="b_mods">Branche des mods</a>
         </div>
       </div>
-      <figure class="tv"><img src="remix/screens/feat_air.png" alt=""><figcaption data-t="cap">Big Air</figcaption></figure>
+      <figure class="tv"><div class="slides" id="slides">
+        <img class="on" src="remix/screens/feat_air.png" alt="" data-c="s1">
+        <img src="remix/screens/feat_crew.png" alt="" data-c="s2" loading="lazy">
+        <img src="remix/screens/feat_boost.png" alt="" data-c="s3" loading="lazy">
+        <img src="remix/screens/feat_ws.png" alt="" data-c="s4" loading="lazy">
+        <img src="remix/screens/feat_snowman.png" alt="" data-c="s5" loading="lazy">
+        <img src="remix/screens/mod_options.png" alt="" data-c="s6" loading="lazy">
+      </div><figcaption id="cap"></figcaption><div class="dots" id="dots"></div></figure>
     </div>
   </div>
   <svg class="mountains" viewBox="0 0 1440 160" preserveAspectRatio="none" aria-hidden="true"><path fill="#0b1728" d="M0 160V96l120-48 110 58 160-86 140 92 120-54 170 70 150-92 160 84 110-40 100 50v80z"/><path fill="#f4fbff" opacity=".9" d="M390 20l-38 20 22-2 16 12 14-14 24 6zM890 14l-40 24 24-4 18 10 14-14 22 4z"/></svg>
@@ -85,36 +111,82 @@ footer{color:var(--mut);font-size:.85rem;padding:20px 0 40px;text-align:center}
       <ul><li data-t="p_1">Résolution interne x2 à x4, sommets au sous-pixel, textures en perspective</li>
           <li data-t="p_2">Images fluides : 60 images/s et plus en course, au lieu de 25</li>
           <li data-t="p_3">Textes et titres redessinés en vectoriel (polices libres)</li>
-          <li data-t="p_4">Menu intégré (F1) : options du Remix en direct, affichage, son</li></ul>
+          <li data-t="p_4">Menu intégré (F1) : options du Remix en direct, affichage, son</li>
+          <li data-t="p_5">F2 : bascule entre graphismes d'origine et nouveaux, en pleine partie</li></ul>
     </section>
     <section class="card">
       <h2 data-t="r_t">Le Remix</h2>
-      <div class="big">v87</div>
+      <div class="big">v90</div>
       <p data-t="r_p">Le patch de mods, appliqué à ton disque dans le navigateur, sur Batocera ou sur PC.</p>
       <ul><li data-t="r_1">Riders cachés jouables, tenues, planches MAX</li>
           <li data-t="r_2">Contrôle en l'air, compteur de vitesse, vues de caméra</li>
+          <li data-t="r_4">Menus des riders et des planches repensés, vraies touches PlayStation en couleur</li>
           <li data-t="r_3">Écran REMIX dans le jeu : chaque mod s'active ou se coupe</li></ul>
       <p style="margin-top:12px"><a href="remix/" data-t="r_go">Ouvrir le patcheur →</a></p>
     </section>
+  </div>
+  <h2 class="sec" data-t="k_h">Le portage PC, <span>à la main</span></h2>
+  <div class="keys">
+    <div class="key"><kbd>F1</kbd><kbd>Échap</kbd><b data-t="k1_t">Menu intégré</b><span data-t="k1_p">Mods du Remix, résolution, 16:9, son. À la manette : L3 + R3.</span></div>
+    <div class="key"><kbd>F2</kbd><b data-t="k2_t">Ancien / nouveau</b><span data-t="k2_p">Graphismes d'origine ou redessinés, en pleine course. À la manette : clic du stick droit seul.</span></div>
+    <div class="key"><kbd>Alt</kbd><kbd>Entrée</kbd><b data-t="k3_t">Plein écran</b><span data-t="k3_p">Ou F11. La fenêtre garde le format choisi (4:3 ou 16:9).</span></div>
+    <div class="key"><kbd>F5</kbd><kbd>F9</kbd><b data-t="k5_t">Sauvegarde rapide</b><span data-t="k5_p">Sauver, recharger, n'importe où. À la manette : stick droit enfoncé + LB / RB.</span></div>
+    <div class="key"><kbd>Tab</kbd><b data-t="k4_t">Accéléré</b><span data-t="k4_p">Maintenu, pour passer les chargements et les attentes.</span></div>
+  </div>
+  <h2 class="sec" data-t="r_h">En <span>chantier</span></h2>
+  <div class="road">
+    <div class="step"><span class="tag go" data-t="t_go">en cours</span><b data-t="w1_t">Deux disques, deux bandes-son</b><span data-t="w1_p">Le portage et le Remix pour le disque américain aussi, et les musiques de l'un dans l'autre, dans les deux sens.</span></div>
+    <div class="step"><span class="tag go" data-t="t_go2">en cours</span><b data-t="w2_t">Neige poudreuse et lumière</b><span data-t="w2_p">Poudreuse soulevée par la planche, éclairage plus naturel ; coupable dans le menu, comme tout le reste.</span></div>
+    <div class="step"><span class="tag ok" data-t="t_go3">fait</span><b data-t="w3_t">Confort</b><span data-t="w3_p">Sauvegarde rapide (F5, F9), jauge de charge des figures, intro passable : onglet CONFORT du menu.</span></div>
+    <div class="step"><span class="tag ok" data-t="t_ok">fait</span><b data-t="w4_t">Textes et HUD redessinés</b><span data-t="w4_p">Titres, chronos, places, points du Big Air : mêmes couleurs et dégradés, en polices libres, nets en x4.</span></div>
+    <div class="step"><span class="tag ok" data-t="t_ok2">fait</span><b data-t="w5_t">Vraies touches PlayStation</b><span data-t="w5_p">Croix bleue, carré rose, triangle vert, rond rouge, jusque sur l'écran titre (Remix v90).</span></div>
+    <div class="step"><span class="tag go" data-t="t_go4">ensuite</span><b data-t="w6_t">Écrans recomposés en 16:9</b><span data-t="w6_p">Menus et écrans fixes redessinés à la largeur de l'écran ; les vidéos restent en 4:3.</span></div>
+  </div>
+  <h2 class="sec" data-t="h_h">Pour <span>jouer</span></h2>
+  <div class="how">
+    <div class="step"><b data-t="h1_t">Ton disque</b><span data-t="h1_p">Cool Boarders 2 européen, en .chd ou .bin/.cue, copié depuis ton propre CD.</span></div>
+    <div class="step"><b data-t="h2_t">Le Remix</b><span data-t="h2_p">Le <a href="remix/">patcheur</a> crée ton disque modifié dans le navigateur, sur Batocera ou sur PC. Rien n'est envoyé.</span></div>
+    <div class="step"><b data-t="h3_t">Le portage natif</b><span data-t="h3_p">À compiler depuis le <a href="https://github.com/soaresden/Cb2Remix/tree/main/port">code</a> ; glisse ton .chd sur cb2native.exe, avec le BIOS PAL à côté.</span></div>
   </div>
   <p class="note" data-t="note">Aucune donnée du jeu n'est publiée : le dépôt ne contient que du code et des recettes. Tout est lu ou calculé depuis le disque du joueur (Cool Boarders 2 Europe, CHD ou BIN/CUE).</p>
 </main>
 <footer data-t="foot">Projet de fans, sans lien avec UEP Systems ni Sony. Cool Boarders est une marque de ses propriétaires.</footer>
 <script>
-const T={en:{kicker:'PlayStation · PAL SCES-00992',h1:'The game, <span>decompiled</span> and ported to PC',
+const T={en:{kicker:'PlayStation · PAL SCES-00992 · US SCUS-94358 in progress',
+s1:'Air control in a race',s2:'Jicchi, Nick and Kelly, finally playable',s3:'SSX style boost',s4:'16:9 widescreen',s5:'Boss, Gray and Snowman in the championship',s6:'Your Remix, set in the game',
+k_h:'The PC port, <span>hands on</span>',k1_t:'Built-in menu',k1_p:'Remix mods, resolution, 16:9, sound. On a pad: L3 + R3.',
+k2_t:'Old / new',k2_p:'Original or redrawn graphics, mid-race. On a pad: click the right stick alone.',
+k3_t:'Fullscreen',k3_p:'Or F11. The window keeps the chosen shape (4:3 or 16:9).',k5_t:'Quick save',k5_p:'Save and reload anywhere. On a pad: right stick pressed + LB / RB.',k4_t:'Fast forward',k4_p:'Hold it to skip loads and waits.',
+r_h:'Work in <span>progress</span>',t_go:'in progress',t_go2:'in progress',t_go3:'done',t_go4:'next',t_ok:'done',t_ok2:'done',
+w1_t:'Two discs, two soundtracks',w1_p:'The port and the Remix for the US disc too, and each disc\'s music in the other, both ways.',
+w2_t:'Powder snow and light',w2_p:'Powder kicked up by the board, more natural lighting; can be switched off in the menu, like everything else.',
+w3_t:'Comfort',w3_p:'Quick save (F5, F9), trick charge meter, skippable intro: CONFORT tab of the menu.',
+w4_t:'Redrawn texts and HUD',w4_p:'Titles, timers, places, Big Air points: same colours and gradients, in free fonts, sharp at x4.',
+w5_t:'Real PlayStation buttons',w5_p:'Blue cross, pink square, green triangle, red circle, right up to the title screen (Remix v90).',
+w6_t:'Screens rebuilt in 16:9',w6_p:'Menus and still screens redrawn to the full width; videos stay 4:3.',
+h_h:'How to <span>play</span>',h1_t:'Your disc',h1_p:'European Cool Boarders 2, as .chd or .bin/.cue, ripped from your own CD.',
+h2_t:'The Remix',h2_p:'The <a href="remix/">patcher</a> builds your modded disc in the browser, on Batocera or on PC. Nothing is uploaded.',
+h3_t:'The native port',h3_p:'Build it from the <a href="https://github.com/soaresden/Cb2Remix/tree/main/port">code</a>; drop your .chd on cb2native.exe, with the PAL BIOS next to it.',
+h1:'The game, <span>decompiled</span> and ported to PC',
 lead:'Cool Boarders 2 read instruction by instruction and rewritten in C. With that, the game runs natively on Windows in high resolution and 16:9, with smooth frames. The Remix adds our mods on top.',
-b_remix:'Install the Remix',b_src:'Source code',b_mods:'Mods branch',cap:'Big Air',
+b_remix:'Install the Remix',b_src:'Source code',b_mods:'Mods branch',
 d_t:'Decompilation',d_p:'binaries (executable and 14 overlays) rebuilt byte for byte from the assembly.',
 d_1:'1,618 readable C functions, checked call by call against the original code',d_2:'Names for the game\'s functions, variables and structures',d_3:'Notes: rider physics, Competition, progression, PAL vs USA',
 p_t:'Native PC port',p_p:'cb2native.exe, no emulator, reads your own .chd.',p_1:'Internal resolution x2 to x4, sub-pixel vertices, perspective-correct textures',
-p_2:'Smooth frames: 60 fps and more in races, instead of 25',p_3:'Texts and titles redrawn as vectors (free fonts)',p_4:'Built-in menu (F1): live Remix options, display, sound',
+p_2:'Smooth frames: 60 fps and more in races, instead of 25',p_3:'Texts and titles redrawn as vectors (free fonts)',p_4:'Built-in menu (F1): live Remix options, display, sound',p_5:'F2: switch between original and new graphics, mid-game',
 r_t:'The Remix',r_p:'The mod patch, applied to your disc in the browser, on Batocera or on PC.',r_1:'Hidden riders playable, outfits, MAX boards',
-r_2:'Air control, speedometer, camera views',r_3:'REMIX screen in the game: switch each mod on or off',r_go:'Open the patcher →',
+r_2:'Air control, speedometer, camera views',r_4:'Reworked rider and board menus, real colour PlayStation buttons',r_3:'REMIX screen in the game: switch each mod on or off',r_go:'Open the patcher →',
 note:'No game data is published: the repository only holds code and recipes. Everything is read or computed from the player\'s own disc (Cool Boarders 2 Europe, CHD or BIN/CUE).',
 foot:'Fan project, not affiliated with UEP Systems or Sony. Cool Boarders is a trademark of its owners.'}};
 const FR={};document.querySelectorAll('[data-t]').forEach(e=>FR[e.dataset.t]=e.innerHTML);T.fr=FR;
 function lang(l){document.documentElement.lang=l;document.querySelectorAll('[data-t]').forEach(e=>{const v=T[l][e.dataset.t];if(v!=null)e.innerHTML=v});
-document.querySelectorAll('.lang button').forEach(b=>b.classList.toggle('on',b.dataset.l==l));try{localStorage.cb2lang=l}catch(e){}}
+document.querySelectorAll('.lang button').forEach(b=>b.classList.toggle('on',b.dataset.l==l));try{localStorage.cb2lang=l}catch(e){}LG=l;cap()}
+const CFR={s1:"Le contrôle en l'air, en course",s2:'Jicchi, Nick et Kelly enfin jouables',s3:'SSX Style Boost',s4:"L'écran large 16:9",s5:'Boss, Gray et Snowman en championnat',s6:'Ton Remix, réglé dans le jeu'};
+let LG='fr',SI=0;const SL=[...document.querySelectorAll('#slides img')],DT=document.getElementById('dots');
+function cap(){const k=SL[SI].dataset.c;document.getElementById('cap').textContent=(LG=='en'?T.en:CFR)[k]}
+function go(i){SL[SI].classList.remove('on');DT.children[SI].classList.remove('on');SI=(i+SL.length)%SL.length;SL[SI].classList.add('on');DT.children[SI].classList.add('on');cap()}
+SL.forEach((_,i)=>{const b=document.createElement('button');b.setAttribute('aria-label',String(i+1));b.onclick=()=>{go(i);clearInterval(TM);TM=setInterval(()=>go(SI+1),4500)};DT.appendChild(b)});
+DT.children[0].classList.add('on');cap();let TM=setInterval(()=>go(SI+1),4500);
 document.querySelectorAll('.lang button').forEach(b=>b.onclick=()=>lang(b.dataset.l));
 let L0='fr';try{L0=localStorage.cb2lang||(navigator.language||'fr').slice(0,2)}catch(e){}if(L0!='fr')lang('en');
 const c=document.getElementById('snow'),x=c.getContext('2d');let F=[];

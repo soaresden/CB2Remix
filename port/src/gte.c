@@ -1,5 +1,6 @@
 /* GTE (coprocesseur 2) : calculs 3D, éclairage et projection, comme le matériel (division UNR comprise). */
 #include "psx.h"
+#include <string.h>
 
 #define D (P->gte.d)
 #define C (P->gte.c)
@@ -352,4 +353,12 @@ void gte_write_ctrl(int r, u32 v) {
     case 31: C[31] = v & 0x7ffff000; if (C[31] & 0x7f87e000) C[31] |= 0x80000000u; break;
     default: C[r] = v; break;
     }
+}
+
+/* sauvegarde rapide : registres internes (le reste est dans P->gte) ; au chargement, la table des positions précises
+ * (affichage seulement) est vidée : elle se remplit dès les projections suivantes */
+void gte_state(StIo io, int load) {
+    io(&flag, sizeof flag); io(&sf, sizeof sf); io(&lm, sizeof lm); io(raw, sizeof raw); io(vsrc, sizeof vsrc);
+    io(&prec_seq, sizeof prec_seq);
+    if (load) { memset(pc, 0, sizeof pc); memset(occ, 0, sizeof occ); }
 }

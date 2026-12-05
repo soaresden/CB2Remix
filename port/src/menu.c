@@ -8,8 +8,9 @@
 #include <string.h>
 #include <stdlib.h>
 
-Settings cfg = { 0, 0, 0, 10, 0, 1, 1, 1, 1, 0, 1 };
-int menu_open, menu_tab, menu_cursor;
+Settings cfg = { 0, 0, 0, 10, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0 };
+int menu_open, menu_tab, menu_cursor, menu_action;
+char cfg_music_path[700];
 static int remix;
 
 #define FLAGS 0x57438
@@ -66,10 +67,10 @@ static void remix_toggle(int bit) {
 
 void menu_init(int has_remix) { remix = has_remix; menu_tab = remix ? 0 : NREMIX; }
 
-int menu_ntabs(void) { return NREMIX + 2; }
+int menu_ntabs(void) { return NREMIX + 3; }
 const char *menu_tab_name(int t) {
     if (t < NREMIX) return TABS[t].name;
-    return t == NREMIX ? "AFFICHAGE" : "SON";
+    return t == NREMIX ? "AFFICHAGE" : t == NREMIX + 1 ? "SON" : "CONFORT";
 }
 static int tab_ok(int t) { return t >= NREMIX || remix; }
 
@@ -97,8 +98,14 @@ int menu_lines(MenuLine *out) {
         snprintf(out[n].label, 64, "Textures (en x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.hdtex ? "lissées (essai)" : "d'origine (pixels)");
         snprintf(out[n].label, 64, "Images par seconde"); snprintf(out[n++].value, 40, "%s", cfg.interp ? "fluides (interpolées)" : "d'origine (25 en course)");
         snprintf(out[n].label, 64, "Taille de la fenêtre"); snprintf(out[n++].value, 40, "%s", SCALE[cfg.scale]);
-    } else {
+    } else if (menu_tab == NREMIX + 1) {
         snprintf(out[n].label, 64, "Volume"); snprintf(out[n++].value, 40, "%d %%", cfg.volume * 10);
+        if (cb2_version != CB2_AUTRE) { snprintf(out[n].label, 64, "Musiques"); snprintf(out[n++].value, 40, "%s", version_music_label()); }
+    } else {
+        snprintf(out[n].label, 64, "Passer l'intro (au prochain lancement)"); snprintf(out[n++].value, 40, "%s", cfg.skip_intro ? "oui" : "non");
+        snprintf(out[n].label, 64, "Jauge de charge des figures"); snprintf(out[n++].value, 40, "%s", cfg.jauge ? "oui" : "non");
+        snprintf(out[n].label, 64, "Sauvegarde rapide (Entrée : maintenant)"); snprintf(out[n++].value, 40, "F5");
+        snprintf(out[n].label, 64, "La recharger (Entrée : maintenant)"); snprintf(out[n++].value, 40, "Maj+F5, F9");
     }
     return n;
 }
@@ -128,8 +135,13 @@ int menu_input(int k) {           /* renvoie 1 si un réglage d'affichage a chan
             case 9: cfg.scale = (cfg.scale + 4 + d) % 4; break;
             }
             changed = 1;
-        } else {
-            cfg.volume += d; if (cfg.volume < 0) cfg.volume = 0; if (cfg.volume > 10) cfg.volume = 10;
+        } else if (menu_tab == NREMIX + 1) {
+            if (menu_cursor == 1) { cfg.music ^= 1; version_music_apply(); }
+            else { cfg.volume += d; if (cfg.volume < 0) cfg.volume = 0; if (cfg.volume > 10) cfg.volume = 10; }
+        } else switch (menu_cursor) {
+            case 0: cfg.skip_intro ^= 1; break;
+            case 1: cfg.jauge ^= 1; break;
+            case 2: case 3: if (k == MK_OK) { menu_action = menu_cursor - 1; menu_open = 0; settings_save(); } break;
         }
         break;
     }
@@ -142,9 +154,10 @@ static char ini_path[700];
 void settings_load(const char *dir) {
     snprintf(ini_path, sizeof ini_path, "%scb2native.ini", dir);
     FILE *f = fopen(ini_path, "r"); if (!f) return;
-    char l[128];
+    char l[800];
     while (fgets(l, sizeof l, f)) {
         int v; char k[64];
+        if (!strncmp(l, "musiques_de=", 12)) { snprintf(cfg_music_path, sizeof cfg_music_path, "%s", l + 12); cfg_music_path[strcspn(cfg_music_path, "\r\n")] = 0; continue; }
         if (sscanf(l, "%63[^=]=%d", k, &v) != 2) continue;
         if (!strcmp(k, "plein_ecran")) cfg.fullscreen = !!v;
         else if (!strcmp(k, "format")) cfg.aspect = v >= 0 && v < 3 ? v : 0;
@@ -156,13 +169,17 @@ void settings_load(const char *dir) {
         else if (!strcmp(k, "interpolation")) cfg.interp = !!v;
         else if (!strcmp(k, "textures_hd")) cfg.hdtex = !!v;
         else if (!strcmp(k, "textes_redessines")) cfg.hd2d = !!v;
+        else if (!strcmp(k, "musiques_autre_version")) cfg.music = !!v;
         else if (!strcmp(k, "resolution")) cfg.res = v >= 1 && v <= 4 ? v - 1 : 1;
+        else if (!strcmp(k, "passer_intro")) cfg.skip_intro = !!v;
+        else if (!strcmp(k, "jauge_figures")) cfg.jauge = !!v;
     }
     fclose(f);
 }
 void settings_save(void) {
     if (!ini_path[0]) return;
     FILE *f = fopen(ini_path, "w"); if (!f) return;
-    fprintf(f, "plein_ecran=%d\nformat=%d\nlissage=%d\nvolume=%d\ntaille=%d\nresolution=%d\nsous_pixel=%d\nperspective=%d\ninterpolation=%d\ntextures_hd=%d\ntextes_redessines=%d\n", cfg.fullscreen, cfg.aspect, cfg.smooth, cfg.volume, cfg.scale, cfg.res + 1, cfg.subpix, cfg.persp, cfg.interp, cfg.hdtex, cfg.hd2d);
+    fprintf(f, "plein_ecran=%d\nformat=%d\nlissage=%d\nvolume=%d\ntaille=%d\nresolution=%d\nsous_pixel=%d\nperspective=%d\ninterpolation=%d\ntextures_hd=%d\ntextes_redessines=%d\npasser_intro=%d\njauge_figures=%d\n", cfg.fullscreen, cfg.aspect, cfg.smooth, cfg.volume, cfg.scale, cfg.res + 1, cfg.subpix, cfg.persp, cfg.interp, cfg.hdtex, cfg.hd2d, cfg.skip_intro, cfg.jauge);
+    fprintf(f, "musiques_autre_version=%d\nmusiques_de=%s\n", cfg.music, cfg_music_path);
     fclose(f);
 }

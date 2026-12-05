@@ -16,7 +16,7 @@ from ttf import Font
 NL = chr(10)
 ICI = os.path.dirname(os.path.abspath(__file__))
 POL = os.path.join(ICI, '..', 'polices')
-FONTS = {'changa': 'ChangaOne-Italic.ttf', 'marker': 'PermanentMarker-Regular.ttf', 'tinos': 'Tinos-Bold.ttf'}
+FONTS = {'changa': 'ChangaOne-Italic.ttf', 'marker': 'PermanentMarker-Regular.ttf', 'tinos': 'Tinos-Bold.ttf', 'anton': 'Anton-Regular.ttf'}
 
 # (texte, police, endroit dans la mémoire vidéo : page x, page y, profondeur, palette x, palette y, u0, v0, largeur,
 #  hauteur ; empreinte attendue, ou None : toutes les variantes trouvées à cet endroit dont le texte s'ajuste)
@@ -102,10 +102,6 @@ CATALOGUE = [
     ('CINDY', 'marker', (384, 256, 0, 880, 465, 48, 176, 40, 12), 0x91b43993),
     ('BOSS', 'marker', (384, 256, 0, 880, 465, 88, 176, 40, 12), 0x29352bd1),
     ('RECORD', 'marker', (384, 256, 0, 944, 460, 144, 0, 48, 12), 0x9d59b943),
-    ('TOTAL', 'marker', (384, 256, 0, 960, 460, 168, 36, 24, 8), 0x129b4e57),
-    ('SECT1', 'marker', (384, 256, 0, 960, 460, 168, 44, 24, 8), 0x61ecaddc),
-    ('SECT3', 'marker', (384, 256, 0, 960, 460, 112, 52, 24, 8), 0xfa27b49a),
-    ('SECT2', 'marker', (384, 256, 0, 960, 460, 168, 52, 24, 8), 0xe06493de),
     ('HALFPIPE', 'changa', (512, 0, 0, 768, 452, 0, 176, 112, 24), 0x6e6dc0ae),
     ('FREE STYLE', 'changa', (512, 256, 0, 768, 451, 0, 0, 128, 24), 0xed9a08a6),
     ('NEW', 'changa', (512, 256, 0, 784, 456, 112, 208, 56, 32), 0x0a6449e5),
@@ -135,6 +131,36 @@ CATALOGUE = [
     ('8', 'changa', (320, 256, 0, 816, 460, 192, 208, 24, 24), 0xab4ad9a1),
     ('9', 'changa', (320, 256, 0, 816, 460, 216, 208, 24, 24), 0x4d5893c3),
 ]
+
+# HUD des épreuves (Big Air : tableau des points ; courses : chiffres et petite police). ATLAS : glyphe d'une planche de
+# caractères ; il suffit que la planche (page + palette) soit utilisée dans un vidage, le glyphe lui-même peut n'y
+# apparaître dans aucun élément.
+ATLAS = -1
+CATALOGUE += [
+    ('SPEED', 'marker', (320, 0, 0, 944, 466, 180, 104, 40, 16), None),
+    ('SPIN', 'marker', (320, 0, 0, 944, 466, 0, 120, 40, 16), None),
+    ('FAKIE', 'marker', (320, 0, 0, 944, 466, 40, 120, 40, 16), None),
+    ('GRAB', 'marker', (320, 0, 0, 944, 466, 80, 120, 40, 16), None),
+    ('DISTANCE', 'marker', (320, 0, 0, 944, 466, 120, 120, 40, 16), None),
+    ('LANDING', 'marker', (320, 0, 0, 944, 466, 160, 120, 40, 16), None),
+    ('Pts', 'marker', (320, 256, 0, 976, 465, 240, 144, 16, 12), None),
+    ('pts', 'marker', (320, 0, 0, 896, 465, 232, 24, 24, 12), None),
+]
+CATALOGUE += [(str(k), 'changa', (384, 256, 0, 800, 460, 128 + 12 * k, 176, 12, 16), ATLAS) for k in range(10)]
+# HUD des courses : chrono et vitesse (chiffres penchés 8 x 16), km/h, TIME, place (1st .. 8TH)
+CATALOGUE += [(str(k), 'changa', (384, 256, 0, 864, 461, 80 + 8 * k, 60, 8, 16), ATLAS) for k in range(10)]
+CATALOGUE += [('km/h', 'changa', (320, 256, 0, 784, 460, 168, 144, 24, 16), None),
+              ('TIME', 'changa', (384, 256, 0, 848, 460, 80, 48, 32, 12), None)]
+CATALOGUE += [(t, 'changa', (320, 256, 0, 864, 460, 24 * k, 232, 25, 24), ATLAS)
+              for k, t in enumerate(['1st', '2nd', '3rd', '4TH', '5TH', '6TH', '7TH', '8TH'])]
+# étiquettes du chrono (24 x 8 texels, lettres étroites et grasses : Anton)
+CATALOGUE += [(t, 'anton', (384, 256, 0, 960, 460, u, v, 24, 8), None)
+              for t, u, v in [('TOTAL', 168, 36), ('SECT1', 168, 44), ('SECT2', 168, 52), ('SECT3', 112, 52)]]
+# petite police manuscrite (planche ASCII 16 x 8 x 12, à partir de l'espace) : chiffres, ponctuation utile, majuscules
+CATALOGUE += [(ch, 'marker', (320, 256, 0, 992, 460, (ord(ch) % 16) * 8, (ord(ch) - 32) // 16 * 12, 8, 12), ATLAS)
+              for ch in ':.-/!?' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']
+# ses chiffres : penchés, ronds (Changa One ; le 0 de Permanent Marker fait une goutte)
+CATALOGUE += [(ch, 'changa', (320, 256, 0, 992, 460, (ord(ch) % 16) * 8, (ord(ch) - 32) // 16 * 12, 8, 12), ATLAS) for ch in '0123456789']
 
 F = ['x', 'y', 'w', 'h', 'px', 'py', 'dp', 'cx', 'cy', 'u0', 'v0', 'u1', 'v1', 'kind', 'semi', 'raw', 'r', 'g', 'b']
 
@@ -261,18 +287,38 @@ def dilate(m, r):
     return o
 
 
-def effects(P, W, H, ro, dx, dy):
+def effects(P, W, H, ro, dx, dy, wg=0):
     """silhouette (texels) : remplissage + contour de rayon ro + ombre décalée de (dx, dy), calculés 4 fois plus fin"""
     Q = [[(x * 4, y * 4) for x, y in p] for p in P]
     f = raster(Q, W * 4, H * 4, 2) >= 0.5
+    if wg < 0: f = ~dilate(~f, -wg * 4)
+    elif wg > 0: f = dilate(f, wg * 4)
     d = dilate(f, ro * 4); d = d | shift(d, dx * 4, dy * 4)
     return d.reshape(H, 4, W, 4).mean((1, 3)) >= 0.5
+
+
+def split_fill(c, alpha):
+    """remplissage = pixels clairs ; le contour / l'ombre (sombres, même rouges : luminance) n'en font pas partie.
+    Seuil d'Otsu sur la luminance des pixels opaques ; s'il n'y a pas deux groupes nets : canal le plus fort > 8,5."""
+    old = alpha & (c.max(-1) > 8.5)
+    lum = c @ np.array([0.30, 0.59, 0.11])
+    v = np.sort(lum[alpha])
+    if len(v) < 8: return old
+    best = None
+    for k in range(1, len(v)):
+        if v[k] == v[k - 1]: continue
+        a, b = v[:k], v[k:]
+        w = len(a) * len(b) * (a.mean() - b.mean()) ** 2
+        if not best or w > best[0]: best = (w, (v[k - 1] + v[k]) / 2, a.mean(), b.mean())
+    if not best or best[3] < 2 * max(best[2], 0.5): return old
+    fill = alpha & (lum > best[1])
+    return fill if fill.sum() >= 4 else old
 
 
 def fit(font, text, t):
     """mesure la recette d'un élément (texels décodés t)"""
     H, W = t.shape; c = rgb(t); alpha = t != 0
-    fill = alpha & (c.max(-1) > 8.5)                         # intérieur coloré (pas le contour ni l'ombre sombres)
+    fill = split_fill(c, alpha)                              # intérieur (pas le contour ni l'ombre, clairs ou sombres)
     if fill.sum() < 4: return None
     ys, xs = np.nonzero(fill); box0 = (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)
     best = None
@@ -287,14 +333,29 @@ def fit(font, text, t):
                     if not best or s > best[0]: best = (s, skew, track, box)
     s, skew, track, box = best
     P, C = place(font, text, skew, track, box)
+    wg = 0
+    Q = [[(x * 4, y * 4) for x, y in p] for p in P]
+    f4 = raster(Q, W * 4, H * 4, 2) >= 0.5
+    for g in ():                                            # graisse : essayée, déforme (BIG AIR) ; gardée à 0
+        m = ~dilate(~f4, -g * 4) if g < 0 else dilate(f4, g * 4)
+        v = iou(m.reshape(H, 4, W, 4).mean((1, 3)) >= 0.5, fill)
+        if v > s + 0.01: s, wg = v, g
     dark = alpha & ~fill
     bs = (iou(fill, alpha), 0, 0, 0)
     if dark.sum() >= 3:
         for ro in (0, 0.5, 1.0, 1.5):
             for dx in range(0, 3):
                 for dy in range(0, 3):
-                    v = iou(effects(P, W, H, ro, dx, dy), alpha)
+                    v = iou(effects(P, W, H, ro, dx, dy, wg), alpha)
                     if v > bs[0] + 1e-9: bs = (v, ro, dx, dy)
+    # rien de coupé : si le remplissage touche le bord de la case (planches de caractères serrées), le glyphe est
+    # replacé un peu en retrait pour que contour et ombre tiennent entiers dans la case
+    ro, sdx, sdy = bs[1], bs[2], bs[3]
+    m = max(ro, 0.5 if dark.sum() >= 3 else 0)
+    x0, y0, x1, y1 = box
+    nb = (max(x0, m), max(y0, m), min(x1, W - m - sdx), min(y1, H - m - sdy))
+    if nb != tuple(box) and nb[2] - nb[0] > 1 and nb[3] - nb[1] > 1:
+        box = nb; P, C = place(font, text, skew, track, box)
     shadow = tuple(int(round(v)) for v in np.median(c[dark], 0)) if dark.any() else (0, 0, 0)
     stp = (t & 0x8000) != 0
     stp_f = bool(stp[fill].mean() >= 0.5); stp_s = bool(stp[dark].mean() >= 0.5) if dark.any() else stp_f
@@ -305,8 +366,11 @@ def fit(font, text, t):
     for j in range(H):
         if rows[j] is None:
             k = min((k for k in range(H) if rows[k] is not None), key=lambda k: abs(k - j)); rows[j] = rows[k]
+    if H >= 3:                                                # dégradé : lignes lissées [1 2 1] (le jeu alterne des bandes)
+        R0 = [np.array(r, float) for r in rows]
+        rows = [tuple(int(round(v)) for v in (R0[max(0, j - 1)] + 2 * R0[j] + R0[min(H - 1, j + 1)]) / 4) for j in range(H)]
     return dict(score=s, ombre_score=bs[0], skew=skew, track=track, box=box, contours=C, orad=bs[1], sdx=bs[2], sdy=bs[3],
-                shadow=shadow, rows=rows, stp_f=stp_f, stp_s=stp_s)
+                shadow=shadow, rows=rows, stp_f=stp_f, stp_s=stp_s, wg=wg)
 
 
 def c15(c, stp=False):
@@ -324,11 +388,12 @@ def main():
     for text, fk, r, want in CATALOGUE:
         r = tuple(r); found = {}
         for els, vr in dumps:
-            ok = any(min(e['u0'], e['u1']) == r[5] and min(e['v0'], e['v1']) == r[6] and abs(e['u1'] - e['u0']) + 1 == r[7]
+            ok = want == ATLAS and any((e['px'], e['py'], e['dp'], e['cx'], e['cy']) == r[:5] for e in els) or any(min(e['u0'], e['u1']) == r[5] and min(e['v0'], e['v1']) == r[6] and abs(e['u1'] - e['u0']) + 1 == r[7]
                      and abs(e['v1'] - e['v0']) + 1 == r[8] and (e['px'], e['py'], e['dp'], e['cx'], e['cy']) == r[:5] for e in els)
             if not ok: continue
             t = decode(vr, r); h = fnv(t)
-            if want is not None and h != want: continue
+            if want is not None and want != ATLAS and h != want: continue
+            if not (t != 0).any(): continue
             if h not in found: found[h] = t
         for h, t in found.items():
             if (h, r[7], r[8]) in seen: continue
@@ -337,8 +402,8 @@ def main():
                 print('  rejeté %-14s %08x %s' % (text, h, R and round(R['score'], 2))); continue
             seen.add((h, r[7], r[8]))
             R.update(text=text, font=fk, w=r[7], h=r[8], sum=h)
-            print('%-18s %08x  recouvrement %.2f  silhouette %.2f  penche %.2f  espace %.2f  contour %.1f  ombre (%d,%d)' % (
-                text, h, R['score'], R['ombre_score'], R['skew'], R['track'], R['orad'], R['sdx'], R['sdy']))
+            print('%-18s %08x  recouvrement %.2f  silhouette %.2f  penche %.2f  espace %.2f  contour %.1f  ombre (%d,%d)  graisse %+.2f' % (
+                text, h, R['score'], R['ombre_score'], R['skew'], R['track'], R['orad'], R['sdx'], R['sdy'], R['wg']))
             recs.append(R)
         if not found: print('  absent  %-14s' % text)
     write_c(recs, os.path.join(ICI, '..', 'src', 'hd2d_recettes.c'))
@@ -359,9 +424,9 @@ def write_c(recs, path):
     L.append('')
     L.append('const Hd2dRecette hd2d_recettes[] = {')
     for i, R in enumerate(recs):
-        L.append('    { 0x%08xu, %d, %d, p%d, n%d, %d, r%d, 0x%04x, %d, %d, %d },   /* %s */' % (
+        L.append('    { 0x%08xu, %d, %d, p%d, n%d, %d, r%d, 0x%04x, %d, %d, %d, %d },   /* %s */' % (
             R['sum'], R['w'], R['h'], i, i, len(R['contours']), i, c15(R['shadow'], R['stp_s']), R['sdx'], R['sdy'],
-            int(round(R['orad'] * 16)), R['text']))
+            int(round(R['orad'] * 16)), int(round(R['wg'] * 16)), R['text']))
     L.append('};')
     L.append('const int hd2d_nrecettes = %d;' % len(recs))
     open(path, 'w', encoding='utf-8', newline=NL).write(NL.join(L) + NL)

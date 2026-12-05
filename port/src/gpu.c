@@ -76,7 +76,7 @@ u32 gpu_stat(void) {
     s |= (u32)dma_dir << 29;
     if (dma_dir == 1 || dma_dir == 2) s |= 1u << 25; else if (dma_dir == 3) s |= 1u << 25;
     int odd = (disp_mode & 0x20) ? (P->frames & 1) : (P->line & 1);
-    if (P->line < 288) s |= (u32)odd << 31;
+    if (P->line < hw_vbl_line) s |= (u32)odd << 31;
     if ((disp_mode & 0x20) && (P->frames & 1)) s |= 1u << 13;
     return s;
 }
@@ -1234,3 +1234,22 @@ void gpu_display_rect(int *x, int *y, int *w, int *h, int *is24) {
 }
 
 void gpu_vblank(void) {}
+
+/* sauvegarde rapide (etat.c) : mémoire vidéo d'origine et registres du GPU. Au chargement, la copie agrandie est refaite
+ * à partir de la mémoire vidéo (comme un changement de résolution) et les images enregistrées pour l'interpolation sont
+ * oubliées (affichage seulement : le jeu redessine tout à l'image suivante). */
+void gpu_state(StIo io, int load) {
+    gpu_flush();
+    io(vram_buf, sizeof vram_buf); io(&stat_, sizeof stat_);
+    int *iv[] = { &tex_x, &tex_y, &tex_depth, &semi_mode, &dither, &draw_display, &tex_disable, &flip_x, &flip_y, &da_x1, &da_y1,
+                  &da_x2, &da_y2, &off_x, &off_y, &set_mask, &check_mask, &disp_x, &disp_y, &h1, &h2, &v1, &v2, &disp_mode,
+                  &disp_off, &dma_dir, &irq, &ncmd, &need, &poly_line, &load_active, &load_x, &load_y, &load_w, &load_h, &load_i,
+                  &store_active, &store_x, &store_y, &store_w, &store_h, &store_i, &pg_x, &pg_y, &pg_depth, &clut_x, &clut_y };
+    for (size_t i = 0; i < sizeof iv / sizeof *iv; i++) io(iv[i], sizeof(int));
+    io(&tw_mask_x, 4); io(&tw_mask_y, 4); io(&tw_off_x, 4); io(&tw_off_y, 4); io(cmd, sizeof cmd); io(&read_latch, 4);
+    if (!load) return;
+    if (ncmd < 0 || ncmd > 16) ncmd = need = 0;
+    tex_src = vram_buf;
+    if (gpu_hvram) { int s = gpu_scale; gpu_scale = 0; gpu_set_scale(s); }
+    r_last = r_prev = -1; for (int i = 0; i < 3; i++) recs[i].n = 0;
+}

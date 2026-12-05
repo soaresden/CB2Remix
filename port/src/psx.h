@@ -85,6 +85,8 @@ u32  gte_read_ctrl(int r); void gte_write_ctrl(int r, u32 v);
 void hw_reset(void);
 u32  io_read(u32 a, int size); void io_write(u32 a, u32 v, int size);
 void hw_tick(void);                  /* avance les événements jusqu'à cpu.cycles */
+extern int hw_hz, hw_vbl_line;       /* 50 / 288 (PAL) ou 60 / 240 (NTSC) */
+void hw_set_ntsc(int on);
 
 /* GPU */
 void gpu_reset(void);
@@ -120,6 +122,14 @@ void cd_dma(u32 madr, u32 bcr);
 void cd_tick(void);
 int  cd_read_sector_user(u32 lba, u8 *out2048);
 int  iso_find(const char *name, u32 *lba, u32 *size);
+extern char cd_licence;              /* région rendue par GetID : 'E' (Europe), 'A' (Amérique), 'I' (Japon) */
+/* musiques d'un autre disque (version.c) : pistes audio lues sur ce disque à la place de celles du jeu */
+int  cd_music_open(const char *path);                 /* 1 si le disque s'ouvre */
+void cd_music_close(void);
+void cd_music_map(const u8 *map);                    /* map[piste du jeu] = piste de l'autre disque (0 : la sienne) */
+void cd_music_enable(int on);                        /* prend effet tout de suite, même en pleine lecture */
+int  cd_music_ready(void);                           /* un disque de musiques est ouvert */
+int  cd_image_boot(const char *path, char *exe, int n);   /* nom de l'exe de démarrage d'une image (SYSTEM.CNF) */
 
 /* SIO0 (manettes) */
 void sio_reset(void);
@@ -131,6 +141,16 @@ extern volatile u16 pad_buttons;     /* actif à 1 : bits de la manette PS (SELE
 void spu_reset(void);
 u16  spu_read(u32 a); void spu_write(u32 a, u16 v);
 void spu_dma(u32 madr, u32 bcr, u32 chcr);
+
+/* sauvegarde rapide (etat.c) : chaque module passe son état à io (écrit, ou relu quand load est vrai) ; seulement
+ * l'état de la machine émulée, pas les caches d'affichage (refaits après un chargement) */
+typedef void (*StIo)(void *p, size_t n);
+void cpu_state(StIo io); void hw_state(StIo io); void gte_state(StIo io, int load);
+void gpu_state(StIo io, int load); void cd_state(StIo io); void spu_state(StIo io, int load);
+void mdec_state(StIo io, int load); void sio_state(StIo io);
+int  etat_sauver(const char *path, u32 meta);           /* 1 si écrit */
+int  etat_charger(const char *path, u32 *meta);         /* 1 si chargé ; 0 : machine inchangée (etat_erreur dit pourquoi) */
+extern const char *etat_erreur;
 
 /* événements planifiés (cycles absolus) */
 void sched_add(int id, u64 at);

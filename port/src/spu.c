@@ -208,3 +208,11 @@ void spu_debug(void) {
     fprintf(stderr, "[spu] main %04x %04x cd %04x %04x ext %04x %04x cnt %04x rev %04x %04x kon %u\n", regs[0x180 / 2], regs[0x182 / 2],
             regs[0x1b0 / 2], regs[0x1b2 / 2], regs[0x1b4 / 2], regs[0x1b6 / 2], regs[0x1aa / 2], regs[0x184 / 2], regs[0x186 / 2], n_kon);
 }
+
+/* sauvegarde rapide : registres, mémoire du SPU, voix, audio du CD en attente ; au chargement, la sortie déjà
+ * mixée (pas encore jouée) est abandonnée */
+void spu_state(StIo io, int load) {
+    io(regs, sizeof regs); io(spu_ram, sizeof spu_ram); io(&xfer_addr, sizeof xfer_addr); io(&endx, sizeof endx);
+    io(V, sizeof V); io(cd_buf, sizeof cd_buf); io(&cd_w, sizeof cd_w); io(&cd_r, sizeof cd_r);
+    if (load) out_r = out_w;
+}

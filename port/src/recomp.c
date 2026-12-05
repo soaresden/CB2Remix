@@ -390,6 +390,9 @@ static int cmp_cb(const void *a, const void *b) {
     if (x->pc != y->pc) return x->pc < y->pc ? -1 : 1;
     return x->off < y->off ? -1 : x->off > y->off;
 }
+/* rang du bloc parmi ceux de la même adresse (versions d'overlays), compté depuis le premier, même quand ils sont
+ * répartis sur deux fichiers */
+static int vnum(u32 i) { int v = 0; while (i > (u32)v && cb[i - v - 1].pc == cb[i].pc) v++; return v; }
 int rc_generate(const char *dir) {
     if (!ncb) return 0;
     qsort(cb, ncb, sizeof *cb, cmp_cb);
@@ -400,7 +403,7 @@ int rc_generate(const char *dir) {
         g = fopen(path, "w"); if (!g) return -1;
         fprintf(g, "/* Généré par cb2native --gen-c depuis le disque du joueur : ne pas mettre dans un dépôt. */\n#include \"recomp.h\"\n\n");
         for (u32 i = fi * PER; i < ncb && i < (fi + 1) * PER; i++) {
-            var = (i && cb[i - 1].pc == cb[i].pc) ? var + 1 : 0;
+            var = vnum(i);
             char nm[32]; snprintf(nm, sizeof nm, "b_%08x_%d", cb[i].pc, var);
             fprintf(g, "static const u32 w_%08x_%d[%u] = {", cb[i].pc, var, cb[i].n);
             for (u32 k = 0; k < cb[i].n; k++) fprintf(g, "%s0x%08x", k ? "," : "", pool[cb[i].off + k]);
@@ -408,9 +411,8 @@ int rc_generate(const char *dir) {
             gen_block(cb[i].pc, pool + cb[i].off, cb[i].n, nm);
         }
         fprintf(g, "const RBlock rc_part%03u[] = {\n", fi);
-        var = 0;
         for (u32 i = fi * PER; i < ncb && i < (fi + 1) * PER; i++) {
-            var = (i && cb[i - 1].pc == cb[i].pc) ? var + 1 : 0;
+            var = vnum(i);
             fprintf(g, "    { 0x%08xu, %u, w_%08x_%d, b_%08x_%d },\n", cb[i].pc, cb[i].n, cb[i].pc, var, cb[i].pc, var);
         }
         fprintf(g, "};\n");
