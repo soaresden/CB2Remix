@@ -246,10 +246,33 @@ static inline int hd_near(u16 a, u16 b) {
     return abs(dr) <= HD_NEAR && abs(dg) <= HD_NEAR && abs(db) <= HD_NEAR;
 }
 
+/* Image « photo » (portrait d'un rider, peau, mur du menu) : plus de HD_PHOTO couleurs distinctes dans la palette
+ * (8 bits) ou dans la tuile (15 bits). Les contours vectorisés y étalent les visages en taches (le groupe de couleurs
+ * le plus lourd l'emporte sur chaque point) : ces tuiles gardent leurs texels tels quels, comme sans l'option. Les
+ * textures à 16 couleurs (4 bits : lettres, logos, tenues des riders en course) sont toujours vectorisées. */
+#ifndef HD_PHOTO
+#define HD_PHOTO 64
+#endif
+static int hd_photo(int dp, int cx, int cy, u16 src[HT + 2][HT + 2]) {
+    if (dp == 0) return 0;
+    u32 seen[32768 / 32]; memset(seen, 0, sizeof seen);
+    int n = 0;
+    if (dp == 1) { for (int i = 0; i < 256; i++) { u16 c = TX(cx + i, cy) & 0x7fff; if (c && !(seen[c >> 5] & (1u << (c & 31)))) { seen[c >> 5] |= 1u << (c & 31); n++; } } }
+    else for (int y = 0; y < HT + 2; y++) for (int x = 0; x < HT + 2; x++) { u16 c = src[y][x] & 0x7fff; if (c && !(seen[c >> 5] & (1u << (c & 31)))) { seen[c >> 5] |= 1u << (c & 31); n++; } }
+    return n > HD_PHOTO;
+}
+
 static void hd_build(const HJob *j) {
     int tu, tv, px, py, dp, cx, cy; hd_key(j->key, &tu, &tv, &px, &py, &dp, &cx, &cy);
     static __thread u16 src[HT + 2][HT + 2];
     for (int y = 0; y < HT + 2; y++) for (int x = 0; x < HT + 2; x++) src[y][x] = hd_texel(px, py, dp, cx, cy, tu * HT + x - 1, tv * HT + y - 1);
+    if (hd_photo(dp, cx, cy, src)) {         /* texels d'origine, chacun en bloc HF x HF */
+        for (int ty = 0; ty < HT; ty++) for (int tx = 0; tx < HT; tx++) {
+            u16 c = src[ty + 1][tx + 1], *o = j->px + (size_t)ty * HF * HW + tx * HF;
+            for (int b = 0; b < HF; b++) for (int a = 0; a < HF; a++) o[b * HW + a] = c;
+        }
+        return;
+    }
     for (int ty = 0; ty < HT; ty++) for (int tx = 0; tx < HT; tx++) {
         u16 c[9]; int cl[9], rep[9], nc = 0;
         for (int k = 0; k < 9; k++) {
@@ -438,6 +461,18 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
     double inv = 1.0 / (double)(w[0] + w[1] + w[2]);   /* = aire (constante) */
     FxG *G = S > 1 ? fx_cur : 0; FxTri ft; int fxi = 0;   /* effets : tampon d'informations de la cible (fx.c), */
     const s64 w0[3] = { w[0], w[1], w[2] };              /* préparé au premier pixel de ce cœur */
+    /* Sommets précis (x2..x4) : les parties d'un modèle (torse, bras…) sont projetées chacune avec sa matrice ; leurs
+     * sommets communs, confondus une fois arrondis au pixel comme sur la console, diffèrent d'une fraction de pixel au
+     * sous-pixel, et une fente laisse voir le fond entre deux triangles voisins (traits blancs sur les riders). Chaque
+     * arête d'un triangle 3D opaque est donc poussée d'un demi-pixel de la cible : les fentes de moins d'un pixel de
+     * la cible sont comblées, la silhouette grossit d'un demi-pixel de la cible au plus. En x1, rien ne change. */
+    s64 ex[3] = { 0, 0, 0 };
+    int expand = S > 1 && (gpu_subpixel || gpu_interp) && !semi && p0->z > 0 && p1->z > 0 && p2->z > 0;
+    if (expand) {                                        /* distance à l'arête = w / |arête| ; un demi-pixel de la cible = FP unités */
+        ex[0] = (s64)(FP * sqrt((double)(x2 - x1) * (x2 - x1) + (double)(y2 - y1) * (y2 - y1)));
+        ex[1] = (s64)(FP * sqrt((double)(x0 - x2) * (x0 - x2) + (double)(y0 - y2) * (y0 - y2)));
+        ex[2] = (s64)(FP * sqrt((double)(x1 - x0) * (x1 - x0) + (double)(y1 - y0) * (y1 - y0)));
+    }
     double at[6][3]; int na = 0;
     if (gouraud) for (int k = 0; k < 3; k++) {
         double a0 = k == 0 ? p0->r : k == 1 ? p0->g : p0->b, a1 = k == 0 ? p1->r : k == 1 ? p1->g : p1->b, a2 = k == 0 ? p2->r : k == 1 ? p2->g : p2->b;
@@ -456,17 +491,24 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
         /* les UV restent dans ceux du triangle (pas de débord sur les textures voisines de la page) */
         umin = umax = p0->u; vmin = vmax = p0->v;
         for (int i = 1; i < 3; i++) { const Vtx *q2 = &p->v[i]; if (q2->u < umin) umin = q2->u; if (q2->u > umax) umax = q2->u; if (q2->v < vmin) vmin = q2->v; if (q2->v > vmax) vmax = q2->v; }
-    } else if (textured) for (int k = 0; k < 2; k++) {
-        double a0 = k ? p0->v : p0->u, a1 = k ? p1->v : p1->u, a2 = k ? p2->v : p2->u;
-        at[na][0] = (w[0] * a0 + w[1] * a1 + w[2] * a2) * inv + 0.0001; at[na][1] = (A[0] * a0 + A[1] * a1 + A[2] * a2) * inv; at[na][2] = (B[0] * a0 + B[1] * a1 + B[2] * a2) * inv; na++;
+    } else if (textured) {
+        for (int k = 0; k < 2; k++) {
+            double a0 = k ? p0->v : p0->u, a1 = k ? p1->v : p1->u, a2 = k ? p2->v : p2->u;
+            at[na][0] = (w[0] * a0 + w[1] * a1 + w[2] * a2) * inv + 0.0001; at[na][1] = (A[0] * a0 + A[1] * a1 + A[2] * a2) * inv; at[na][2] = (B[0] * a0 + B[1] * a1 + B[2] * a2) * inv; na++;
+        }
+        if (expand) {                                    /* les points ajoutés hors du triangle gardent ses UV */
+            umin = umax = p0->u; vmin = vmax = p0->v;
+            for (int i = 1; i < 3; i++) { const Vtx *q2 = &p->v[i]; if (q2->u < umin) umin = q2->u; if (q2->u > umax) umax = q2->u; if (q2->v < vmin) vmin = q2->v; if (q2->v > vmax) vmax = q2->v; }
+        }
     }
     int fr = p0->r, fg = p0->g, fb = p0->b, hd = S > 1 && (p->hd || p->rep || p->ciel);
     if (hd) { umax += 0.999; vmax += 0.999; }
+    int clampuv = textured && !persp && expand;
     for (int Y = Y1; Y <= Y2; Y++) {
         if (OWN(Y)) {
             int xl = X1, xr = X2, empty = 0;
             for (int e = 0; e < 3; e++) {
-                s64 c = w[e] + p->bias[e];
+                s64 c = w[e] + p->bias[e] + ex[e];
                 if (A[e] > 0) { s64 d = cdiv(-c, A[e]); if (X1 + d > xl) xl = (int)(X1 + d > X2 + 1 ? X2 + 1 : X1 + d); }
                 else if (A[e] < 0) { s64 d = fdiv(c, -A[e]); if (X1 + d < xr) xr = (int)(X1 + d < X1 - 1 ? X1 - 1 : X1 + d); }
                 else if (c < 0) empty = 1;
@@ -478,13 +520,21 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
                 int ny = Y / S, nx = xl / S, sub = xl % S;
                 for (int X = xl; X <= xr; X++, d++) {
                     int r = fr, g = fg, b = fb, u = 0, v = 0, got = 0; u16 tx = 0;
-                    if (gouraud) { r = (int)val[0]; g = (int)val[1]; b = (int)val[2]; }
+                    if (gouraud) {
+                        r = (int)val[0]; g = (int)val[1]; b = (int)val[2];
+                        if (expand) { r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b; }   /* points hors du triangle */
+                    }
                     if (persp) {
                         double iq = 1.0 / val[ia_u], fu = val[ia_u + 1] * iq + 0.0001, fv = val[ia_u + 2] * iq + 0.0001;
                         fu = fu < umin ? umin : fu > umax ? umax : fu; fv = fv < vmin ? vmin : fv > vmax ? vmax : fv;
                         u = (int)fu; v = (int)fv;
                         if (hd) got = p->ciel ? ciel_tex(s->pg_x, fu, fv, X, Y, &tx) : hd_tex(p, fu, fv, &tx);
-                    } else if (textured) { u = (int)val[ia_u]; v = (int)val[ia_u + 1]; if (hd) got = p->ciel ? ciel_tex(s->pg_x, val[ia_u], val[ia_u + 1], X, Y, &tx) : hd_tex(p, val[ia_u], val[ia_u + 1], &tx); }
+                    } else if (textured) {
+                        double fu = val[ia_u], fv = val[ia_u + 1];
+                        if (clampuv) { fu = fu < umin ? umin : fu > umax ? umax : fu; fv = fv < vmin ? vmin : fv > vmax ? vmax : fv; }
+                        u = (int)fu; v = (int)fv;
+                        if (hd) got = p->ciel ? ciel_tex(s->pg_x, fu, fv, X, Y, &tx) : hd_tex(p, fu, fv, &tx);
+                    }
                     if (textured && !got) tx = texel(s, u, v);
                     u16 c; int sm;
                     if (shade_t(s, p->mat ? X : nx, p->mat ? Y : ny, r, g, b, tx, textured, raw, semi, dth, &c, &sm)) {
@@ -565,6 +615,7 @@ static void draw_prim(u16 *buf, int stride, int S, const Prim *p, int t, int N) 
 
 /* ------------------------------------------------------------------ rendu d'une liste de primitives sur plusieurs cœurs */
 static Prim *batch; static int nbatch, batch_cap;
+static int hv_stale;                  /* image agrandie pas dessinée depuis la dernière image du jeu (voir rec_flip) */
 static int nthreads = 1;
 static const Prim *run_list; static int run_n; static u16 *run_buf;
 
@@ -608,11 +659,21 @@ static void run_job(void (*f)(int, int)) {
     f(0, 1);
 }
 
+/* mesure (PERF=1, main.c) : ms cumulées par étape ; 0-1 image du jeu agrandie (textures HD, dessin), 2 interpolation :
+ * préparation, 3 fond, 4-5 image interpolée (textures HD, dessin) */
+double gpu_perf[8]; int gpu_perf_on;
+#ifdef _WIN32
+static double gp_now(void) { static LARGE_INTEGER f; LARGE_INTEGER t; if (!f.QuadPart) QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t); return (double)t.QuadPart * 1000.0 / (double)f.QuadPart; }
+#else
+static double gp_now(void) { return 0; }
+#endif
 /* dessine la liste dans une mémoire à l'échelle gpu_scale (le processeur émulé attend : aucune course) */
 static void render_list(Prim *list, int n, u16 *buf) {
     if (!n || !buf) return;
+    double t0 = gpu_perf_on ? gp_now() : 0; int k = buf == gpu_hvram ? 0 : 4;
     if ((gpu_hdtex || gpu_hd2d) && gpu_scale > 1) { hd_prepass(list, n); if (hd_nb) run_job(hd_build_part); }
     else for (int i = 0; i < n; i++) { list[i].hd = 0; list[i].rep = 0; }
+    if (gpu_perf_on) { double t1 = gp_now(); gpu_perf[k] += t1 - t0; t0 = t1; }
     /* fond des courses redessiné (ciel.c) : les quadrilatères du dôme qui lisent le panorama */
     int nc = 0;
     for (int i = 0; i < n; i++) { Prim *p = &list[i]; const RState *s = &p->st;
@@ -622,12 +683,14 @@ static void render_list(Prim *list, int n, u16 *buf) {
     fx_begin(buf, gpu_scale);
     run_job(run_part);
     fx_end();
+    if (gpu_perf_on) gpu_perf[k + 1] += gp_now() - t0;
 }
 void gpu_parallel(void (*f)(int, int)) { threads_start(); run_job(f); }
 
 /* dessine le lot en attente dans la mémoire agrandie */
 void gpu_flush(void) {
     if (!nbatch) return;
+    if (hv_stale) { nbatch = 0; return; }       /* image agrandie périmée : refaite entière par gpu_hv_refresh avant d'être lue */
     if (gpu_hvram) render_list(batch, nbatch, gpu_hvram);
     nbatch = 0;
 }
@@ -638,6 +701,22 @@ void gpu_flush(void) {
  * depuis sa position dans l'image précédente : alpha = 0 donne l'image précédente, 1 la dernière. */
 int gpu_interp;                       /* 1 : enregistrer les images du jeu */
 int gpu_interp_display;               /* 1 : l'affichage redessine les images (inutile de les dessiner deux fois) */
+static void hv_rebuild_part(int t, int N) {   /* mémoire vidéo d'origine agrandie telle quelle, par bandes de lignes */
+    int S = gpu_scale;
+    for (int y = t; y < 512; y += N) {
+        u16 *o = gpu_hvram + (size_t)y * S * HSTRIDE; const u16 *src = vram_buf + y * 1024;
+        for (int x = 0; x < 1024; x++) { u16 c = src[x]; for (int i = 0; i < S; i++) o[x * S + i] = c; }
+        for (int j = 1; j < S; j++) memcpy(o + (size_t)j * HSTRIDE, o, (size_t)HSTRIDE * 2);
+    }
+}
+/* avant de lire l'image agrandie (affichage sans interpolation) : la refaire si elle est périmée */
+void gpu_hv_refresh(void) {
+    if (!hv_stale || !gpu_hvram) return;
+    hv_stale = 0; gpu_interp_display = 0;
+    run_job(hv_rebuild_part);
+    fx_clear_rect(gpu_hvram, gpu_scale, 0, 0, 1024, 512);
+    gpu_flush();
+}
 typedef struct { u32 id, gen; int fx, fy; float z; } PosE;
 #define PM_SIZE (1 << 15)
 typedef struct {
@@ -695,9 +774,12 @@ static void rec_flip(int dx, int dy) {
         r->gen++;
         for (int i = 0; i < r->n; i++) if (r->p[i].kind == 0) for (int k = 0; k < 3; k++) if (r->p[i].v[k].id) pm_put(r, &r->p[i].v[k]);
     }
-    /* l'image agrandie est toujours dessinée : l'affichage la reprend dès que l'interpolation n'est pas possible
-     * (transfert dans l'image affichée, image sans primitives) ; ne pas la dessiner laissait voir une image périmée */
-    gpu_flush();
+    /* L'image agrandie n'est dessinée que si l'affichage s'en sert : quand il redessine l'image enregistrée (mode fluide,
+     * gpu_interp_display), la dessiner aussi doublait le travail (5 à 6 ms par VBlank en x4). Elle est alors marquée
+     * périmée et le lot oublié ; si l'affichage y revient (interpolation impossible : transfert dans l'image affichée,
+     * image sans primitives), gpu_hv_refresh la refait d'abord depuis la mémoire vidéo d'origine, agrandie telle quelle
+     * (contenu exact du moment), puis les primitives en attente la raffinent. */
+    if (gpu_interp_display && gpu_hvram) { hv_stale = 1; nbatch = 0; } else gpu_flush();
     r_prev = r_last; r_last = r_cur;
     for (int i = 0; i < 3; i++) if (i != r_last && i != r_prev) { r_cur = i; break; }
     recs[r_cur].n = 0; recs[r_cur].ok = 1;
@@ -747,10 +829,27 @@ static DispE *dm_slot(int fx, int fy, int add) {
     return 0;
 }
 
+/* fond de l'image interpolée : l'image d'origine du moment (L->vr), agrandie telle quelle, par bandes de lignes */
+static struct { const Rec *L; int w, h, S; } bg;
+static void bg_part(int t, int N) {
+    const Rec *L = bg.L; int S = bg.S, st = 1024 * S, W = bg.w * S, X0 = (L->dx * S) % st;
+    for (int ny = t; ny < bg.h; ny += N) {
+        const u16 *src = L->vr + (size_t)((L->dy + ny) & 511) * 1024;
+        u16 *o = gpu_ivram + (size_t)(((L->dy + ny) * S) % (512 * S)) * st;
+        int X = X0;
+        for (int k = 0; k < bg.w; k++) { u16 c = src[(L->dx + k) & 1023]; for (int a = 0; a < S; a++) { o[X] = c; if (++X == st) X = 0; } }
+        for (int j = 1; j < S; j++) {               /* les S - 1 lignes suivantes : copie de la première (avec repli) */
+            u16 *d = gpu_ivram + (size_t)(((L->dy + ny) * S + j) % (512 * S)) * st;
+            if (X0 + W <= st) memcpy(d + X0, o + X0, (size_t)W * 2);
+            else { memcpy(d + X0, o + X0, (size_t)(st - X0) * 2); memcpy(d, o, (size_t)(X0 + W - st) * 2); }
+        }
+    }
+}
 /* redessine la dernière image à l'instant alpha (0 : image précédente, 1 : dernière) dans gpu_ivram ;
  * *dx, *dy : coin de l'image affichée */
 int gpu_interp_render(double alpha, int *dx, int *dy) {
     if (r_last < 0) return 0;
+    double pt0 = gpu_perf_on ? gp_now() : 0;
     Rec *L = &recs[r_last], *Pv = r_prev >= 0 ? &recs[r_prev] : 0;
     int S = gpu_scale;
     if (!gpu_ivram || iv_scale != S) {
@@ -861,18 +960,16 @@ int gpu_interp_render(double alpha, int *dx, int *dy) {
         }
         ilist[n++] = q;
     }
+    if (gpu_perf_on) { double t1 = gp_now(); gpu_perf[2] += t1 - pt0; pt0 = t1; }
     /* fond : l'image d'origine (taille réelle, agrandie) de ce moment-là, pour ce que les primitives ne recouvrent pas
      * (image posée directement en mémoire vidéo, écran de chargement) ; puis les primitives, textures de ce moment-là */
     {
         int x0, y0, w, h, is24; gpu_display_rect(&x0, &y0, &w, &h, &is24);
         if (h > 512) h = 512;
-        size_t st = (size_t)1024 * S;
-        for (int j = 0; j < h * S; j++) {
-            const u16 *src = L->vr + (size_t)((L->dy + j / S) & 511) * 1024;
-            u16 *o = gpu_ivram + (size_t)((L->dy * S + j) % (512 * S)) * st;
-            for (int i = 0; i < w * S; i++) { int X = (L->dx * S + i) % (int)st; o[X] = src[(L->dx + i / S) & 1023]; }
-        }
+        bg.L = L; bg.w = w; bg.h = h; bg.S = S;
+        run_job(bg_part);
     }
+    if (gpu_perf_on) { gpu_perf[3] += gp_now() - pt0; gpu_perf[6] += n; }
     tex_src = L->vr;
     render_list(ilist, n, gpu_ivram);
     tex_src = vram_buf;

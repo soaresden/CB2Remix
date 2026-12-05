@@ -108,6 +108,7 @@ extern int gpu_interp, gpu_interp_display;               /* interpolation des im
 extern u16 *gpu_ivram;               /* image interpolée (même format que gpu_hvram) */
 int  gpu_interp_info(u32 *shown, u32 *dt);
 int  gpu_interp_render(double alpha, int *dx, int *dy);
+void gpu_hv_refresh(void);            /* avant de lire gpu_hvram : la refaire si elle est périmée (mode fluide) */
 void gte_vsrc(int reg, u32 addr);   /* lwc2 : adresse d'où vient un sommet du GTE */
 extern u32 gte_rtp_known, gte_rtp_total;
 extern int cpu_cyc;
