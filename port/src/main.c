@@ -711,6 +711,15 @@ static void wl_open(const char *dir, const char *disc) {
     CreateThread(0, 0, wl_watch, 0, 0, 0);
 }
 
+/* quitter (croix de la fenêtre, Alt+F4) : tout de suite, d'où qu'on soit. La boucle de main() ne reprend pas la main
+ * tant qu'une fonction lisible du jeu tourne dans sa propre boucle d'attente (game_vblank_hook) : attendre son retour
+ * pouvait durer toujours (écran titre, menus) et la fenêtre ne se fermait pas. */
+static void quit_now(void) {
+    settings_save();
+    if (wo) { waveOutReset(wo); waveOutClose(wo); }
+    timeEndPeriod(1);
+    ExitProcess(0);
+}
 static void win_vblank(void) {
     LARGE_INTEGER now;
     wl_note(); scene_tick(); jauge_tick(); etat_pending_tick(etat_req || menu_action);
@@ -724,7 +733,7 @@ static void win_vblank(void) {
     }
     for (;;) {
         win_poll();
-        if (!running) return;
+        if (!running) quit_now();
         if (menu_open) {                          /* menu ouvert : le jeu attend */
             present();
             Sleep(20);
@@ -801,9 +810,7 @@ static int run_window(void) {
     win_poll();
     game_vblank_hook = win_vblank;
     while (running) { run_frame(); win_vblank(); etat_do(); }
-    settings_save();
-    if (wo) { waveOutReset(wo); waveOutClose(wo); }
-    timeEndPeriod(1);
+    quit_now();
     return 0;
 }
 #endif
