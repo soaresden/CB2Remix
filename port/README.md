@@ -249,13 +249,17 @@ table des pistes et ce qui manque.
 
 Mesuré (5 600 images : démarrage, film d'intro, menus, film SBC, Tour Competition, descente) sur les deux versions :
 les `.cue` à un ou plusieurs `.bin`, le `.bin` seul (complet ou piste 1 seule) et le `.iso` donnent **le même `--hash`**
-(RAM et registres à chaque image) que le `.chd` ; même son au bit près pour le BIN/CUE à plusieurs fichiers. Le `.iso`
+(RAM et registres à chaque image) que le `.chd` ; même son au bit près pour le BIN/CUE à plusieurs fichiers ; aussi sur
+15 000 images au hasard (`--hasard`), et pour le Remix écrit par les patcheurs dans chaque format (`.cue` à un ou
+plusieurs `.bin`, `.cue` de la seule piste de données, `.iso`) contre le Remix `.chd`. Un `.cue` de la seule piste de
+données reçoit les pistes audio d'après les `*.DA` (absentes, muettes), pour que le jeu voie la même table. Le `.iso`
 se joue donc entièrement, films compris (le jeu lit les films en secteurs de 2 340 octets : sous-en-têtes et EDC/ECC
 refaits identiques au disque). Ce qu'il perd, mesuré au son enregistré (`--wav`, niveau efficace) : film d'intro
 4 413 → 0 (muet), film SBC 4 685 → 642 (seulement les bruitages), musique des menus 3 876 → 855, descente 4 591 →
 2 159 (bruitages sans musique). Pourquoi : un `.iso` ne garde que les 2 048 octets de données de chaque secteur de la
 piste 1 ; les musiques sont des pistes audio CD (absentes), et le son des films est en secteurs XA mode 2 forme 2
-(2 324 octets dont l'`.iso` n'a que le début : rendu muet plutôt que du bruit). Un bandeau le dit au lancement (10 s)
+(2 324 octets dont l'`.iso` n'a que le début : pas décodés, muets plutôt que du bruit ; leurs données restent lisibles,
+le Remix range des fichiers à la fin des films). Un bandeau le dit au lancement (10 s)
 et le journal `cb2native.log` aussi ; pour la musique, mettre l'autre version du jeu à côté (onglet SON).
 
 Touches : flèches, X = croix, C = rond, S = carré, D = triangle, Entrée = START, Retour arrière = SELECT,
