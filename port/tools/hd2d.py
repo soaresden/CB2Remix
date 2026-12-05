@@ -158,7 +158,9 @@ CATALOGUE += [(t, 'anton', (384, 256, 0, 960, 460, u, v, 24, 8), None)
               for t, u, v in [('TOTAL', 168, 36), ('SECT1', 168, 44), ('SECT2', 168, 52), ('SECT3', 112, 52)]]
 # petite police manuscrite (planche ASCII 16 x 8 x 12, à partir de l'espace) : chiffres, ponctuation utile, majuscules
 CATALOGUE += [(ch, 'marker', (320, 256, 0, 992, 460, (ord(ch) % 16) * 8, (ord(ch) - 32) // 16 * 12, 8, 12), ATLAS)
-              for ch in '123456789:.-/!?' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']   # (le 0 de Permanent Marker fait une goutte : laissé d'origine)
+              for ch in ':.-/!?' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']
+# ses chiffres : penchés, ronds (Changa One ; le 0 de Permanent Marker fait une goutte)
+CATALOGUE += [(ch, 'changa', (320, 256, 0, 992, 460, (ord(ch) % 16) * 8, (ord(ch) - 32) // 16 * 12, 8, 12), ATLAS) for ch in '0123456789']
 
 F = ['x', 'y', 'w', 'h', 'px', 'py', 'dp', 'cx', 'cy', 'u0', 'v0', 'u1', 'v1', 'kind', 'semi', 'raw', 'r', 'g', 'b']
 
@@ -346,6 +348,14 @@ def fit(font, text, t):
                 for dy in range(0, 3):
                     v = iou(effects(P, W, H, ro, dx, dy, wg), alpha)
                     if v > bs[0] + 1e-9: bs = (v, ro, dx, dy)
+    # rien de coupé : si le remplissage touche le bord de la case (planches de caractères serrées), le glyphe est
+    # replacé un peu en retrait pour que contour et ombre tiennent entiers dans la case
+    ro, sdx, sdy = bs[1], bs[2], bs[3]
+    m = max(ro, 0.5 if dark.sum() >= 3 else 0)
+    x0, y0, x1, y1 = box
+    nb = (max(x0, m), max(y0, m), min(x1, W - m - sdx), min(y1, H - m - sdy))
+    if nb != tuple(box) and nb[2] - nb[0] > 1 and nb[3] - nb[1] > 1:
+        box = nb; P, C = place(font, text, skew, track, box)
     shadow = tuple(int(round(v)) for v in np.median(c[dark], 0)) if dark.any() else (0, 0, 0)
     stp = (t & 0x8000) != 0
     stp_f = bool(stp[fill].mean() >= 0.5); stp_s = bool(stp[dark].mean() >= 0.5) if dark.any() else stp_f
