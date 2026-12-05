@@ -20,6 +20,7 @@
  *     données. Mêmes règles que tools/cb2disc.py (ISO) et site/remix/disc.js. Le jeu se joue (films compris, sans leur son) ; cd_disc_info() dit ce qui manque.
  */
 #include "psx.h"
+#include "menu.h"                     /* cfg.menu_cont : musique des menus continue */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -454,9 +455,11 @@ const char *cd_disc_kind(void) {
     snprintf(s, sizeof s, "%s (%d piste%s)", k[D0.kind], D0.ntr, D0.ntr > 1 ? "s" : ""); return s;
 }
 
+static void menu_forget(void);
 void cd_reset(void) {
     idxreg = 0; ien = 0; iflag = 0; nparam = 0; nresp = rpos = 0; stat = 0x02; mode = 0;
     reading = playing = 0; nq = 0; ndata = dpos = 0; sector_ready = 0;
+    menu_forget();
 }
 
 static void lba_to_msf(u32 lba, u8 *m, u8 *s, u8 *f) { *m = bcd(lba / 4500); *s = bcd((lba / 75) % 60); *f = bcd(lba % 75); }
@@ -588,6 +591,36 @@ void cd_music_enable(int on) {
     if (playing) { sub_t = 0; sub_begin(); }              /* tout de suite, à la même place dans la piste */
 }
 
+/* ---- option « musique des menus continue » (cfg.menu_cont, onglet CONFORT, clé musique_menus_continue)
+ * Le jeu lance ses musiques par Setloc sur le début de la piste puis Play, et relance celle d'un menu depuis le début à
+ * chaque changement d'écran : piste 2 au menu des modes, piste 3 sur les écrans du rider, de la tenue, de la planche et
+ * du parcours (mêmes numéros sur les deux disques), à chaque retour d'une course, après chaque écoute à la radio…
+ * Ici on retient, pour ces deux pistes, le dernier secteur joué et le moment ; quand le jeu redemande Play depuis le
+ * début d'une de ces pistes, on reprend là où elle en serait si elle n'avait jamais été coupée (position gardée +
+ * temps écoulé, en boucle sur la durée de la piste), sauf si elle venait de finir : le jeu la reboucle et on repart du
+ * début comme lui. Les rapports de position (Report, GetlocP) disent la vraie position : le jeu voit la fin de la
+ * piste au bon moment et la reboucle. Mémoire propre au lancement (pas dans les sauvegardes rapides). */
+#define MENU_TRACK(t) ((t) == 2 || (t) == 3)
+static struct { u32 pos; u64 at; } menu_mem[100];           /* par piste : dernier secteur joué, et quand (cycles) */
+static void menu_forget(void) { memset(menu_mem, 0, sizeof menu_mem); }
+static void menu_note(void) {
+    int t = track_of(read_lba);
+    if (MENU_TRACK(t)) { menu_mem[t].pos = read_lba; menu_mem[t].at = P->cpu.cycles; }
+}
+static u32 menu_resume(u32 lba) {                           /* position demandée par Play -> position reprise */
+    int t = track_of(lba);
+    if (!cfg.menu_cont || !MENU_TRACK(t) || lba != track_start[t] || !menu_mem[t].at) return lba;
+    u64 now = P->cpu.cycles; if (now < menu_mem[t].at) return lba;
+    u32 len = track_end(t) - track_start[t]; if (len < 300) return lba;
+    u64 rel = menu_mem[t].pos - track_start[t], adv = (now - menu_mem[t].at) * 75 / CPU_HZ;
+    if (adv < 150 && rel + adv + 150 >= len) return lba;    /* la piste venait de finir : le jeu la reboucle */
+    u32 pos = (u32)((rel + adv) % len);
+    if (pos + 150 >= len) return lba;
+    if (P->trace) fprintf(stderr, "[cd %u] musique des menus : piste %d reprise au secteur %u (+%u s) au lieu du début (dernier secteur joué %u, il y a %u s)\n",
+                          P->frames, t, track_start[t] + pos, pos / 75, menu_mem[t].pos, (u32)(adv / 75));
+    return track_start[t] + pos;
+}
+
 static int play_count;
 static void play_next(void) {
     u8 raw[2352];
@@ -611,6 +644,7 @@ static void play_next(void) {
         for (int i = 0; i < 588; i++) { s32 l, r; audio_sample(raw, i, &l, &r); cd_out(l, r); }
         read_lba++;
     }
+    menu_note();
     if ((mode & 4) && (++play_count % 10) == 0) {                     /* Report : position toutes les 10 trames */
         u8 d[8]; u32 rel = read_lba - track_start[t];
         d[0] = stat; d[1] = bcd(t); d[2] = 1;
@@ -673,7 +707,7 @@ static void command(u8 c) {
     case 0x02: seek_lba = (u32)(unbcd(param[0]) * 4500 + unbcd(param[1]) * 75 + unbcd(param[2])); push1(3, ACK); break;
     case 0x03:                                                                    /* Play (piste CD) */
         if (nparam && param[0]) { int t = unbcd(param[0]); if (t >= 1 && t <= ntracks) seek_lba = track_start[t]; }
-        read_lba = seek_lba; reading = 0; playing = 1; play_count = 0; stat = 0x82; sub_begin(); push1(3, ACK); cd_tick(); break;
+        read_lba = menu_resume(seek_lba); reading = 0; playing = 1; play_count = 0; stat = 0x82; sub_begin(); push1(3, ACK); cd_tick(); break;
     case 0x06: case 0x1b:                                                         /* ReadN / ReadS */
         read_lba = seek_lba; reading = 1; playing = 0; stat = 0x22; push1(3, ACK); cd_tick(); break;
     case 0x07: stat = 0x02; push1(3, ACK); push1(2, DONE); break;                /* MotorOn */
@@ -686,8 +720,8 @@ static void command(u8 c) {
     case 0x0e: mode = param[0]; push1(3, ACK); break;
     case 0x0f: d[0] = stat; d[1] = mode; d[2] = 0; d[3] = filt_file; d[4] = filt_chan; push(3, d, 5, ACK); break;
     case 0x10: memcpy(d, last_hdr, 8); push(3, d, 8, ACK); break;                /* GetlocL */
-    case 0x11: {                                                                  /* GetlocP */
-        u32 l = reading ? read_lba : seek_lba; int t = 1;
+    case 0x11: {                                                                  /* GetlocP : position de la tête (lecture ou musique en cours) */
+        u32 l = (reading || playing) ? read_lba : seek_lba; int t = 1;
         for (int i = 1; i <= ntracks; i++) if (track_start[i] && l >= track_start[i]) t = i;
         u32 rel = l - track_start[t];
         d[0] = bcd(t); d[1] = 1; lba_to_msf(rel, d + 2, d + 3, d + 4); lba_to_msf(l, d + 5, d + 6, d + 7);
