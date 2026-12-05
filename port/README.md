@@ -61,9 +61,42 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
 - **menu intégré** (F1 ou Échap ; L3+R3 à la manette) : les interrupteurs de l'écran REMIX (onglets COMP FREE AIR
   PIPE PARK GAME, lus et écrits en direct dans la mémoire du jeu : 16:9 et chocs tout de suite, les autres à la scène
   suivante), l'affichage (plein écran, format auto/4:3/16:9 — auto suit l'option 16:9 du Remix —, lissage, résolution
-  interne, taille de fenêtre) et le volume. Réglages gardés dans `cb2native.ini`. La fenêtre prend le format de
+  interne, taille de fenêtre), le volume et l'onglet CONFORT (passer l'intro, jauge de charge des figures, sauvegarde
+  rapide). Réglages gardés dans `cb2native.ini`. La fenêtre prend le format de
   l'image (16:9 : même hauteur, plus large) ; en 16:9, seules les courses (3D calculée en 16:9 par le jeu) prennent toute
   la largeur : chargements, vidéos, écran titre et menus restent en 4:3, avec des bandes noires sur les côtés ;
+- **sauvegarde rapide** (F5 ; la recharger : Maj+F5 ou F9 ; manette : stick droit enfoncé + LB / + RB ; ou l'onglet
+  CONFORT du menu) : l'état complet de la machine émulée (processeur, GTE, RAM, scratchpad, interruptions, DMA,
+  timers, mémoire vidéo et GPU, SPU et sa mémoire, lecteur CD avec l'audio XA en cours, MDEC, échange avec la manette)
+  dans `cb2native_rapide.etat` à côté de l'exe (une place, 4 Mo ; `src/etat.c`). Chaque module décrit son état par une
+  fonction `X_state(io)` qui sert à l'écriture comme à la lecture. Le fichier est écrit en entier puis renommé (jamais à
+  moitié écrit) ; il porte les tailles des structures de l'exe et une empreinte du disque : celui d'un autre disque ou
+  d'un autre exe est refusé, et un fichier abîmé ne change rien (l'état d'avant est remis). Pas dedans : la carte
+  mémoire (recharger un état ne remet pas une ancienne carte à la place de celle du joueur), le BIOS et le disque, les
+  caches d'affichage (refaits). L'état se prend entre deux images, quand aucune fonction lisible n'est en cours (rien
+  sur la pile du C) : en course, dans l'image même ; si une fonction lisible tient plusieurs images (fin d'image des
+  menus), les fonctions lisibles sont mises de côté au bout de 2 images (le code d'origine traduit fait le même calcul)
+  jusqu'à ce que l'état soit pris ; pendant un chargement, à la fin de celui-ci (jusqu'à 2 s). Un bandeau confirme
+  pendant 2 s. Vérifié : un état pris pendant le film d'ouverture, dans les menus, en sélection du rider ou en course
+  puis rechargé redonne au bit près la même partie (`--hash`, 700 à 4 000 images) que la partie continue, en code
+  traduit comme avec `--exec blocs` ; prendre un état ne change pas la partie (même `--hash` que sans, sauf quand les
+  fonctions lisibles ont été mises de côté) ;
+- **jauge de charge des figures** (onglet CONFORT, coupée par défaut, clé `jauge_figures`) : pendant l'élan d'un saut
+  (rider accroupi, saut tenu), une petite croix en bas à gauche de l'image montre la rotation demandée : haut / bas =
+  avant / arrière, droite / gauche = de côté ; graduation tous les 10 (un tour), branche pleine à 50 ; le centre est
+  jaune pendant l'élan, la jauge reste 0,4 s après le départ du saut. Lue dans le bloc du rider du joueur (mêmes champs
+  dans SBC1, SBC2, FREE, BP et OMT, voir `air_jump_state` et `air_spin_keys` de `src/game/sbc1_g2.c`) : +26 état du
+  saut (2 élan, 3 départ), +1860 rotation avant (+1 par image du jeu avec haut tenu, -1 avec bas, remise à 0 quand la
+  direction est lâchée), +1864 rotation de côté (droite +, gauche -), +1876 images où le saut est tenu ; mêmes places
+  que dans la version US. Vérifié au Big Air (`--trace-jauge`). Dessinée par l'exe, rien n'est écrit dans le jeu ; pas
+  au Half Pipe (le jeu n'y a pas cette charge) ;
+- **passer l'intro** (onglet CONFORT, coupé par défaut, clé `passer_intro`, au lancement suivant) : démarrage direct à
+  l'écran titre, sans l'écran d'avertissement (carte mémoire, copie), la présentation (« presents », logo UEP) ni le
+  film d'ouverture. Les trois appels (INIT 0x8005AF54 et 0x8005BA0C, MODE_SEL 0x800687B0 film 0) sont reconnus quand le
+  processeur entre dans la fonction (adresse de retour et mot `jal` de l'appelant, propre à l'overlay chargé) et
+  rendent la main tout de suite ; la mémoire du jeu n'est pas retouchée et le reste du démarrage est le même (lecture de
+  la carte mémoire, table des fichiers, réglages). Les fichiers que le jeu lit d'habitude pendant l'intro (environ
+  6 s au rythme du lecteur) se lisent en accéléré (comme Tab) jusqu'à l'écran titre : 3 s environ après le lancement ;
 - **journal** `cb2native.log` à côté de l'exe (refait à chaque lancement) : réglages, cadence toutes les 5 s (images du
   jeu et affichées par seconde, pire écart, temps d'affichage, taille de la fenêtre), saccades de plus de 100 ms, et
   blocages (plus de 2 s sans image : adresse du processeur émulé, fonction lisible en cours), notés par une
@@ -147,8 +180,16 @@ dans le même dossier).
 
 Touches : flèches, X = croix, C = rond, S = carré, D = triangle, Entrée = START, Retour arrière = SELECT,
 Q/E = L1/R1, A/Z = L2/R2, Échap = quitter. Une manette Xbox (XInput) marche aussi.
+F1 ou Échap : menu (manette : L3+R3) ; F2 : graphismes d'origine / nouveaux (clic du stick droit seul) ; F5 : sauvegarde
+rapide (stick droit enfoncé + LB) ; Maj+F5 ou F9 : la recharger (stick droit enfoncé + RB) ; Alt+Entrée ou F11 : plein
+écran ; Tab maintenu : accéléré.
 
 Tests sans fenêtre : `cb2native.exe --headless 3000 --press 2200-2206:START --shot 2300:titre.png --wav son.wav disque.chd`
 (`--no-cd-audio` coupe la musique pour n'écouter que les voix du SPU, `--trace` journalise CD / SPU / carte,
 `--card f.mcd` branche une carte, `--menu-key F:onglet:ligne` actionne une ligne du menu à l'image F,
-`--menu-shot onglet img.png` capture le menu à la fin, `--scale N` rend en xN ; sans fenêtre, x1 par défaut ; `--no-subpixel` garde les sommets entiers, `--no-perspective` le placage affine).
+`--menu-shot onglet img.png` capture le menu à la fin, `--scale N` rend en xN ; sans fenêtre, x1 par défaut ; `--no-subpixel` garde les sommets entiers, `--no-perspective` le placage affine ;
+`--savestate F:etat` prend une sauvegarde rapide juste après l'image F, `--loadstate etat` part d'une sauvegarde
+rapide et reprend à son image (`--hash` : même empreinte que la partie continue) ; `--passer-intro`, `--jauge`,
+`--trace-jauge` (état du saut et charges du rider à chaque image), `--ecran F:img.png` capture la fenêtre entière,
+jauge comprise ; en test en fenêtre, `--savestate F:etat` fait comme F5 à l'image F et `--loadstate etat` comme F9 à
+l'image 2).

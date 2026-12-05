@@ -177,3 +177,19 @@ int mdec_dma_out(u32 madr, u32 bcr) {
     out_pending = 1; out_madr = madr; out_bcr = bcr;
     return transfer();
 }
+
+/* sauvegarde rapide : tables, commande en cours, mots reçus et pixels pas encore rendus */
+void mdec_state(StIo io, int load) {
+    io(iq_y, sizeof iq_y); io(iq_uv, sizeof iq_uv); io(scale, sizeof scale); io(&ctrl_, sizeof ctrl_);
+    io(&cmd_word, sizeof cmd_word); io(&cmd_active, sizeof cmd_active);
+    io(&in_len, sizeof in_len); io(&in_need, sizeof in_need);
+    io(&out_len, sizeof out_len); io(&out_pos, sizeof out_pos);
+    io(&out_pending, sizeof out_pending); io(&out_madr, sizeof out_madr); io(&out_bcr, sizeof out_bcr);
+    if (load) {
+        if (in_len > (1u << 24) || out_len > (1u << 24) || out_pos > out_len) { in_len = out_len = out_pos = 0; cmd_active = out_pending = 0; }
+        if (in_len > in_cap) { in_cap = in_len; in_buf = realloc(in_buf, (size_t)in_cap * 4); }
+        if (out_len > out_cap) { out_cap = out_len; out_buf = realloc(out_buf, (size_t)out_cap * 4); }
+    }
+    if (in_len) io(in_buf, (size_t)in_len * 4);
+    if (out_len) io(out_buf, (size_t)out_len * 4);
+}

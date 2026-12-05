@@ -31,6 +31,11 @@
  *                        « pas » images (dossier/f_IMAGE.png), sortie à l'image N
  *   --hasard F-G:GRAINE  de F à G, un bouton tiré au hasard (graine donnée) toutes les 8 images, tenu 3 images : pour
  *                        parcourir menus et modes au hasard (tests de --verifier)
+ *   --savestate F:fichier  sauvegarde rapide (état complet de la machine) prise juste après l'image F (etat.c)
+ *   --loadstate fichier  la partie part de cette sauvegarde rapide (même disque) et reprend à son image
+ *   --passer-intro       démarrage à l'écran titre (sans avertissement, présentation ni film d'ouverture)
+ *   --jauge              jauge de charge des figures ; --trace-jauge : état du saut et charges du rider à chaque image
+ *   --ecran F:fichier    capture de ce que montre la fenêtre (960 x 720 : jauge, bandeau) à l'image F
  */
 #include <setjmp.h>
 #include "psx.h"
@@ -78,6 +83,49 @@ extern void (*game_vblank_hook)(void);
 
 static int fastboot = 1, booted, remix_present;
 
+/* Sauvegarde rapide en attente : elle se fait quand la boucle principale a la main (aucune fonction lisible en cours,
+ * rien sur la pile du C). Dans certains écrans, une fonction lisible (fin d'image qui attend la VSync) tient toutes
+ * les images : après 2 images d'attente, plus aucune fonction lisible n'est lancée (le code d'origine traduit fait le
+ * même calcul) jusqu'à ce que la sauvegarde soit faite. */
+extern int game_on;
+static int etat_wait, etat_game_on = -1;
+static int st_save_f = -1, st_saved; static char st_save_path[260]; static const char *st_load_path;   /* --savestate, --loadstate */
+static void etat_pending_tick(int pending) {           /* une fois par VBlank */
+    if (pending && ++etat_wait > 2 && etat_game_on < 0) { etat_game_on = game_on; game_on = 0; }
+}
+static void etat_pending_done(void) { if (etat_game_on >= 0) game_on = etat_game_on; etat_game_on = -1; etat_wait = 0; }
+
+static u32 ram32(u32 a) { return *(u32 *)(P->ram + (a & 0x1ffffc)); }
+static s32 ram_s32(u32 a) { return (s32)ram32(a); }
+static s16 ram_s16(u32 a) { return *(s16 *)(P->ram + (a & 0x1ffffe)); }
+
+/* Passer l'intro (option du menu, coupée par défaut) : au premier démarrage, INIT montre l'écran d'avertissement
+ * (carte mémoire absente, copie illégale : 0x8005AF54) puis la présentation (« Sony Computer Entertainment Europe
+ * presents », logo UEP : 0x8005BA0C) ; MODE_SEL joue ensuite le film d'ouverture (0x800687B0, film 0) avant l'écran
+ * titre. Chacun de ces trois appels est reconnu au moment où le processeur arrive dans la fonction appelée : adresse
+ * de retour = l'appel attendu, et le mot de cet appel (jal) est bien celui de l'overlay chargé (INIT et MODE_SEL ont
+ * le même 0x8005AF0C). La fonction rend la main tout de suite, comme si elle était finie (aucune ne rend de valeur
+ * utilisée) : le reste du démarrage se fait comme d'habitude (lecture de la carte mémoire, table des fichiers, réglages,
+ * écran titre). Pas de retouche de la mémoire du jeu. */
+static int skip_intro;
+/* Les fichiers mis en file par INIT se lisent au rythme du lecteur (double vitesse) pendant la présentation et le
+ * film : sans eux, environ 6 secondes d'écran noir avant l'écran titre. En fenêtre, ce temps passe en accéléré (comme
+ * Tab tenu : même calcul, sans attendre la cadence de 50 images/s) jusqu'au film sauté, au plus 3 000 images. */
+static int intro_ff;
+static void intro_skip(void) {
+    static const struct { u32 fn, call, jal; } S[] = {
+        { 0x8005AF54, 0x8005AF0C, 0x0C016BD5 },        /* INIT : écran d'avertissement */
+        { 0x8005BA0C, 0x8005AF24, 0x0C016E83 },        /* INIT : présentation */
+        { 0x800687B0, 0x8005AF0C, 0x0C01A1EC } };      /* MODE_SEL : film d'ouverture */
+    Cpu *c = &P->cpu;
+    for (int i = 0; i < 3; i++)
+        if (c->pc == S[i].fn && c->r[31] == S[i].call + 8 && ram32(S[i].call) == S[i].jal) {
+            c->pc = c->r[31]; c->next_pc = c->pc + 4;
+            if (i == 2) intro_ff = 0;
+            return;
+        }
+}
+
 /* une image : le processeur tourne jusqu'au VBlank */
 static void run_frame(void) {
     P->frame_done = 0;
@@ -86,6 +134,7 @@ static void run_frame(void) {
             booted = 1;
             P->cpu.pc = P->cpu.r[31]; P->cpu.next_pc = P->cpu.pc + 4;
         }
+        if (skip_intro && P->cpu.pc >= 0x8005AF54 && P->cpu.pc <= 0x800687B0) intro_skip();
         if (rc_mode) cpu_block(); else cpu_step();
         hw_tick();
     }
@@ -198,16 +247,18 @@ static int want_wide(void) { return cfg.aspect == 2 || (cfg.aspect == 0 && remix
 /* Seulement dans les overlays de course : le menu BOARDER (rider en 3D) n'utilise pas la matrice élargie. Overlay
  * reconnu à ses 32 premiers octets en mémoire (0x8005AEA8), lus sur le disque au premier besoin. */
 static u32 w3_seen; static u64 w3_n, w3_last;
-static u8 race_sig[9][32]; static int race_n = -1;
-static int race_now(void) {
-    if (race_n < 0) {
-        static const char *nm[] = { "SBC1.BIN", "SBC2.BIN", "FREE.BIN", "BP.BIN", "HP.BIN", "OMT.BIN", "TM.BIN", "VS.BIN", "COMB.BIN" };
-        race_n = 0;
-        for (int i = 0; i < 9; i++) { u32 l, sz; u8 b[2048]; if (iso_find(nm[i], &l, &sz) && sz >= 32 && cd_read_sector_user(l, b)) memcpy(race_sig[race_n++], b, 32); }
+enum { OVL_SBC1, OVL_SBC2, OVL_FREE, OVL_BP, OVL_HP, OVL_OMT, OVL_TM, OVL_VS, OVL_COMB, OVL_N };
+static u8 race_sig[OVL_N][32]; static int race_have[OVL_N], race_init;
+static int race_ovl(void) {                   /* overlay de course chargé (OVL_…), -1 si aucun */
+    if (!race_init) {
+        static const char *nm[OVL_N] = { "SBC1.BIN", "SBC2.BIN", "FREE.BIN", "BP.BIN", "HP.BIN", "OMT.BIN", "TM.BIN", "VS.BIN", "COMB.BIN" };
+        race_init = 1;
+        for (int i = 0; i < OVL_N; i++) { u32 l, sz; u8 b[2048]; if (iso_find(nm[i], &l, &sz) && sz >= 32 && cd_read_sector_user(l, b)) { memcpy(race_sig[i], b, 32); race_have[i] = 1; } }
     }
-    for (int i = 0; i < race_n; i++) if (!memcmp(P->ram + 0x5AEA8, race_sig[i], 32)) return 1;
-    return 0;
+    for (int i = 0; i < OVL_N; i++) if (race_have[i] && !memcmp(P->ram + 0x5AEA8, race_sig[i], 32)) return i;
+    return -1;
 }
+static int race_now(void) { return race_ovl() >= 0; }
 static int w3_race;
 static void scene_tick(void) { w3_n++; if (gte_rtp_total != w3_seen) { w3_seen = gte_rtp_total; w3_last = w3_n; } if (want_wide()) w3_race = race_now(); }
 static int scene_wide(void) { return want_wide() && w3_race && w3_n - w3_last < 12; }
@@ -237,6 +288,8 @@ static void apply_window(void) {
 static void menu_key(int k) { if (menu_input(k)) apply_window(); }
 
 static void classic_toggle(void);
+static int etat_req;                          /* sauvegarde rapide demandée : 1 sauver, 2 recharger (faite par etat_do) */
+static char etat_path[700];                   /* cb2native_rapide.etat à côté de l'exe */
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_CLOSE: running = 0; return 0;
@@ -248,6 +301,10 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (vk == VK_SHIFT) vk = MapVirtualKey((l >> 16) & 0xff, MAPVK_VSC_TO_VK_EX);
         if (vk == VK_TAB) { turbo = down; return 0; }
         if (vk == VK_F2 && down) { classic_toggle(); return 0; }
+        if ((vk == VK_F5 || vk == VK_F9) && down) {          /* sauvegarde rapide : F5 ; la recharger : Maj+F5 ou F9 */
+            if (!(l & (1 << 30))) etat_req = vk == VK_F9 || GetKeyState(VK_SHIFT) < 0 ? 2 : 1;
+            return 0;
+        }
         if (vk == VK_F11 && down) { cfg.fullscreen ^= 1; apply_window(); settings_save(); return 0; }
         if ((vk == VK_F1 || vk == VK_ESCAPE) && down) {
             if (menu_open) menu_key(MK_BACK); else { menu_open = 1; key_buttons = 0; }
@@ -295,6 +352,14 @@ static u16 pad_xinput(void) {
     static int r3_alone;   /* clic du stick droit seul (relâché sans L3) : graphismes d'origine <-> nouveaux */
     if (press & XINPUT_GAMEPAD_RIGHT_THUMB) r3_alone = 1;
     if (b & XINPUT_GAMEPAD_LEFT_THUMB) r3_alone = 0;
+    /* stick droit enfoncé (sans L3) + LB : sauvegarde rapide ; + RB : la recharger. Le stick droit ne sert pas au jeu :
+     * pendant qu'il est enfoncé, LB et RB ne vont pas au jeu, et son relâchement ne bascule plus les graphismes. */
+    if ((b & XINPUT_GAMEPAD_RIGHT_THUMB) && !(b & XINPUT_GAMEPAD_LEFT_THUMB)) {
+        if (!menu_open && (press & XINPUT_GAMEPAD_LEFT_SHOULDER)) { etat_req = 1; r3_alone = 0; }
+        if (!menu_open && (press & XINPUT_GAMEPAD_RIGHT_SHOULDER)) { etat_req = 2; r3_alone = 0; }
+        if (b & (XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER)) r3_alone = 0;
+        b &= ~(WORD)(XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER);
+    }
     if (!(b & XINPUT_GAMEPAD_RIGHT_THUMB) && r3_alone) { r3_alone = 0; if (!menu_open) classic_toggle(); }
     if ((b & both) == both && (press & both)) { if (menu_open) menu_key(MK_BACK); else menu_open = 1; return 0; }
     if (menu_open) {
@@ -359,16 +424,86 @@ static int txt_w(HDC dc, const char *u8) {
 
 /* F2 (manette : clic du stick droit seul) : graphismes d'origine <-> nouveaux, à la volée, comme les remasters.
  * D'origine : rendu x1, sommets et placage de la console, textes d'origine ; la cadence et le format ne changent pas. */
-static int classic; static DWORD classic_t;
-static void classic_toggle(void) { classic ^= 1; classic_t = GetTickCount(); }
+static int classic;
+/* bandeau en haut à gauche pendant 2 secondes : F2, sauvegarde rapide */
+static char notice_txt[160]; static DWORD notice_t;
+static void notice(const char *t) { snprintf(notice_txt, sizeof notice_txt, "%s", t); notice_t = GetTickCount(); }
+static void classic_toggle(void) { classic ^= 1; notice(classic ? "Graphismes d'origine   (F2)" : "Nouveaux graphismes   (F2)"); }
 static void draw_notice(HDC dc, int cw, int ch) {
-    if (!classic_t || GetTickCount() - classic_t > 2000) return;
-    const char *t = classic ? "Graphismes d'origine   (F2)" : "Nouveaux graphismes   (F2)";
+    if (!notice_t || GetTickCount() - notice_t > 2000) return;
+    const char *t = notice_txt;
     SelectObject(dc, font_txt); SetBkMode(dc, TRANSPARENT);
     int x = ch / 30, y = ch / 30, w = txt_w(dc, t);
     RECT r = { x - 10, y - 6, x + w + 10, y + ch / 30 + 8 }; HBRUSH b = CreateSolidBrush(RGB(16, 18, 30)); FillRect(dc, &r, b); DeleteObject(b);
     HBRUSH e = CreateSolidBrush(RGB(240, 200, 40)); FrameRect(dc, &r, e); DeleteObject(e);
     SetTextColor(dc, RGB(240, 200, 40)); txt(dc, x, y, t);
+}
+
+/* ------------------------------------------------------------------ jauge de charge des figures
+ * Pendant l'élan d'un saut (rider accroupi, bouton du saut tenu), le jeu accumule les rotations demandées dans le bloc
+ * du rider du joueur, avec la même disposition dans SBC1, SBC2, FREE, BP et OMT (air_jump_state et air_spin_keys de
+ * src/game/sbc1_g2.c, « trig » = rider + 1844) :
+ *   +26   s16  état du saut : 2 élan (accroupi), 3 départ au lâcher, 4 petit saut ;
+ *   +1860 s32  rotation avant / arrière demandée : +1 par image du jeu avec haut tenu, -1 avec bas (remise à 0 quand
+ *              la direction est lâchée) ;
+ *   +1864 s32  rotation de côté demandée : droite +1, gauche -1 ;
+ *   +1876 u32  images du jeu où le saut est tenu.
+ * Au décollage d'une rotation, la charge est portée à 25 au moins (spin_count) et compte les tours par 10.
+ * Mêmes places que dans la version US (0x1A, 0x744, 0x748, 0x754). Le Half Pipe (HP) n'a pas cette charge.
+ * L'exe lit ces champs une fois par VBlank et dessine la jauge par-dessus l'image : rien n'est écrit dans le jeu. */
+static const u32 RIDERS_OF[OVL_N] = { 0x80090DF0, 0x8009B9A8, 0x800A3DA0, 0x8009FE24, 0, 0x8009C128, 0, 0, 0 };   /* u32[] : riders (le 1er : joueur) */
+typedef struct { int st; s32 salto, vrille; u32 tenu; } Charge;
+static int charge_read(Charge *c) {
+    int o = race_ovl(); if (o < 0 || !RIDERS_OF[o]) return 0;
+    u32 r = ram32(RIDERS_OF[o]);
+    if (r < 0x80010000 || r >= 0x801F0000) return 0;
+    c->st = ram_s16(r + 26); c->salto = ram_s32(r + 1860); c->vrille = ram_s32(r + 1864); c->tenu = ram32(r + 1876);
+    return 1;
+}
+#define JG_MAX 50                             /* charge qui remplit une branche (5 tours) */
+static Charge jg; static u32 jg_until; static int jg_trace, jg_live;
+static void jauge_tick(void) {                /* une fois par VBlank */
+    if (!cfg.jauge && !jg_trace) return;
+    Charge c; int ok = charge_read(&c);
+    if (jg_trace && ok) fprintf(stderr, "jauge %u état %d salto %d vrille %d tenu %u\n", P->frames, c.st, c.salto, c.vrille, c.tenu);
+    jg_live = ok && c.st == 2 && c.tenu;
+    if (jg_live) { jg = c; jg_until = P->frames + 20; }   /* restée 0,4 s après le départ du saut */
+    else if (!ok) jg_until = 0;
+}
+static void fill_rgb(HDC dc, int x0, int y0, int x1, int y1, COLORREF c) {
+    RECT r = { x0, y0, x1, y1 }; HBRUSH b = CreateSolidBrush(c); FillRect(dc, &r, b); DeleteObject(b);
+}
+/* croix dans le coin bas-gauche de l'image : haut / bas = rotation avant / arrière, gauche / droite = de côté ;
+ * graduation tous les 10 (un tour), branche pleine à JG_MAX, rouge orangé au-delà ; centre jaune pendant l'élan */
+static void draw_jauge(HDC dc, int dx, int dy, int dw, int dh) {
+    (void)dw;
+    if (!cfg.jauge || !jg_until || P->frames > jg_until) return;
+    int L = dh / 13, W = (dh / 64) | 1, m = dh / 240 + 1, g = dh / 24;   /* branche (55 x 11 pour 720 lignes), bord, marge */
+    int cx = dx + g + L + W / 2, cy = dy + dh - g - L - W / 2;
+    int h = W / 2;
+    COLORREF dark = RGB(16, 18, 30), edge = RGB(90, 96, 130), on = RGB(240, 200, 40), over = RGB(255, 110, 50);
+    fill_rgb(dc, cx - h - m, cy - L - h - m, cx + h + m + 1, cy + L + h + m + 1, dark);   /* fond en croix */
+    fill_rgb(dc, cx - L - h - m, cy - h - m, cx + L + h + m + 1, cy + h + m + 1, dark);
+    s32 v[4] = { jg.salto, -jg.salto, jg.vrille, -jg.vrille };   /* haut, bas, droite, gauche */
+    for (int k = 0; k < 4; k++) {
+        int n = v[k] > 0 ? v[k] : 0, len = (n >= JG_MAX ? L : n * L / JG_MAX);
+        int ax0, ay0, ax1, ay1, fx0, fy0, fx1, fy1;          /* branche entière, partie remplie */
+        switch (k) {
+        case 0: ax0 = cx - h; ax1 = cx + h + 1; ay0 = cy - h - L; ay1 = cy - h; fx0 = ax0; fx1 = ax1; fy1 = ay1; fy0 = ay1 - len; break;
+        case 1: ax0 = cx - h; ax1 = cx + h + 1; ay0 = cy + h + 1; ay1 = cy + h + 1 + L; fx0 = ax0; fx1 = ax1; fy0 = ay0; fy1 = ay0 + len; break;
+        case 2: ay0 = cy - h; ay1 = cy + h + 1; ax0 = cx + h + 1; ax1 = cx + h + 1 + L; fy0 = ay0; fy1 = ay1; fx0 = ax0; fx1 = ax0 + len; break;
+        default: ay0 = cy - h; ay1 = cy + h + 1; ax0 = cx - h - L; ax1 = cx - h; fy0 = ay0; fy1 = ay1; fx1 = ax1; fx0 = ax1 - len; break;
+        }
+        fill_rgb(dc, ax0, ay0, ax1, ay1, RGB(36, 40, 60));
+        if (len) fill_rgb(dc, fx0, fy0, fx1, fy1, n > JG_MAX ? over : on);
+        for (int t = 10; t < JG_MAX; t += 10) {                /* graduations */
+            int p = t * L / JG_MAX;
+            if (k < 2) { int y = k == 0 ? ay1 - p : ay0 + p; fill_rgb(dc, ax0, y, ax1, y + 1, edge); }
+            else { int x = k == 2 ? ax0 + p : ax1 - p; fill_rgb(dc, x, ay0, x + 1, ay1, edge); }
+        }
+        RECT r = { ax0, ay0, ax1, ay1 }; HBRUSH b = CreateSolidBrush(edge); FrameRect(dc, &r, b); DeleteObject(b);
+    }
+    fill_rgb(dc, cx - h, cy - h, cx + h + 1, cy + h + 1, jg_live ? on : edge);
 }
 
 static void draw_menu(HDC dc, int cw, int ch) {
@@ -404,6 +539,7 @@ static void draw_menu(HDC dc, int cw, int ch) {
     }
     SelectObject(dc, font_small); SetTextColor(dc, RGB(130, 140, 170));
     const char *h1 = menu_tab < 6 ? "Effet à la scène suivante (16:9 et chocs : tout de suite). Sauvé avec la carte mémoire."
+                   : menu_tab == 8 ? "F5 (R3 + LB) : sauvegarde rapide    Maj+F5, F9 (R3 + RB) : la recharger    (carte mémoire non comprise)"
                                   : "F2 (stick droit) : graphismes d'origine / nouveaux    Alt+Entrée, F11 : plein écran    Tab : accéléré";
     const char *h2 = "Haut/Bas : choisir    Gauche/Droite, Entrée (A) : changer    Q/E (LB/RB) : onglet    Échap, F1 (L3+R3) : fermer";
     int fh = lh * 3 / 5;
@@ -435,7 +571,7 @@ static void render(HDC dc, int cw, int ch) {
     SetStretchBltMode(bdc, cfg.smooth ? HALFTONE : COLORONCOLOR); SetBrushOrgEx(bdc, 0, 0, 0);
     StretchDIBits(bdc, dx, dy, dw, dh, 0, 0, fb_w, fb_h, src, &bi, DIB_RGB_COLORS, SRCCOPY);
     if (menu_open) draw_menu(bdc, cw, ch);
-    else draw_notice(bdc, cw, ch);
+    else { draw_jauge(bdc, dx, dy, dw, dh); draw_notice(bdc, cw, ch); }
 }
 
 static void present(void) {
@@ -447,10 +583,11 @@ static void present(void) {
     ReleaseDC(wnd, dc);
 }
 
-/* test : l'image avec le menu ouvert sur l'onglet t, en PNG 960 x 720 */
+/* test : ce que montrerait la fenêtre (960 x 720), avec le menu ouvert sur l'onglet tab (tab < 0 : sans menu, jauge
+ * et bandeau compris), en PNG */
 static void menu_shot(const char *path, int tab) {
     HDC sc = GetDC(0);
-    menu_open = 1; menu_tab = tab; menu_cursor = 1;
+    if (tab >= 0) { menu_open = 1; menu_tab = tab; menu_cursor = 1; }
     render(sc, 960, 720);
     static u32 px[960 * 720];
     BITMAPINFO bi; memset(&bi, 0, sizeof bi);
@@ -486,7 +623,8 @@ static void win_poll(void) {                  /* messages, manette, réglages du
     if (want_wide() != win_wide) apply_window();   /* option 16:9 changée (menu ou écran REMIX du jeu) : la fenêtre suit */
     /* images fluides : l'émulation garde sa cadence (50 VBlank par seconde), l'affichage suit l'écran
      * (60 Hz ou plus) et redessine la dernière image du jeu à l'instant voulu, sommets interpolés */
-    int smooth = cfg.interp && !turbo && !menu_open && w_dwm_flush;
+    if (intro_ff && P->frames > 3000) intro_ff = 0;
+    int smooth = cfg.interp && !turbo && !intro_ff && !menu_open && w_dwm_flush;
     if (smooth != w_smooth) { QueryPerformanceCounter(&w_t0); w_frame = 0; w_smooth = smooth; }
     if (!smooth) gpu_interp_display = 0;
 }
@@ -558,10 +696,15 @@ static void wl_open(const char *dir, const char *disc) {
 
 static void win_vblank(void) {
     LARGE_INTEGER now;
-    wl_note(); scene_tick();
+    wl_note(); scene_tick(); jauge_tick(); etat_pending_tick(etat_req || menu_action);
     audio_feed();
     w_frame++;
-    if (wt_n) { wt_f++; wt_pad = script_pad(wt_f); if (wt_f > wt_n) ExitProcess(0); }
+    if (wt_n) {
+        wt_f++; wt_pad = script_pad(wt_f); if (wt_f > wt_n) ExitProcess(0);
+        /* test en fenêtre : --savestate F:fichier comme F5 à l'image F, --loadstate fichier comme F9 à l'image 2 */
+        if (wt_f == st_save_f) { snprintf(etat_path, sizeof etat_path, "%s", st_save_path); etat_req = 1; }
+        if (wt_f == 2 && st_load_path) { snprintf(etat_path, sizeof etat_path, "%s", st_load_path); etat_req = 2; }
+    }
     for (;;) {
         win_poll();
         if (!running) return;
@@ -586,7 +729,7 @@ static void win_vblank(void) {
         { LARGE_INTEGER t1, t2; QueryPerformanceCounter(&t1); grab(); present(); QueryPerformanceCounter(&t2);
           wl_show += wl_ms(t1.QuadPart, t2.QuadPart); wl_shown++; }
         wt_dump();
-        if (turbo) { QueryPerformanceCounter(&w_t0); w_frame = 0; return; }
+        if (turbo || intro_ff) { QueryPerformanceCounter(&w_t0); w_frame = 0; return; }
         /* cadence PAL : 50 images par seconde */
         for (;;) {
             QueryPerformanceCounter(&now);
@@ -596,6 +739,29 @@ static void win_vblank(void) {
         }
         return;
     }
+}
+
+/* Sauvegarde rapide demandée (F5, Maj+F5 / F9, R3 + LB / RB, ou le menu) : faite entre deux images, quand la boucle
+ * de run_window a la main (aucune fonction lisible en cours : rien sur la pile du C). Pendant les chargements, où une
+ * fonction lisible peut durer plusieurs images, elle attend la fin de celle-ci. */
+static void etat_do(void) {
+    if (menu_action) { etat_req = menu_action; menu_action = 0; }
+    int r = etat_req; if (!r) return;
+    etat_req = 0; etat_pending_done();
+    char msg[220];
+    if (r == 1) {
+        if (etat_sauver(etat_path, P->frames)) snprintf(msg, sizeof msg, "Sauvegarde rapide faite   (F5)");
+        else snprintf(msg, sizeof msg, "Sauvegarde rapide impossible : %s", etat_erreur);
+    } else {
+        u32 meta;
+        if (etat_charger(etat_path, &meta)) {
+            booted = 1; jg_until = 0;
+            QueryPerformanceCounter(&w_t0); w_frame = 0;
+            snprintf(msg, sizeof msg, "Sauvegarde rapide rechargée   (Maj+F5, F9)");
+        } else snprintf(msg, sizeof msg, "Pas de chargement : %s", etat_erreur);
+    }
+    notice(msg);
+    if (wlog) { fprintf(wlog, "image %u : %s\n", P->frames, msg); fflush(wlog); }
 }
 
 static int run_window(void) {
@@ -617,7 +783,7 @@ static int run_window(void) {
     w_dwm_flush = dwm ? (DwmFlushFn)(void *)GetProcAddress(dwm, "DwmFlush") : 0;
     win_poll();
     game_vblank_hook = win_vblank;
-    while (running) { run_frame(); win_vblank(); }
+    while (running) { run_frame(); win_vblank(); etat_do(); }
     settings_save();
     if (wo) { waveOutReset(wo); waveOutClose(wo); }
     timeEndPeriod(1);
@@ -634,6 +800,7 @@ static const char *hashf, *wav; static int headless = -1, ibench;
 static struct { int f, t; double a; char path[260]; } ishots[256]; static int nishots;   /* test : --ishot F:alpha:img.png, --tshot F:retard:img.png */
 static Press press[256]; static int npress, hz_from, hz_to = -1; static u32 hz_seed = 1; static Shot shots[256]; static int nshots; static Shot d2f[64]; static int nd2;
 static int mk_f[16], mk_t[16], mk_c[16], nmk;           /* test : --menu-key F:onglet:ligne (comme Entrée dans le menu) */
+static Shot eshots[64]; static int neshots;              /* test : --ecran F:img.png (fenêtre entière : jauge, bandeau) */
 
 /* Mode test, une image (un VBlank) : hl_vblank() est appelé après chaque VBlank du jeu, par la boucle de main() ou,
  * quand une fonction lisible appelle du code d'origine qui attend un VBlank, depuis cet appel (game_vblank_hook) :
@@ -666,6 +833,11 @@ static void hl_vblank(void) {
     if (f > headless) return;
     { s16 tmp[4096 * 2]; int n = spu_out_pull(tmp, 4096); if (hl_wf && n) { fwrite(tmp, 4, (size_t)n, hl_wf); hl_wav_n += (u32)n; } }
     for (int i = 0; i < nshots; i++) if (shots[i].frame == f) { grab(); save_png(shots[i].path); }
+    etat_pending_tick(st_save_f >= 0 && !st_saved && f >= st_save_f);
+#ifdef _WIN32
+    jauge_tick();
+    for (int i = 0; i < neshots; i++) if (eshots[i].frame == f) { grab(); menu_shot(eshots[i].path, -1); }
+#endif
     for (int i = 0; i < nd2; i++) if (d2f[i].frame == f) { void gpu_dump2d(const char *); gpu_dump2d(d2f[i].path); }
     if (ibench) { grab_at(P->frames - 0.5, -1); grab_at(P->frames, -1); }
     for (int i = 0; i < nishots; i++) if (ishots[i].f == f) {
@@ -692,6 +864,7 @@ int main(int argc, char **argv) {
     P = &machine;
     const char *collectf = 0, *gendir = 0, *proff = 0, *coverf = 0;
     const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0;
+    int skip_opt = 0, jauge_opt = 0; (void)jauge_opt;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bios") && i + 1 < argc) bios = argv[++i];
         else if (!strcmp(argv[i], "--logo")) fastboot = 0;
@@ -700,6 +873,17 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--menu-shot") && i + 2 < argc) { mtab = atoi(argv[++i]); mshot = argv[++i]; }
         else if (!strcmp(argv[i], "--menu-key") && i + 1 < argc && nmk < 16) { if (sscanf(argv[++i], "%d:%d:%d", &mk_f[nmk], &mk_t[nmk], &mk_c[nmk]) == 3) nmk++; }
         else if (!strcmp(argv[i], "--no-cd-audio")) { extern int spu_no_cd; spu_no_cd = 1; }
+        else if (!strcmp(argv[i], "--savestate") && i + 1 < argc) { char *s = argv[++i], *c = strchr(s, ':'); if (c) { st_save_f = atoi(s); snprintf(st_save_path, sizeof st_save_path, "%s", c + 1); } }
+        else if (!strcmp(argv[i], "--loadstate") && i + 1 < argc) st_load_path = argv[++i];
+        else if (!strcmp(argv[i], "--passer-intro")) skip_opt = 1;
+#ifdef _WIN32
+        else if (!strcmp(argv[i], "--jauge")) jauge_opt = 1;
+        else if (!strcmp(argv[i], "--trace-jauge")) jg_trace = 1;
+        else if (!strcmp(argv[i], "--ecran") && i + 1 < argc && neshots < 64) {
+            char *s = argv[++i], *c = strchr(s, ':'); if (!c) continue;
+            eshots[neshots].frame = atoi(s); snprintf(eshots[neshots].path, 260, "%s", c + 1); neshots++;
+        }
+#endif
         else if (!strcmp(argv[i], "--headless") && i + 1 < argc) headless = atoi(argv[++i]);
 #ifdef _WIN32
         else if (!strcmp(argv[i], "--fenetre-test") && i + 1 < argc) { char *t = argv[++i], *c = strchr(t, ':'); wt_n = atoi(t);
@@ -819,6 +1003,12 @@ int main(int argc, char **argv) {
     gpu_hd2d = cfg.hd2d;
     if (headless >= 0) cfg.interp = interp_opt;
     gpu_interp = cfg.interp;
+    if (skip_opt) cfg.skip_intro = 1;
+    skip_intro = cfg.skip_intro;               /* lu au lancement : l'option du menu vaut pour le prochain démarrage */
+    intro_ff = skip_intro && headless < 0;
+#ifdef _WIN32
+    if (jauge_opt) cfg.jauge = 1;
+#endif
 
     cpu_reset(); hw_reset();
 
@@ -828,7 +1018,21 @@ int main(int argc, char **argv) {
         if (hl_wf) fwrite(wh_, 1, 44, hl_wf);
         game_vblank_hook = hl_vblank;
         hl_f = 1; hl_pad(1);
-        if (!setjmp(hl_jb)) { hl_jb_on = 1; while (hl_f <= headless) { run_frame(); hl_vblank(); } }
+        if (st_load_path) {                    /* --loadstate : la partie reprend à l'image du test où l'état a été pris */
+            u32 meta;
+            if (!etat_charger(st_load_path, &meta)) { fprintf(stderr, "--loadstate %s : %s\n", st_load_path, etat_erreur); return 1; }
+            booted = 1; hl_f = (int)meta; hl_pad(hl_f);
+            fprintf(stderr, "état chargé : %s, reprise à l'image %d\n", st_load_path, hl_f);
+        }
+        /* --savestate F:fichier : état pris à la première fin d'image hors fonction lisible après l'image F */
+        if (!setjmp(hl_jb)) { hl_jb_on = 1; while (hl_f <= headless) {
+            run_frame(); hl_vblank();
+            if (st_save_f >= 0 && !st_saved && hl_f > st_save_f) {
+                st_saved = 1; etat_pending_done();
+                if (etat_sauver(st_save_path, (u32)hl_f)) fprintf(stderr, "état sauvé : %s, reprise à l'image %d\n", st_save_path, hl_f);
+                else fprintf(stderr, "--savestate %s : %s\n", st_save_path, etat_erreur);
+            }
+        } }
         hl_jb_on = 0;
 #ifdef _WIN32
         if (mshot) { grab(); menu_shot(mshot, mtab); }
@@ -852,6 +1056,7 @@ int main(int argc, char **argv) {
     {
         char cbf[700]; snprintf(cbf, sizeof cbf, "%scb2native_blocs.bin", dir);
         if (!collectf) { collectf = cbf; rc_collect_load(cbf); }
+        snprintf(etat_path, sizeof etat_path, "%scb2native_rapide.etat", dir);
         wl_open(dir, cue);
         int r = run_window();
         rc_collect_save(collectf);
