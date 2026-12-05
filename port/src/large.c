@@ -23,7 +23,10 @@
  *  - Les vidéos (24 bits) restent en 4:3 ; une image sans primitives (écran de chargement posé en mémoire vidéo) est
  *    seulement prolongée sur les côtés.
  * Coût : une image par changement d'image du jeu (l'image gardée est réutilisée tant que le jeu n'en montre pas une
- * autre) ; rendu sur tous les cœurs (gpu.c), prolongement des côtés aussi. */
+ * autre) ; rendu sur tous les cœurs (gpu.c), prolongement des côtés et conversion aussi. Le fond prolongé (la partie
+ * chère : carreaux ajoutés, marges) est gardé avec l'empreinte de ce qui le produit (primitives du fond, mémoire vidéo
+ * hors des deux images du jeu) et repris tel quel tant qu'elle ne change pas : dans un menu, seuls les éléments
+ * (curseur, textes qui clignotent) sont redessinés à chaque image. */
 #include "large.h"
 #include "gpu_prim.h"
 #include <stdlib.h>
@@ -44,11 +47,12 @@ int large_on = 1, large_ecart = 1;
 #define BLEND 2.0f                    /* pixels d'origine de fondu depuis le vrai bord */
 
 static u16 *wb; static int wb_S;                     /* tampon de rendu : (1024 x 512) x S² comme gpu_hvram */
+static u16 *wbg; static u64 bg_hash; static int bg_rows, bg_cols;   /* fond + marges de l'image précédente, et leur empreinte */
 static Prim *wk; static int wk_cap;                  /* copie de travail des primitives (plus les carreaux ajoutés) */
 static int *cls, *uf, *grp; static u64 *tk; static int meta_cap;
 static u32 c15[32768];
 static u32 c_flips = ~0u; static int c_key, c_valid;
-static int cost10;
+static int cost10; static double ph[6];           /* mise au point : temps par phase */
 
 void large_invalidate(void) { c_valid = 0; }
 int  large_cost_ms10(void) { return cost10; }
@@ -63,6 +67,30 @@ static double now_ms(void) {
 }
 
 /* ------------------------------------------------------------------ bruit (grain du prolongement) */
+static u64 fnv(const void *p, size_t n, u64 h) {    /* empreinte d'un bloc d'octets (FNV-1a sur 64 bits, 8 octets à la fois) */
+    const u8 *b = p; size_t i = 0;
+    for (; i + 8 <= n; i += 8) { u64 x; memcpy(&x, b + i, 8); h = (h ^ x) * 0x100000001b3ull; }
+    for (; i < n; i++) h = (h ^ b[i]) * 0x100000001b3ull;
+    return h;
+}
+/* empreinte de ce qui fait l'image d'une primitive (pas les champs posés par le rendu : hd, rep, ciel, identités) */
+static u64 prim_hash(const Prim *p, u64 h) {
+    int a[] = { p->kind, p->gouraud, p->textured, p->raw, p->semi, p->dth, p->w, p->h, p->flipx, p->flipy, p->col };
+    h = fnv(a, sizeof a, h); h = fnv(&p->st, sizeof p->st, h);
+    for (int i = 0; i < 3; i++) { int b[] = { p->v[i].x, p->v[i].y, p->v[i].r, p->v[i].g, p->v[i].b, p->v[i].u, p->v[i].v, p->v[i].fx, p->v[i].fy }; h = fnv(b, sizeof b, h); }
+    return h;
+}
+/* empreinte de la mémoire vidéo hors des deux images du jeu (dessinées à chaque image, l'une sous l'autre : celle
+ * affichée en ox, oy et sa jumelle dans l'autre moitié) ; les palettes et textures rangées à côté comptent */
+static u64 vram_hash(const u16 *vr, int ox, int oy, int w, int h, u64 hs) {
+    int oy2 = oy ^ 256;
+    for (int y = 0; y < 512; y++) {
+        const u16 *r = vr + (size_t)y * 1024;
+        if ((y >= oy && y < oy + h) || (y >= oy2 && y < oy2 + h)) { hs = fnv(r, (size_t)ox * 2, hs); if (ox + w < 1024) hs = fnv(r + ox + w, (size_t)(1024 - ox - w) * 2, hs); }
+        else hs = fnv(r, 2048, hs);
+    }
+    return hs;
+}
 static inline u32 hsh(u32 x, u32 y) { u32 h = x * 0x8da6b343u ^ y * 0xd8163841u; h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15; return h; }
 static float vnoise(float x, float y) {              /* bruit de valeurs lissé, dans [-1, 1] */
     int ix = (int)floorf(x), iy = (int)floorf(y); float fx = x - ix, fy = y - iy;
@@ -345,22 +373,41 @@ static int wide_prims(const Prim *rp, int n, int ox, int oy, int w, int h, int M
         }
     }
     free(bx); free(cb); free(cd);
-    /* 6. rendu : fond, prolongement des marges restées vides, puis les éléments */
-    int st = 1024 * S;
-    for (int Y = 0; Y < h * S; Y++) { u16 *row = wb + (size_t)Y * st; for (int X = 0; X < Wd * S; X++) row[X] = SENT; }
-    gpu_render_into(wk, nb, wb, vr);
-    for (int c = 0; c < ncut; c++) {
-        int y0 = cut[c].y0 < 0 ? 0 : cut[c].y0, y1 = cut[c].y1 > h ? h : cut[c].y1, x0 = cut[c].side ? (M + w) * S : 0, x1 = cut[c].side ? Wd * S : M * S;
-        for (int Y = y0 * S; Y < y1 * S; Y++) { u16 *row = wb + (size_t)Y * st; for (int X = x0; X < x1; X++) row[X] = SENT; }
+    /* 6. rendu : fond, prolongement des marges restées vides, puis les éléments. Le fond prolongé est la partie chère
+     * (carreaux à l'échelle, marges) et ne change presque jamais d'une image à l'autre dans un menu : il est gardé avec
+     * l'empreinte de ce qui le produit (primitives du fond, découpes, mémoire vidéo) et repris tel quel tant qu'elle tient */
+    int st = 1024 * S; double t0 = now_ms();
+    u64 hh = 0xcbf29ce484222325ull ^ (u64)nb << 32 ^ (u64)ncut << 48 ^ (u64)(S | M << 4 | w << 14 | h << 24);
+    for (int i = 0; i < nb; i++) hh = prim_hash(&wk[i], hh);
+    hh = fnv(cut, sizeof *cut * ncut, hh); hh = vram_hash(vr, ox, oy, w, h, hh);
+    ph[5] += now_ms() - t0; t0 = now_ms();
+    size_t rowb = (size_t)Wd * S * 2;
+    if (!wbg || bg_rows != h * S || bg_cols != Wd * S || hh != bg_hash) {
+        for (int Y = 0; Y < h * S; Y++) { u16 *row = wb + (size_t)Y * st; for (int X = 0; X < Wd * S; X++) row[X] = SENT; }
+        ph[0] += now_ms() - t0; t0 = now_ms();
+        gpu_render_into(wk, nb, wb, vr);
+        ph[1] += now_ms() - t0; t0 = now_ms();
+        for (int c = 0; c < ncut; c++) {
+            int y0 = cut[c].y0 < 0 ? 0 : cut[c].y0, y1 = cut[c].y1 > h ? h : cut[c].y1, x0 = cut[c].side ? (M + w) * S : 0, x1 = cut[c].side ? Wd * S : M * S;
+            for (int Y = y0 * S; Y < y1 * S; Y++) { u16 *row = wb + (size_t)Y * st; for (int X = x0; X < x1; X++) row[X] = SENT; }
+        }
+        extend_margins(wb, S, M, w, h, Wd);
+        if (!wbg || bg_rows * (size_t)bg_cols < (size_t)h * S * Wd * S) { free(wbg); wbg = malloc((size_t)h * S * rowb); }
+        if (wbg) { for (int Y = 0; Y < h * S; Y++) memcpy(wbg + (size_t)Y * Wd * S, wb + (size_t)Y * st, rowb); bg_hash = hh; }
+        bg_rows = wbg ? h * S : 0; bg_cols = Wd * S;
+        ph[2] += now_ms() - t0; t0 = now_ms();
+    } else {
+        for (int Y = 0; Y < h * S; Y++) memcpy(wb + (size_t)Y * st, wbg + (size_t)Y * Wd * S, rowb);   /* fond repris */
+        ph[0] += now_ms() - t0; t0 = now_ms();
     }
-    extend_margins(wb, S, M, w, h, Wd);
     gpu_render_into(wk + nb, nfg, wb, vr);
+    ph[3] += now_ms() - t0;
     return 1;
 }
 
 /* ------------------------------------------------------------------ l'image, à partir des pixels seulement */
 static void wide_pixels(const u16 *src, int Ssrc, int ox, int oy, int w, int h, int M, int S) {
-    int st = 1024 * S, Wd = w + 2 * M;
+    int st = 1024 * S, Wd = w + 2 * M; bg_hash = 0; bg_rows = 0;   /* le fond gardé ne vaut plus */
     for (int Y = 0; Y < h * S; Y++) {
         u16 *row = wb + (size_t)Y * st;
         for (int X = 0; X < M * S; X++) row[X] = SENT;
@@ -369,6 +416,20 @@ static void wide_pixels(const u16 *src, int Ssrc, int ox, int oy, int w, int h, 
         for (int X = 0; X < w * S; X++) row[M * S + X] = s[(ox * Ssrc + X * Ssrc / S) % (1024 * Ssrc)];
     }
     extend_margins(wb, S, M, w, h, Wd);
+}
+
+static u32 *cv_fb; static const u16 *cv_src; static int cv_Ssrc, cv_ox, cv_oy, cv_w, cv_h, cv_M, cv_S;
+static void convert_part(int t, int N) {
+    int S = cv_S, M = cv_M, w = cv_w, Wd = w + 2 * M, Ssrc = cv_Ssrc, st = 1024 * S;
+    for (int Y = t; Y < cv_h * S; Y += N) {
+        const u16 *row = wb + (size_t)Y * st; u32 *o = cv_fb + (size_t)Y * Wd * S;
+        const u16 *s = cv_src + (size_t)((cv_oy * Ssrc + Y * Ssrc / S) % (512 * Ssrc)) * (1024 * Ssrc);
+        for (int X = 0; X < Wd * S; X++) {
+            u16 c = row[X] & 0x7fff;
+            if (c == SENT && X >= M * S && X < (M + w) * S) c = s[(cv_ox * Ssrc + (X - M * S) * Ssrc / S) % (1024 * Ssrc)] & 0x7fff;
+            o[X] = c15[c];
+        }
+    }
 }
 
 int large_grab(u32 *fb, int *fbw, int *fbh, size_t fb_max) {
@@ -388,18 +449,15 @@ int large_grab(u32 *fb, int *fbw, int *fbh, size_t fb_max) {
     int prims = gpu_last_rec(&rp, &n, &vr, &dx, &dy) && dx == ox && dy == oy && n <= 16384 && wide_prims(rp, n, ox, oy, w, h, M, S, vr);
     const u16 *src = gpu_hvram ? gpu_hvram : gpu_vram; int Ssrc = gpu_hvram ? S : 1;
     if (!prims) wide_pixels(src, Ssrc, ox, oy, w, h, M, S);
-    /* conversion ; un pixel du centre jamais dessiné (trou) prend celui de la vraie image */
-    int st = 1024 * S;
-    for (int Y = 0; Y < h * S; Y++) {
-        const u16 *row = wb + (size_t)Y * st; u32 *o = fb + (size_t)Y * Wd * S;
-        for (int X = 0; X < Wd * S; X++) {
-            u16 c = row[X] & 0x7fff;
-            if (c == SENT && X >= M * S && X < (M + w) * S) c = src[(size_t)((oy * Ssrc + Y * Ssrc / S) % (512 * Ssrc)) * (1024 * Ssrc) + (ox * Ssrc + (X - M * S) * Ssrc / S) % (1024 * Ssrc)] & 0x7fff;
-            o[X] = c15[c];
-        }
-    }
+    /* conversion (sur tous les cœurs) ; un pixel du centre jamais dessiné (trou) prend celui de la vraie image */
+    double t1 = now_ms();
+    cv_fb = fb; cv_src = src; cv_Ssrc = Ssrc; cv_ox = ox; cv_oy = oy; cv_w = w; cv_h = h; cv_M = M; cv_S = S;
+    gpu_parallel(convert_part);
+    ph[4] += now_ms() - t1;
     *fbw = Wd * S; *fbh = h * S;
     c_valid = prims; c_flips = gpu_flips; c_key = key;
     cost10 = (int)((now_ms() - t0) * 10 + 0.5);
+    static int dbg = -1, nc; static double tc; if (dbg < 0) dbg = getenv("LARGE_DEBUG") != 0;
+    if (dbg && (tc += cost10 / 10.0, ++nc % 100 == 0)) fprintf(stderr, "large : %d images recomposées, %.2f ms en moyenne (x%d, %d x %d) ; par phase : vide %.2f fond %.2f marges %.2f éléments %.2f conversion %.2f (empreinte %.2f)\n", nc, tc / nc, S, Wd, h, ph[0] / nc, ph[1] / nc, ph[2] / nc, ph[3] / nc, ph[4] / nc, ph[5] / nc);
     return 1;
 }
