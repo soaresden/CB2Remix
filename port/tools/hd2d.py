@@ -84,16 +84,6 @@ CATALOGUE = [
     ('1stTRY', 'marker', (384, 256, 0, 848, 465, 192, 12, 32, 12), 0x71baf7cb),
     ('TOTAL', 'marker', (384, 256, 0, 848, 465, 224, 12, 32, 12), 0x021fb257),
     ('TIME', 'marker', (384, 256, 0, 848, 465, 192, 112, 24, 12), 0x5d8e541d),
-    ('0', 'marker', (384, 256, 0, 864, 461, 80, 60, 8, 16), 0xe6c71d77),
-    ('1', 'marker', (384, 256, 0, 864, 461, 88, 60, 8, 16), 0xb863281f),
-    ('2', 'marker', (384, 256, 0, 864, 461, 96, 60, 8, 16), 0x93e75ddf),
-    ('3', 'marker', (384, 256, 0, 864, 461, 104, 60, 8, 16), 0x47e05497),
-    ('4', 'marker', (384, 256, 0, 864, 461, 112, 60, 8, 16), 0x548d3634),
-    ('5', 'marker', (384, 256, 0, 864, 461, 120, 60, 8, 16), 0xfe41a2ae),
-    ('6', 'marker', (384, 256, 0, 864, 461, 128, 60, 8, 16), 0x58c52dd8),
-    ('7', 'marker', (384, 256, 0, 864, 461, 136, 60, 8, 16), 0x0f1fb37f),
-    ('8', 'marker', (384, 256, 0, 864, 461, 144, 60, 8, 16), 0x68579f30),
-    ('9', 'marker', (384, 256, 0, 864, 461, 152, 60, 8, 16), 0xdf2fd080),
     ('JICCHI', 'marker', (384, 256, 0, 880, 465, 192, 24, 48, 12), 0x7d002468),
     ('JIN', 'marker', (384, 256, 0, 880, 465, 192, 100, 24, 12), 0xeba2b142),
     ('NICK', 'marker', (384, 256, 0, 880, 465, 168, 160, 40, 12), 0xcb77425e),
@@ -151,8 +141,10 @@ CATALOGUE += [(str(k), 'changa', (384, 256, 0, 800, 460, 128 + 12 * k, 176, 12, 
 CATALOGUE += [(str(k), 'changa', (384, 256, 0, 864, 461, 80 + 8 * k, 60, 8, 16), ATLAS) for k in range(10)]
 CATALOGUE += [('km/h', 'changa', (320, 256, 0, 784, 460, 168, 144, 24, 16), None),
               ('TIME', 'changa', (384, 256, 0, 848, 460, 80, 48, 32, 12), None)]
-CATALOGUE += [(t, 'changa', (320, 256, 0, 864, 460, 24 * k, 232, 25, 24), ATLAS)
-              for k, t in enumerate(['1st', '2nd', '3rd', '4TH', '5TH', '6TH', '7TH', '8TH'])]
+# place : gros chiffre au pinceau (Permanent Marker) + petit suffixe penché (Changa One), ajustés chacun dans sa tache
+# (encore trop loin de l'original : pas de contour, suffixe trop grand ; laissées en pixels pour l'instant)
+PLACES = [(t, ('marker', 'changa'), (320, 256, 0, 864, 460, 24 * k, 232, 25, 24), ATLAS)
+              for k, t in enumerate(['1|st', '2|nd', '3|rd', '4|TH', '5|TH', '6|TH', '7|TH', '8|TH'])]
 # étiquettes du chrono (24 x 8 texels, lettres étroites et grasses : Anton)
 CATALOGUE += [(t, 'anton', (384, 256, 0, 960, 460, u, v, 24, 8), None)
               for t, u, v in [('TOTAL', 168, 36), ('SECT1', 168, 44), ('SECT2', 168, 52), ('SECT3', 112, 52)]]
@@ -321,6 +313,7 @@ def fit(font, text, t):
     fill = split_fill(c, alpha)                              # intérieur (pas le contour ni l'ombre, clairs ou sombres)
     if fill.sum() < 4: return None
     ys, xs = np.nonzero(fill); box0 = (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)
+    if '|' in text: return fit_multi(font, text, t, c, alpha, fill)
     best = None
     tracks = (0,) if len(text) == 1 else (-0.04, -0.02, 0, 0.02, 0.05)
     for skew in (0, -0.06, -0.12, 0.06):
@@ -373,6 +366,68 @@ def fit(font, text, t):
                 shadow=shadow, rows=rows, stp_f=stp_f, stp_s=stp_s, wg=wg)
 
 
+def components(m):
+    """composantes connexes (4-voisins) d'un masque : liste de masques, la plus grande d'abord"""
+    H, W = m.shape; lab = np.zeros((H, W), int); n = 0; out = []
+    for y0 in range(H):
+        for x0 in range(W):
+            if not m[y0, x0] or lab[y0, x0]: continue
+            n += 1; st = [(y0, x0)]; lab[y0, x0] = n
+            while st:
+                y, x = st.pop()
+                for yy, xx in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                    if 0 <= yy < H and 0 <= xx < W and m[yy, xx] and not lab[yy, xx]: lab[yy, xx] = n; st.append((yy, xx))
+            out.append(lab == n)
+    return sorted(out, key=lambda k: -k.sum())
+
+
+def fit_multi(font, text, t, c, alpha, fill):
+    """texte en morceaux de tailles différentes (« 8|TH » : gros chiffre + petit suffixe) : le 1er morceau va dans la plus
+    grande tache du remplissage, le reste dans les autres taches ; chacun est ajusté dans sa propre boîte"""
+    H, W = t.shape; segs = text.split('|'); fl = font if isinstance(font, (list, tuple)) else [font] * len(segs)
+    comp = components(fill)
+    if len(comp) < 2: return None
+    masks = [comp[0], np.logical_or.reduce(comp[1:])]
+    P = []; C = []
+    for seg, f, m in zip(segs, fl, masks):
+        ys, xs = np.nonzero(m); b0 = (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1); best = None
+        tracks = (0,) if len(seg) == 1 else (-0.04, 0, 0.05)
+        for skew in (0, -0.06, -0.12, 0.06, -0.2):
+            for track in tracks:
+                for dx0 in (-0.5, 0, 0.5):
+                    for dx1 in (-0.5, 0, 0.5):
+                        for dy0 in (-0.5, 0):
+                            box = (b0[0] + dx0, b0[1] + dy0, b0[2] + dx1, b0[3])
+                            Pp, _ = place(f, seg, skew, track, box)
+                            v = iou(raster(Pp, W, H) >= 0.5, m)
+                            if not best or v > best[0]: best = (v, skew, track, box)
+        Pp, Cc = place(f, seg, best[1], best[2], best[3]); P += Pp; C += Cc
+    s = iou(raster(P, W, H) >= 0.5, fill)
+    dark = alpha & ~fill
+    bs = (iou(fill, alpha), 0, 0, 0)
+    if dark.sum() >= 3:
+        for ro in (0, 0.5, 1.0, 1.5):
+            for dx in range(0, 3):
+                for dy in range(0, 3):
+                    v = iou(effects(P, W, H, ro, dx, dy), alpha)
+                    if v > bs[0] + 1e-9: bs = (v, ro, dx, dy)
+    shadow = tuple(int(round(v)) for v in np.median(c[dark], 0)) if dark.any() else (0, 0, 0)
+    stp = (t & 0x8000) != 0
+    stp_f = bool(stp[fill].mean() >= 0.5); stp_s = bool(stp[dark].mean() >= 0.5) if dark.any() else stp_f
+    big = masks[0]; rows = []
+    for j in range(H):                                       # couleur de la ligne : celle du gros morceau s'il y en a
+        m = fill[j] & big[j] if (fill[j] & big[j]).any() else fill[j]
+        rows.append(tuple(int(round(v)) for v in np.median(c[j][m], 0)) if m.any() else None)
+    for j in range(H):
+        if rows[j] is None:
+            k = min((k for k in range(H) if rows[k] is not None), key=lambda k: abs(k - j)); rows[j] = rows[k]
+    if H >= 3:
+        R0 = [np.array(r, float) for r in rows]
+        rows = [tuple(int(round(v)) for v in (R0[max(0, j - 1)] + 2 * R0[j] + R0[min(H - 1, j + 1)]) / 4) for j in range(H)]
+    return dict(score=s, ombre_score=bs[0], skew=0, track=0, box=None, contours=C, orad=bs[1], sdx=bs[2], sdy=bs[3],
+                shadow=shadow, rows=rows, stp_f=stp_f, stp_s=stp_s, wg=0)
+
+
 def c15(c, stp=False):
     v = c[0] | c[1] << 5 | c[2] << 10
     return v | 0x8000 if stp or not v else v
@@ -397,11 +452,11 @@ def main():
             if h not in found: found[h] = t
         for h, t in found.items():
             if (h, r[7], r[8]) in seen: continue
-            R = fit(fonts[fk], text, t)
+            R = fit([fonts[k] for k in fk] if isinstance(fk, tuple) else fonts[fk], text, t)
             if not R or R['score'] < 0.45:
                 print('  rejeté %-14s %08x %s' % (text, h, R and round(R['score'], 2))); continue
             seen.add((h, r[7], r[8]))
-            R.update(text=text, font=fk, w=r[7], h=r[8], sum=h)
+            R.update(text=text.replace('|', ''), font=str(fk), w=r[7], h=r[8], sum=h)
             print('%-18s %08x  recouvrement %.2f  silhouette %.2f  penche %.2f  espace %.2f  contour %.1f  ombre (%d,%d)  graisse %+.2f' % (
                 text, h, R['score'], R['ombre_score'], R['skew'], R['track'], R['orad'], R['sdx'], R['sdy'], R['wg']))
             recs.append(R)
