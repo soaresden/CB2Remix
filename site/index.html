@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0a1626">
+<title>Cool Boarders 2 : décompilation, portage PC et Remix</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bungee&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='%23ff7a1a' d='M1 13 6 4l3 5 2-3 4 7z'/%3E%3Cpath fill='%23fff' d='M6 4 4.6 6.5 6 6l1 1 .6-.9z'/%3E%3C/svg%3E">
+<style>
+:root{color-scheme:dark;--sky2:#11284a;--bg:#0b1728;--panel:#132339;--panel2:#1a2e4a;--line:rgba(190,225,255,.14);--line2:rgba(190,225,255,.26);
+  --txt:#eef6ff;--mut:#9db3cc;--snow:#f4fbff;--ice:#8fd3ff;--acc:#ff7a1a;--ok:#5fd38d;
+  --display:"Bungee",Impact,"Arial Black",sans-serif;--body:Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.55 var(--body)}
+a{color:var(--ice)}
+.wrap{max-width:1100px;margin:0 auto;padding:0 18px}
+.hero{position:relative;overflow:hidden;background:radial-gradient(1000px 420px at 80% -10%,rgba(143,211,255,.20),transparent 60%),linear-gradient(180deg,#07101e,var(--sky2) 70%,#18355c);padding:22px 0 0}
+#snow{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.topbar{position:relative;display:flex;align-items:center;gap:12px;z-index:2}
+.logo{font:400 18px var(--display);letter-spacing:.04em;color:var(--snow)} .logo b{color:var(--acc);font-weight:400}
+.sp{flex:1}
+.lang{display:flex;border:1px solid var(--line2);border-radius:999px;overflow:hidden;background:rgba(10,22,38,.6)}
+.lang button{border:0;padding:6px 12px;background:none;color:var(--mut);font:700 13px var(--body);cursor:pointer}
+.lang button.on{background:rgba(143,211,255,.16);color:var(--snow)}
+.hero-in{position:relative;z-index:2;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:36px;align-items:center;padding:34px 0 140px}
+.kicker{margin:0 0 8px;color:var(--ice);font-weight:800;letter-spacing:.16em;text-transform:uppercase;font-size:.78rem}
+h1{margin:0 0 14px;font:400 clamp(2rem,5vw,3.3rem)/1.04 var(--display);text-wrap:balance} h1 span{color:var(--acc)}
+.lead{margin:0 0 20px;color:#c9daec;max-width:56ch;font-size:1.05rem}
+.btns{display:flex;flex-wrap:wrap;gap:10px}
+.btn{display:inline-flex;align-items:center;gap:8px;padding:11px 18px;border-radius:12px;font-weight:800;text-decoration:none;border:1px solid var(--line2);color:var(--snow);background:rgba(244,251,255,.06)}
+.btn.main{background:var(--acc);border-color:var(--acc);color:#101b2b}
+.tv{border-radius:18px;padding:12px;background:linear-gradient(160deg,#27466e,#152a46);box-shadow:0 24px 60px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.18);margin:0}
+.tv img{display:block;width:100%;border-radius:10px;image-rendering:pixelated;aspect-ratio:5/4;object-fit:cover;background:#000}
+.tv figcaption{font-size:.8rem;color:var(--mut);margin-top:8px;text-align:center}
+.mountains{position:absolute;left:0;right:0;bottom:-1px;width:100%;height:160px;z-index:1}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:26px 0}
+.card{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:18px;padding:20px 22px}
+.card h2{margin:0 0 8px;font:400 1.15rem var(--display);letter-spacing:.02em}
+.card ul{margin:8px 0 0;padding-left:18px;color:#c9daec} .card li{margin:3px 0}
+.card p{margin:0;color:#c9daec}
+.big{font:400 2rem var(--display);color:var(--acc);line-height:1.1}
+.note{border:1px solid var(--line);border-radius:14px;padding:14px 18px;color:var(--mut);margin:0 0 30px}
+footer{color:var(--mut);font-size:.85rem;padding:20px 0 40px;text-align:center}
+@media (max-width:860px){.hero-in{grid-template-columns:1fr;padding-bottom:120px}.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header class="hero">
+  <canvas id="snow"></canvas>
+  <div class="wrap">
+    <div class="topbar"><div class="logo">COOL BOARDERS <b>2</b></div><div class="sp"></div>
+      <div class="lang"><button data-l="fr" class="on">FR</button><button data-l="en">EN</button></div></div>
+    <div class="hero-in">
+      <div>
+        <p class="kicker" data-t="kicker">PlayStation · PAL SCES-00992</p>
+        <h1 data-t="h1">Le jeu <span>décompilé</span>, porté sur PC</h1>
+        <p class="lead" data-t="lead">Cool Boarders 2 lu instruction par instruction et réécrit en C. Avec ça, le jeu tourne nativement sous Windows en haute résolution et en 16:9, avec des images fluides. Le Remix ajoute nos mods par-dessus.</p>
+        <div class="btns">
+          <a class="btn main" href="remix/" data-t="b_remix">Installer le Remix</a>
+          <a class="btn" href="https://github.com/soaresden/Cb2Remix" data-t="b_src">Code source</a>
+          <a class="btn" href="https://github.com/soaresden/Cb2Remix/tree/remix" data-t="b_mods">Branche des mods</a>
+        </div>
+      </div>
+      <figure class="tv"><img src="remix/screens/feat_air.png" alt=""><figcaption data-t="cap">Big Air</figcaption></figure>
+    </div>
+  </div>
+  <svg class="mountains" viewBox="0 0 1440 160" preserveAspectRatio="none" aria-hidden="true"><path fill="#0b1728" d="M0 160V96l120-48 110 58 160-86 140 92 120-54 170 70 150-92 160 84 110-40 100 50v80z"/><path fill="#f4fbff" opacity=".9" d="M390 20l-38 20 22-2 16 12 14-14 24 6zM890 14l-40 24 24-4 18 10 14-14 22 4z"/></svg>
+</header>
+<main class="wrap">
+  <div class="grid">
+    <section class="card">
+      <h2 data-t="d_t">Décompilation</h2>
+      <div class="big">15/15</div>
+      <p data-t="d_p">binaires (exécutable et 14 overlays) reconstruits à l'identique depuis l'assembleur.</p>
+      <ul><li data-t="d_1">1 618 fonctions lisibles en C, vérifiées appel par appel contre le code d'origine</li>
+          <li data-t="d_2">Noms des fonctions, variables et structures du jeu</li>
+          <li data-t="d_3">Notes : physique du rider, Compétition, progression, PAL contre USA</li></ul>
+    </section>
+    <section class="card">
+      <h2 data-t="p_t">Portage PC natif</h2>
+      <div class="big">x4 · 16:9</div>
+      <p data-t="p_p">cb2native.exe, sans émulateur, lit ton propre .chd.</p>
+      <ul><li data-t="p_1">Résolution interne x2 à x4, sommets au sous-pixel, textures en perspective</li>
+          <li data-t="p_2">Images fluides : 60 images/s et plus en course, au lieu de 25</li>
+          <li data-t="p_3">Textes et titres redessinés en vectoriel (polices libres)</li>
+          <li data-t="p_4">Menu intégré (F1) : options du Remix en direct, affichage, son</li></ul>
+    </section>
+    <section class="card">
+      <h2 data-t="r_t">Le Remix</h2>
+      <div class="big">v87</div>
+      <p data-t="r_p">Le patch de mods, appliqué à ton disque dans le navigateur, sur Batocera ou sur PC.</p>
+      <ul><li data-t="r_1">Riders cachés jouables, tenues, planches MAX</li>
+          <li data-t="r_2">Contrôle en l'air, compteur de vitesse, vues de caméra</li>
+          <li data-t="r_3">Écran REMIX dans le jeu : chaque mod s'active ou se coupe</li></ul>
+      <p style="margin-top:12px"><a href="remix/" data-t="r_go">Ouvrir le patcheur →</a></p>
+    </section>
+  </div>
+  <p class="note" data-t="note">Aucune donnée du jeu n'est publiée : le dépôt ne contient que du code et des recettes. Tout est lu ou calculé depuis le disque du joueur (Cool Boarders 2 Europe, CHD ou BIN/CUE).</p>
+</main>
+<footer data-t="foot">Projet de fans, sans lien avec UEP Systems ni Sony. Cool Boarders est une marque de ses propriétaires.</footer>
+<script>
+const T={en:{kicker:'PlayStation · PAL SCES-00992',h1:'The game, <span>decompiled</span> and ported to PC',
+lead:'Cool Boarders 2 read instruction by instruction and rewritten in C. With that, the game runs natively on Windows in high resolution and 16:9, with smooth frames. The Remix adds our mods on top.',
+b_remix:'Install the Remix',b_src:'Source code',b_mods:'Mods branch',cap:'Big Air',
+d_t:'Decompilation',d_p:'binaries (executable and 14 overlays) rebuilt byte for byte from the assembly.',
+d_1:'1,618 readable C functions, checked call by call against the original code',d_2:'Names for the game\'s functions, variables and structures',d_3:'Notes: rider physics, Competition, progression, PAL vs USA',
+p_t:'Native PC port',p_p:'cb2native.exe, no emulator, reads your own .chd.',p_1:'Internal resolution x2 to x4, sub-pixel vertices, perspective-correct textures',
+p_2:'Smooth frames: 60 fps and more in races, instead of 25',p_3:'Texts and titles redrawn as vectors (free fonts)',p_4:'Built-in menu (F1): live Remix options, display, sound',
+r_t:'The Remix',r_p:'The mod patch, applied to your disc in the browser, on Batocera or on PC.',r_1:'Hidden riders playable, outfits, MAX boards',
+r_2:'Air control, speedometer, camera views',r_3:'REMIX screen in the game: switch each mod on or off',r_go:'Open the patcher →',
+note:'No game data is published: the repository only holds code and recipes. Everything is read or computed from the player\'s own disc (Cool Boarders 2 Europe, CHD or BIN/CUE).',
+foot:'Fan project, not affiliated with UEP Systems or Sony. Cool Boarders is a trademark of its owners.'}};
+const FR={};document.querySelectorAll('[data-t]').forEach(e=>FR[e.dataset.t]=e.innerHTML);T.fr=FR;
+function lang(l){document.documentElement.lang=l;document.querySelectorAll('[data-t]').forEach(e=>{const v=T[l][e.dataset.t];if(v!=null)e.innerHTML=v});
+document.querySelectorAll('.lang button').forEach(b=>b.classList.toggle('on',b.dataset.l==l));try{localStorage.cb2lang=l}catch(e){}}
+document.querySelectorAll('.lang button').forEach(b=>b.onclick=()=>lang(b.dataset.l));
+let L0='fr';try{L0=localStorage.cb2lang||(navigator.language||'fr').slice(0,2)}catch(e){}if(L0!='fr')lang('en');
+const c=document.getElementById('snow'),x=c.getContext('2d');let F=[];
+function rs(){c.width=c.offsetWidth;c.height=c.offsetHeight;F=Array.from({length:90},()=>({x:Math.random()*c.width,y:Math.random()*c.height,r:Math.random()*2+.5,s:Math.random()*.6+.3}))}
+rs();addEventListener('resize',rs);
+(function f(){x.clearRect(0,0,c.width,c.height);x.fillStyle='rgba(244,251,255,.8)';for(const p of F){p.y+=p.s;p.x+=Math.sin(p.y/40)*.3;if(p.y>c.height){p.y=-4;p.x=Math.random()*c.width}x.beginPath();x.arc(p.x,p.y,p.r,0,7);x.fill()}
+if(!matchMedia('(prefers-reduced-motion: reduce)').matches)requestAnimationFrame(f)})();
+</script>
+</body>
+</html>
