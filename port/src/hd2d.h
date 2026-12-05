@@ -8,8 +8,9 @@ typedef struct {
     const unsigned short *cnt;    /* nombre de points de chaque contour */
     short ncont;
     const unsigned short *rows;   /* couleur de remplissage de chaque ligne de texels (bandes, dégradés) */
-    unsigned short shadow;        /* couleur de l'ombre */
+    unsigned short shadow;        /* couleur de l'ombre et du contour */
     signed char sdx, sdy;         /* décalage de l'ombre en texels */
+    unsigned char orad;           /* rayon du contour en 1/16 de texel */
 } Hd2dRecette;
 extern const Hd2dRecette hd2d_recettes[];
 extern const int hd2d_nrecettes;

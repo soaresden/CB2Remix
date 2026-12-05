@@ -101,15 +101,31 @@ const unsigned short *hd2d_image(int i, int F) {
     unsigned short *o = malloc((size_t)W * H * 2);
     if (!cov || !o) { free(cov); free(o); free(e); return 0; }
     cover(e, n, W, H, cov); free(e);
-    int dx = r->sdx * F, dy = r->sdy * F;
+    /* contour : remplissage grossi d'un disque de rayon orad ; ombre : remplissage + contour, décalés */
+    int dx = r->sdx * F, dy = r->sdy * F, R = (r->orad * F + 8) / 16;
+    unsigned char *dk = calloc((size_t)W * H, 1);
+    if (!dk) { free(cov); free(o); return 0; }
     for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
-        int fc = cov[(size_t)y * W + x], sx = x - dx, sy = y - dy;
-        int sc = (sx >= 0 && sy >= 0 && sx < W && sy < H) ? cov[(size_t)sy * W + sx] : 0;
+        if (cov[(size_t)y * W + x] < 8) continue;
+        for (int j = -R; j <= R; j++) for (int k = -R; k <= R; k++) {
+            if (j * j + k * k > R * R + R) continue;
+            int yy = y + j, xx = x + k;
+            if (yy < 0 || xx < 0 || yy >= H || xx >= W) continue;
+            dk[(size_t)yy * W + xx] = 1;
+        }
+    }
+    if (dx || dy) for (int y = H - 1; y >= 0; y--) for (int x = W - 1; x >= 0; x--) {
+        int sx = x - dx, sy = y - dy;
+        if (sx >= 0 && sy >= 0 && sx < W && sy < H && (dk[(size_t)sy * W + sx] & 1)) dk[(size_t)y * W + x] |= 2;
+    }
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+        int fc = cov[(size_t)y * W + x];
         unsigned short fill = r->rows[y / F], c = 0;
-        if (sc >= 8) c = mix(r->shadow, fill, fc);
+        if (dk[(size_t)y * W + x]) c = mix(r->shadow, fill, fc);
         else if (fc >= 8) c = fill;
         o[(size_t)y * W + x] = c;
     }
+    free(dk);
     free(cov);
     free(imgs[i]); imgs[i] = o; img_f[i] = F;
     return o;
