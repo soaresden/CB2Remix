@@ -17,7 +17,11 @@
  *    l'original est uni (ciel), rien ne change ;
  *  - roche : relief calculé (bruit « en crêtes » éclairé de côté, strates dans le sens de la pente), neige : ombres
  *    douces bleutées ; les deux selon le contraste local, donc rien dans le ciel ;
+ *  - village (toits chauds, sans traînées orientées) : l'agrandissement bicubique seul, comme une ville au loin ;
  *  - au dessin, lecture bilinéaire et tramage fin (pas de marches dans le dégradé du ciel en 15 bits).
+ * Essai d'un vrai relief 3D (CB2_CIEL_3D=1, coupé par défaut) : crête de l'original -> champ de hauteur (cônes sous
+ * la crête + érosion fractale), rendu en balayant chaque colonne depuis la caméra, soleil déduit de l'original,
+ * ombres portées. Il ne vaut pas encore le rendu 2D (grain inventé, plaques de neige perdues).
  * Ne touche que l'affichage (mémoire agrandie x2 à x4) : le jeu voit toujours la mémoire vidéo d'origine. */
 #include "ciel.h"
 #include <math.h>
@@ -32,6 +36,9 @@
 int ciel_on = 1, ciel_sync, ciel_cfg = 1;
 
 #ifndef SK0
+#ifndef TCO
+#define TCO 0.60f                          /* village : cohérence des traînées au-dessous de laquelle */
+#endif
 #define SK0 0.05f
 #define SK1 0.15f
 #endif
@@ -81,11 +88,18 @@ typedef struct {
     float *sk;                     /* netteté à donner autour du texel (contraste local et netteté du contour d'origine) */
     float *sky;                    /* 1 : ciel (rempli depuis le haut de l'image) */
     float *nsk;                    /* 1 : ciel à moins de 2 texels (crêtes : pas de bruit, silhouette franche) */
+    float *twn;                    /* 1 : village (couleurs chaudes, toits) : pas de seuil neige / roche */
     float *ht, *tmp;               /* hauteur du relief (volumes des montagnes et arêtes rocheuses) */
     float *hgx, *hgy;              /* sa pente */
     float *bias;                   /* décalage du seuil roche / neige de chaque texel (ajusté pour retomber sur l'original) */
+    V3 *tmp3;
     V3 *err;                       /* écart entre l'original et la moyenne des points fins de chaque texel */
     int pass;
+    float *crest;                  /* relief 3D : élévation de la crête de chaque colonne de texels */
+    int sun_right;                 /* soleil venant de la droite */
+    float *grid;                   /* hauteur du terrain (azimut x distance) */
+    int *top3;                     /* rangée (point fin) la plus haute du relief rendu, par colonne */
+    uint32_t *g3;                  /* rendu du relief par point fin : soleil, occlusion, pente, touché */
     uint32_t *out;
 } Gen;
 
@@ -118,6 +132,25 @@ static void ph_grad(Gen *g, int y0, int y1) {
 #undef LL
     }
 }
+/* ciel (après le remplissage) : le tramage y fait des damiers jusqu'à 2 texels ; moyenne gaussienne (5 x 5) des
+ * seuls texels du ciel */
+static void ph_skysmooth(Gen *g, int y0, int y1) {
+    static const float W5[5] = { 0.3f, 0.75f, 1.0f, 0.75f, 0.3f };
+    for (int y = y0; y < y1; y++) for (int x = 0; x < g->w; x++) {
+        int k = y * g->w + x;
+        if (g->sky[k] < 0.5f) { g->tmp3[k] = g->sd[k]; continue; }
+        V3 s = { 0, 0, 0 }; float sw = 0;
+        for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+            if (AT(g->sky, x + i, y + j) < 0.5f) continue;
+            float w = W5[j + 2] * W5[i + 2]; V3 c = AT(g->sd, x + i, y + j); s.r += w * c.r; s.g += w * c.g; s.b += w * c.b; sw += w;
+        }
+        s.r /= sw; s.g /= sw; s.b /= sw; g->tmp3[k] = s;
+    }
+}
+static void ph_skycopy(Gen *g, int y0, int y1) {
+    for (int k = y0 * g->w; k < y1 * g->w; k++) { g->sd[k] = g->tmp3[k]; g->ly[k] = lum(g->sd[k]); }
+}
+
 /* phase 2 : couleurs claire et sombre autour de chaque texel (fenêtre 5 x 5, poids gaussiens), tenseur de structure
  * (sens des traînées de roche et de neige), part de roche, netteté : un contour franc dans l'original (crête, roche
  * sur neige) devient net ; un contour déjà doux (nuage, brume) reste doux */
@@ -135,6 +168,8 @@ static void ph_stats(Gen *g, int y0, int y1) {
         V3 L = { 0, 0, 0 }, D = { 0, 0, 0 }; float wl = 0, wd = 0;
         for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
             float w = W5[j + 2] * W5[i + 2]; V3 c = AT(g->sd, x + i, y + j);
+            if (i < -1 || i > 1 || j < -1 || j > 1) w *= 0.15f;   /* couronne extérieure : peu (sinon une 3e couleur s'invite) */
+            if (g->sky[y * g->w + x] < 0.5f && AT(g->sky, x + i, y + j) > 0.5f) continue;   /* relief : sans le ciel voisin */
             if (lum(c) > mu) { L.r += w * c.r; L.g += w * c.g; L.b += w * c.b; wl += w; }
             else { D.r += w * c.r; D.g += w * c.g; D.b += w * c.b; wd += w; }
         }
@@ -148,21 +183,44 @@ static void ph_stats(Gen *g, int y0, int y1) {
         float sharp = c > 1e-3f ? gm / c : 0;          /* marche d'un texel : environ 0,5 ; contour flou : 0,2 */
         g->sk[k] = sstep(0.02f, 0.08f, c) * sstep(SK0, SK1, sharp);
         g->rk[k] = (1 - m) * sstep(0.03f, 0.12f, c);
+        /* village : beaucoup de texels chauds (toits, murs) dans un paysage gris-bleu */
+        float nw = 0, nb = 0;   /* (pas la roche brune entre des plaques de neige : trop clair autour) */
+        for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) { V3 q = AT(g->sd, x + i, y + j); nw += q.r > q.b - 0.03f && lum(q) < 0.75f; nb += lum(q); }
+        float coh = t[2] > 1e-6f ? sqrtf(t[0] * t[0] + t[1] * t[1]) / t[2] : 0;   /* traînées orientées : de la roche */
+        g->twn[k] = sstep(6, 12, nw) * sstep(0.62f, 0.52f, nb / 25) * sstep(TCO + 0.2f, TCO, coh);
     }
 }
+/* village : la marque brute (texel par texel) est éparse ; moyenne sur 9 x 9 : seul un vrai village reste */
+static void ph_twn(Gen *g, int y0, int y1) {
+    for (int y = y0; y < y1; y++) for (int x = 0; x < g->w; x++) {
+        float m = 0;
+        for (int j = -4; j <= 4; j++) for (int i = -4; i <= 4; i++) m += AT(g->twn, x + i, y + j);
+        g->tmp[y * g->w + x] = sstep(0.15f, 0.35f, m / 81);
+    }
+}
+static void ph_twncopy(Gen *g, int y0, int y1) { memcpy(g->twn + y0 * g->w, g->tmp + y0 * g->w, sizeof(float) * g->w * (y1 - y0)); }
 /* ciel : rempli depuis la rangée du haut, par les texels bleus sans contour (les nuages et le relief l'arrêtent) */
 static void fill_sky(Gen *g) {
     int w = g->w, h = g->h, *st = malloc(sizeof *st * w * h), n = 0;
     if (!st) return;
     for (int i = 0; i < w * h; i++) g->sky[i] = 0;
 #define SKYOK(k) (g->sd[k].b > g->sd[k].r + 0.06f && sqrtf(g->gx[k] * g->gx[k] + g->gy[k] * g->gy[k]) < 0.035f)
+#define CDIF(p, q) (fabsf(g->sd[p].r - g->sd[q].r) + fabsf(g->sd[p].g - g->sd[q].g) + fabsf(g->sd[p].b - g->sd[q].b))
     for (int x = 0; x < w; x++) if (SKYOK(x)) { g->sky[x] = 1; st[n++] = x; }
     while (n) {
         int k = st[--n], x = k % w, y = k / w;
         int nb[4] = { y * w + (x + 1) % w, y * w + (x + w - 1) % w, y > 0 ? k - w : -1, y < h - 1 ? k + w : -1 };
-        for (int i = 0; i < 4; i++) if (nb[i] >= 0 && !g->sky[nb[i]] && SKYOK(nb[i])) { g->sky[nb[i]] = 1; st[n++] = nb[i]; }
+        /* sur 3 rangées, la couleur du ciel change peu (dégradé) : une montagne voilée bleutée l'arrête */
+        for (int i = 0; i < 4; i++) if (nb[i] >= 0 && !g->sky[nb[i]] && SKYOK(nb[i]) && (nb[i] < 3 * w || CDIF(nb[i] - 3 * w, nb[i]) < 0.15f)) { g->sky[nb[i]] = 1; st[n++] = nb[i]; }
+    }
+    /* trous isolés (un texel du tramage) : rebouchés */
+    for (int k = 0; k < w * h; k++) if (!g->sky[k] && SKYOK(k)) {
+        int x = k % w, y = k / w, c = g->sky[y * w + (x + 1) % w] + g->sky[y * w + (x + w - 1) % w];
+        c += y > 0 ? g->sky[k - w] : 1; c += y < h - 1 ? g->sky[k + w] : 0;
+        if (c >= 3) g->sky[k] = 1;
     }
 #undef SKYOK
+#undef CDIF
     free(st);
 }
 /* phase 3 : hauteur avant lissage : masse du relief (tout sauf le ciel) et arêtes rocheuses */
@@ -239,6 +297,199 @@ static float bicub(const Gen *g, const float *A, float X, float Y) {
     return v;
 }
 
+/* ------------------------------------------------------------------ relief 3D
+ * Le panorama est une vue depuis la caméra : chaque colonne est un azimut, chaque rangée une élévation (géométrie du
+ * dôme : bp_dome_init, anneaux de texture entre les élévations 47,8° (v = 0), 33,75° (v = 72) puis 11,25° tous les
+ * 36,4 texels ; horizon vers v = 181). Un vrai terrain est reconstruit autour de la caméra : pour chaque azimut, la
+ * ligne de crête de l'original (premier texel du relief sous le ciel) donne la hauteur du sommet à la distance 1 ;
+ * devant, une face qui descend vers la caméra (pente de 42°), derrière une pente plus douce ; dessus, de l'érosion
+ * (bruit fractal « en crêtes » sur 6 octaves, en coordonnées du monde) et les arêtes rocheuses de l'original en
+ * relief. Ce terrain est rendu depuis la caméra (balayage de chaque colonne de la plus proche à la plus lointaine
+ * distance, comme un lancer de rayons sur un champ de hauteur) avec un soleil (de côté, un peu derrière la caméra,
+ * du côté mesuré sur l'original), ombres portées (marche vers le soleil), occlusion ambiante et pente : la neige
+ * tient sur ce qui est plat, la roche sort sur ce qui est raide. Le panorama HD reprend les couleurs de l'original
+ * et ce rendu (lumière, ombres, place de la neige). */
+#define RN 1536                            /* distances par azimut */
+#define RD0 0.30f
+#define RD1 1.80f
+#define RHC 0.03f                          /* hauteur de la caméra (sommets à la distance 1) */
+#define RTANA 0.90f                        /* pente de la face avant */
+#define RTANB 0.50f                        /* pente de l'arrière */
+
+static float elev_v(float v) {             /* rangée de texel -> élévation (radians) */
+    float phi = v < 72 ? 3552 + 160 * v / 72 : 3712 + 128 * (v - 72) / (255.0f / 7);
+    return (4096 - phi) * (6.2831853f / 4096);
+}
+static float v_elev(float e) {             /* élévation -> rangée de texel */
+    float phi = 4096 - e * (4096 / 6.2831853f);
+    return phi < 3712 ? (phi - 3552) * 72 / 160 : 72 + (phi - 3712) * (255.0f / 7) / 128;
+}
+static inline float rdist(int i) { return RD0 + (RD1 - RD0) * i / (RN - 1); }
+
+/* crête de chaque colonne de texels : élévation du haut du relief (premier texel qui n'est pas du ciel et qui a du
+ * contraste juste dessous : un nuage doux posé sur le sommet ne compte pas) */
+static void relief_crest(Gen *g) {
+    int w = g->w, h = g->h;
+    float *ec = malloc(sizeof *ec * w);
+    for (int x = 0; x < w; x++) {
+        int vc = h;
+        for (int y = 0; y < h; y++) {
+            if (g->sky[y * w + x] > 0.5f) continue;
+            float best = 0; for (int j = 0; j < 4 && y + j < h; j++) if (g->sk[(y + j) * w + x] > best) best = g->sk[(y + j) * w + x];
+            /* montagne voilée : couleur nettement autre que le ciel juste au-dessus, sans être plus claire (nuage) */
+            V3 a = g->sd[(y >= 3 ? y - 3 : 0) * w + x], c = g->sd[y * w + x];
+            float dc = fabsf(a.r - c.r) + fabsf(a.g - c.g) + fabsf(a.b - c.b);
+            if (best > 0.3f || g->rk[y * w + x] > 0.15f || (dc > 0.15f && lum(c) < lum(a) + 0.03f)) { vc = y; break; }
+        }
+        ec[x] = elev_v((float)vc);
+    }
+    for (int x = 0; x < w; x++) g->crest[x] = (ec[wrapx(x - 1, w)] + 2 * ec[x] + ec[wrapx(x + 1, w)]) / 4;
+    free(ec);
+    /* côté du soleil : les faces tournées vers la droite (crête qui descend vers la droite) sont-elles plus claires ? */
+    double cor = 0;
+    for (int x = 0; x < w; x++) {
+        float sl = g->crest[wrapx(x + 2, w)] - g->crest[wrapx(x - 2, w)];
+        int v = (int)v_elev(g->crest[x]) + 3; if (v < 0 || v >= h) continue;
+        float l = 0; for (int j = 0; j < 6 && v + j < h; j++) l += g->ly[(v + j) * w + x];
+        cor += -sl * (l / 6 - 0.6f);
+    }
+    g->sun_right = cor > 0;
+}
+static inline float rcrest(const Gen *g, float X) {  /* crête au point fin X (interpolée) */
+    float u = X / g->F - 0.5f; int a = (int)floorf(u); float t = u - a;
+    return g->crest[wrapx(a, g->w)] * (1 - t) + g->crest[wrapx(a + 1, g->w)] * t;
+}
+static float rbase(const Gen *g, float X, float d) {  /* forme de base : face avant, sommet à la distance 1, arrière */
+    float hc = tanf(rcrest(g, X)) + RHC;
+    float H = d < 1 ? hc - (1 - d) * RTANA : hc - (d - 1) * RTANB;
+    return H > 0 ? H : 0;
+}
+/* hauteur du terrain : grille azimut (une colonne par point fin) x distance. Forme de base : enveloppe des cônes
+ * posés sur chaque point de la crête (distance 1) : sous un sommet descend un éperon vers la caméra, sous un col un
+ * vallon ; pente plus raide en travers (RTANT) que vers la caméra (RTANA). Bornée par la crête de l'original vue de
+ * la caméra (la silhouette ne dépasse jamais). Puis érosion (bruit fractal en arêtes) et bosses de la roche. */
+#define RTANT 1.40f
+#ifndef RAO
+#define RAO 15.0f                          /* gain de l'occlusion */
+#endif
+#ifndef RNA
+#define RNA 0.040f                         /* amplitude du bruit du relief */
+#endif
+#ifndef RL0
+#define RL0 8.0f                           /* taille du plus gros octave */
+#endif
+#ifndef RNR
+#define RNR 0.35f                          /* rapport d'un octave au suivant (spectre) */
+#endif
+#ifndef RLS
+#define RLS 8                              /* pas de la pente à grande échelle (points de grille) */
+#endif
+#ifndef RLW
+#define RLW 0.7f                           /* part de la pente à grande échelle */
+#endif
+#ifndef RSL
+#define RSL 0.6f                           /* poids de la pente dans la part de neige */
+#endif
+#define RWIN 40                            /* demi-fenêtre des cônes (texels) */
+static void ph_grid(Gen *g, int X0, int X1) {
+    const int WH = g->w * g->F, w = g->w;
+    float *ch = malloc(sizeof(float) * w);
+    for (int x = 0; x < w; x++) ch[x] = tanf(g->crest[x]) + RHC;
+    for (int X = X0; X < X1; X++) {
+        float th = 6.2831853f * (X + 0.5f) / WH, tc = tanf(rcrest(g, (float)X)), hc = tc + RHC;
+        int cx = (int)floorf((X + 0.5f) / g->F);
+        for (int i = 0; i < RN; i++) {
+            float d = rdist(i), dr = d - 1, sr = dr < 0 ? RTANA : RTANB, H0 = 0;
+            for (int k = -RWIN; k <= RWIN; k++) {
+                int x = wrapx(cx + k, w);
+                float dt = (th - 6.2831853f * (cx + k + 0.5f) / w) * (d + 1) * 0.5f;
+                float e = ch[x] - sqrtf(dr * dr * sr * sr + dt * dt * RTANT * RTANT);
+                if (e > H0) H0 = e;
+            }
+            float lim = RHC + d * tc; if (H0 > lim) H0 = lim;   /* silhouette de l'original */
+            float H = H0;
+            if (H0 > 0) {
+                /* repère local : en travers (tangente) et vers la caméra (rayon) ; ravines allongées dans la pente */
+                float a = th * (d + 1) * 0.5f * 40, b = d * 40, n = 0, lam = RL0, amp = RNA;
+                for (int o = 0; o < 6; o++, lam *= 0.5f, amp *= RNR) {
+                    float r = 1 - fabsf(gnoise(a / lam + 31 * o, b / (lam * 2.5f), 1 << 30, 101 + o) * 1.6f); r = r < 0 ? 0 : r;
+                    n += amp * (r * r - 0.45f);
+                }
+                float kc = (hc - H0) / 0.03f; kc = kc < 0.3f ? 0.3f : kc > 1 ? 1 : kc;   /* moins près de la crête */
+                float vb = v_elev(atanf((H0 - RHC) / d));
+                float rkp = (vb >= 0 && vb < g->h) ? bicub(g, g->rk, (float)X, vb * g->F) : 0;
+                /* la neige (clair dans l'original) adoucit le relief */
+                float lyp = (vb >= 0 && vb < g->h) ? bicub(g, g->ly, (float)X, vb * g->F) : 0.5f;
+                float ks = 1 - 0.6f * sstep(0.70f, 0.90f, lyp);
+                H = H0 + kc * ks * n + 0.006f * rkp;
+                if (H > lim) H = lim;
+                if (H < 0) H = 0;
+            }
+            g->grid[(size_t)X * RN + i] = H;
+        }
+    }
+    free(ch);
+}
+static inline float rgrid(const Gen *g, int X, int i) {
+    int WH = g->w * g->F; X = ((X % WH) + WH) % WH; i = i < 0 ? 0 : i >= RN ? RN - 1 : i;
+    return g->grid[(size_t)X * RN + i];
+}
+static float rterrain(const Gen *g, float wx, float wz) {    /* hauteur au point du monde (bilinéaire) */
+    int WH = g->w * g->F;
+    float th = atan2f(wz, wx); if (th < 0) th += 6.2831853f;
+    float d = sqrtf(wx * wx + wz * wz);
+    float fx = th * WH / 6.2831853f - 0.5f, fi = (d - RD0) / (RD1 - RD0) * (RN - 1);
+    if (fi < 0 || fi > RN - 1) return 0;
+    int X = (int)floorf(fx), i = (int)floorf(fi); float a = fx - X, b = fi - i;
+    return (rgrid(g, X, i) * (1 - a) + rgrid(g, X + 1, i) * a) * (1 - b) + (rgrid(g, X, i + 1) * (1 - a) + rgrid(g, X + 1, i + 1) * a) * b;
+}
+/* rendu : chaque colonne balayée de la caméra vers le lointain ; un échantillon plus haut (en élévation) que tout ce
+ * qui précède remplit les rangées qu'il découvre. Par point fin : lumière du soleil (ombrée), occlusion, pente. */
+static void ph_render(Gen *g, int X0, int X1) {
+    const int F = g->F, WH = g->w * F, HH = g->h * F;
+    const float dth = 6.2831853f / WH, dd = (RD1 - RD0) / (RN - 1);
+    float Lr = -0.40f, Lt = g->sun_right ? 0.62f : -0.62f, Ly = 0.68f;
+    for (int X = X0; X < X1; X++) {
+        float th = 6.2831853f * (X + 0.5f) / WH, cs = cosf(th), sn = sinf(th);
+        uint32_t *col = g->g3 + X;
+        for (int Y = 0; Y < HH; Y++) col[(size_t)Y * WH] = 0;
+        float lastY = (float)HH;                     /* rangée la plus haute déjà couverte */
+        g->top3[X] = HH;
+        for (int i = 1; i < RN - 1; i++) {
+            float H = rgrid(g, X, i), d = rdist(i);
+            float Yi = v_elev(atan2f(H - RHC, d)) * F - 0.5f;
+            if (Yi >= lastY) continue;
+            int y0 = (int)ceilf(Yi), y1 = (int)ceilf(lastY) - 1; if (y0 < 0) y0 = 0; if (y1 > HH - 1) y1 = HH - 1;
+            lastY = Yi;
+            if (H <= 1e-4f || y0 > y1) continue;    /* sol plat (devant les montagnes) : rendu 2D */
+            /* normale (repère : r vers le lointain, t vers la droite, y vers le haut) */
+            /* pente : surtout à grande échelle (grands aplats éclairés / à l'ombre), un peu de détail fin */
+            float drf = (rgrid(g, X, i + 1) - rgrid(g, X, i - 1)) / (2 * dd), dtf = (rgrid(g, X + 1, i) - rgrid(g, X - 1, i)) / (2 * d * dth);
+            float drl = (rgrid(g, X, i + RLS) - rgrid(g, X, i - RLS)) / (2 * RLS * dd), dtl = (rgrid(g, X + RLS, i) - rgrid(g, X - RLS, i)) / (2 * RLS * d * dth);
+            float dr = RLW * drl + (1 - RLW) * drf, dt = RLW * dtl + (1 - RLW) * dtf;
+            /* falaise latérale (crête qui saute d'un plan à l'autre) : pente bornée, sinon une ligne sur toute la face */
+            dr = dr < -2.5f ? -2.5f : dr > 2.5f ? 2.5f : dr; dt = dt < -2.0f ? -2.0f : dt > 2.0f ? 2.0f : dt;
+            float nr = -dr, nt = -dt, ny = 1, nl = 1 / sqrtf(nr * nr + nt * nt + ny * ny); nr *= nl; nt *= nl; ny *= nl;
+            float Ll = 1 / sqrtf(Lr * Lr + Lt * Lt + Ly * Ly), lr = Lr * Ll, lt = Lt * Ll, ly = Ly * Ll;
+            float lam = nr * lr + nt * lt + ny * ly; lam = lam < 0 ? 0 : lam;
+            /* ombre portée : marche vers le soleil dans le monde */
+            float px = d * cs, pz = d * sn, wx = lr * cs - lt * sn, wz = lr * sn + lt * cs, sh = 1;
+            if (lam > 0) for (float t = 0.003f; t < 0.4f; t *= 1.25f) {
+                float qy = H + 0.0015f + t * ly, ter = rterrain(g, px + t * wx, pz + t * wz);
+                float k = (qy - ter) / t * 12; if (k < sh) sh = k; if (sh <= 0) { sh = 0; break; }
+            }
+            /* occlusion : creux par rapport aux voisins */
+            float nb = (rgrid(g, X - 6, i) + rgrid(g, X + 6, i) + rgrid(g, X, i - 6) + rgrid(g, X, i + 6)) * 0.25f;
+            float ao = 1 + (H - nb) * RAO; ao = ao < 0.55f ? 0.55f : ao > 1.15f ? 1.15f : ao;
+            int s8 = (int)(lam * sh * 255), a8 = (int)(ao * 200), f8 = (int)(ny * 255);
+            int w8 = 1 + (int)(254 * sstep(0.008f, 0.04f, H));       /* poids : le pied du relief rejoint le rendu 2D */
+            uint32_t v = (uint32_t)s8 | (uint32_t)a8 << 8 | (uint32_t)f8 << 16 | (uint32_t)w8 << 24;
+            for (int y = y0; y <= y1; y++) col[(size_t)y * WH] = v;
+            if (y0 < g->top3[X]) g->top3[X] = y0;
+        }
+    }
+}
+
 /* phase 7 : les points fins.
  * Albédo : la couleur claire (neige, nuage) ou la sombre (roche, ciel) de l'original, choisie point par point d'après
  * le dégradé bicubique, pris en moyenne le long des traînées (formes allongées dans le sens de la pente) et découpé
@@ -268,7 +519,7 @@ static void ph_rows(Gen *g, int Y0, int Y1) {
             L.r = BIL(g->lit, r); L.g = BIL(g->lit, g); L.b = BIL(g->lit, b);
             D.r = BIL(g->drk, r); D.g = BIL(g->drk, g); D.b = BIL(g->drk, b);
             float bi = BILS(g->bias);
-            float s = BILS(g->sk), hx = BILS(g->hgx), hy = BILS(g->hgy), skyk = BILS(g->sky), nsk = BILS(g->nsk);
+            float tw = BILS(g->twn), s = BILS(g->sk), hx = BILS(g->hgx), hy = BILS(g->hgy), skyk = BILS(g->sky), nsk = BILS(g->nsk);
             float T[3];
             for (int c = 0; c < 3; c++) T[c] = g->ten[3 * i00 + c] * k00 + g->ten[3 * i10 + c] * k10 + g->ten[3 * i01 + c] * k01 + g->ten[3 * i11 + c] * k11;
 #undef BIL
@@ -280,7 +531,24 @@ static void ph_rows(Gen *g, int Y0, int Y1) {
             float yl = lum(L), yd = lum(D), c = yl - yd, yb_ = lum(b);
             float m = c > 1e-3f ? clamp01((yb_ - yd) / c) : 0.5f;
             V3 o = b;
-            if (s > 0.002f) {
+            uint32_t gv = g->g3 ? g->g3[(size_t)Y * WH + X] : 0;
+            int hit = gv >> 24;                                       /* relief 3D rendu ici (poids sur 255) */
+            float w3 = hit / 255.0f;
+            if (!hit && g->g3 && Y < g->top3[X]) {
+                /* au-dessus du relief rendu, jusqu'à 3 texels au-dessus de la crête de l'original : le ciel de juste
+                 * au-dessus de la crête (sinon le bord flou de la montagne d'origine resterait visible) */
+                float vco = v_elev(rcrest(g, (float)X)), vy = (Y + 0.5f) / F;
+                if (vy >= vco - 3.0f) {
+                    {
+                        float ys = (vco - 3.5f) * F; V3 c2 = { 0, 0, 0 };
+                        float sy2 = (ys + 0.5f) / F - 0.5f; int iy2 = (int)floorf(sy2); float w2[4]; cr_w(sy2 - iy2, w2);
+                        for (int j = 0; j < 4; j++) { const V3 *row = g->sd + clampy(iy2 - 1 + j, h) * w;
+                            for (int i = 0; i < 4; i++) { V3 c = row[wrapx(ix - 1 + i, w)]; float k = wx[i] * w2[j]; c2.r += k * c.r; c2.g += k * c.g; c2.b += k * c.b; } }
+                        o = c2; s = 0;
+                    }
+                }
+            }
+            if (s > 0.002f || hit) {
                 float ml = 0;
                 if (c > 1e-3f) { for (int k = -4; k <= 4; k++) ml += clamp01((bicub(g, g->ly, X + k * 0.6f * F * ux, Y + k * 0.6f * F * uy) - yd) / c); ml /= 9; }
                 else ml = m;
@@ -294,10 +562,17 @@ static void ph_rows(Gen *g, int Y0, int Y1) {
                 float gmx = c > 1e-3f ? F * hypotf(bicub(g, g->ly, X + 1.0f, (float)Y) - yb_, bicub(g, g->ly, (float)X, Y + 1.0f) - yb_) / c : 0;
                 float na = sstep(0.05f, 0.45f, gmx) * 0.85f + 0.15f;
                 float q = me + bi + (2.0f * (gu - 0.3f) + 0.08f * nlo + 0.1f * nh) * na * (1 - 0.9f * nsk) + 0.04f * nsk * nh;
+                float sun = (gv & 255) / 255.0f, ao = ((gv >> 8) & 255) / 200.0f, fl = ((gv >> 16) & 255) / 255.0f;
+                /* relief 3D : la neige tient sur ce qui est plat, la roche sort sur ce qui est raide (là où l'original
+                 * mélange les deux) */
+                if (hit) q += w3 * (me + bi + (RSL * (fl - 0.80f) + 0.15f * (gu - 0.3f)) * sstep(0.02f, 0.10f, c) + 0.03f * nh - q);
                 float mp = sstep(0.5f - 0.03f, 0.5f + 0.03f, q);    /* limite franche (un point fin d'antialiasing) */
+                /* relief 3D : limite franche seulement entre neige et roche ; roche claire / roche sombre en continu
+                 * (le seuil en ferait des taches de camouflage), le relief éclairé donne le détail */
+                if (hit) { float sn = sstep(0.70f, 0.82f, yl); mp += w3 * (1 - sn) * (clamp01(q) - mp); }
                 /* roche gris-bleu : moins saturée, un peu plus sombre ; strates claires fines. Seulement si la couleur
                  * sombre est assez sombre (pas le ciel derrière un nuage) */
-                float dl = lum(D), isr = sstep(0.62f, 0.45f, dl) * (1 - nsk);
+                float dl = lum(D), isr = sstep(0.62f, 0.45f, dl) * sstep(0.24f, 0.14f, D.b - D.r) * (1 - nsk * (1 - w3));
                 float rock = (1 - mp) * isr;
                 V3 Dg = { D.r + (dl * 0.93f - D.r) * 0.45f * isr, D.g + (dl * 0.98f - D.g) * 0.45f * isr, D.b + (dl * 1.10f - D.b) * 0.45f * isr };
                 float stria = gnoise((X * ux + Y * uy) / 2.5f + 2.0f * nh, (Y * ux - X * uy) / 18.0f, 1 << 30, 77);
@@ -308,14 +583,25 @@ static void ph_rows(Gen *g, int Y0, int Y1) {
                 float fine = (fabsf(nh2) - fabsf(nh)) * 1.4f;
                 float lit = (0.5f * hx + 0.6f * hy) * 2.2f * F / 8.0f * (1 - skyk);
                 float sh = lit + rock * fine + 0.03f * nlo;
+                if (hit) sh += w3 * (ao * (0.30f + 1.15f * sun) - 1 + rock * fine * 0.3f - sh);   /* soleil, ombres portées, occlusion */
                 sh = sh < -0.7f ? -0.7f : sh > 0.5f ? 0.5f : sh;
                 V3 f;
                 if (sh >= 0) { f.r = 1 + 0.10f * sh; f.g = 1 + 0.07f * sh; f.b = 1 + 0.02f * sh; }        /* soleil : blanc chaud */
                 else { f.r = 1 + 0.42f * sh; f.g = 1 + 0.34f * sh; f.b = 1 + 0.16f * sh; }               /* ombre : bleu-gris */
                 if (rock > 0) { float k = rock * 0.6f; f.r += (1 + 0.8f * sh - f.r) * k; f.g += (1 + 0.8f * sh - f.g) * k; f.b += (1 + 0.8f * sh - f.b) * k; }
                 V3 r = { al.r * f.r, al.g * f.g, al.b * f.b };
+                if (hit) s += w3 * (1 - s);
                 o.r = b.r + (r.r - b.r) * s; o.g = b.g + (r.g - b.g) * s; o.b = b.b + (r.b - b.b) * s;
             }
+            /* village : l'agrandissement bicubique (pas de taches) */
+            if (tw > 0) { o.r += (b.r - o.r) * tw; o.g += (b.g - o.g) * tw; o.b += (b.b - o.b) * tw; }
+#ifdef TWN_DBG
+            o.r += (1 - o.r) * tw * 0.7f;
+#endif
+#ifdef CIEL_DBG
+            if (hit) { float sun = (gv & 255) / 255.0f, ao = ((gv >> 8) & 255) / 200.0f; o.r = o.g = o.b = ao * (0.3f + 0.7f * sun); }
+            else { o.r *= 0.5f; o.g *= 0.5f; }
+#endif
             int R = (int)(o.r * 255 + 0.5f), G = (int)(o.g * 255 + 0.5f), B = (int)(o.b * 255 + 0.5f);
             R = R < 0 ? 0 : R > 255 ? 255 : R; G = G < 0 ? 0 : G > 255 ? 255 : G; B = B < 0 ? 0 : B > 255 ? 255 : B;
             g->out[(size_t)Y * WH + X] = (uint32_t)R | (uint32_t)G << 8 | (uint32_t)B << 16;
@@ -334,6 +620,11 @@ static void ph_err(Gen *g, int y0, int y1) {
         V3 e = { me.r - r * k, me.g - gg * k, me.b - b * k };
         /* luminance rendue en entier (l'image réduite retombe sur l'original), teinte en partie (la roche reste
          * gris-bleu, l'ombre de la neige bleutée) */
+        if (g->g3) {          /* relief rendu : ses ombres et lumières sont gardées (on ne retombe qu'en partie sur l'original) */
+            int nh = 0;
+            for (int j = 0; j < F; j += 2) for (int i = 0; i < F; i += 2) nh += g->g3[(size_t)(y * F + j) * WH + x * F + i] >> 24;
+            float k3 = 1 - 0.7f * nh / (255.0f * (F / 2) * (F / 2)); e.r *= k3; e.g *= k3; e.b *= k3;
+        }
         float el = lum(e);
         if (g->pass == 0) {   /* 1er passage : la part de neige et de roche est ajustée (le seuil), les limites restent franches */
             float c = lum(g->lit[y * g->w + x]) - lum(g->drk[y * g->w + x]); c = c < 0.05f ? 0.05f : c;
@@ -395,21 +686,35 @@ void ciel_genere(const uint32_t *src, int w, int h, int F, uint32_t *out) {
     size_t n = (size_t)w * h;
     V3 *s = malloc(sizeof *s * n);
     g.sd = malloc(sizeof *s * n); g.lit = malloc(sizeof *s * n); g.drk = malloc(sizeof *s * n); g.err = malloc(sizeof *s * n);
-    float *fl = calloc(n * 15, 4);
+    float *fl = calloc(n * 16, 4);
     if (s && g.sd && g.lit && g.drk && g.err && fl) {
         g.gx = fl; g.gy = fl + n; g.ten = fl + 2 * n; g.ly = fl + 5 * n; g.rk = fl + 6 * n; g.sk = fl + 7 * n; g.sky = fl + 8 * n;
-        g.ht = fl + 9 * n; g.tmp = fl + 10 * n; g.hgx = fl + 11 * n; g.hgy = fl + 12 * n; g.bias = fl + 13 * n; g.nsk = fl + 14 * n;
+        g.ht = fl + 9 * n; g.tmp = fl + 10 * n; g.hgx = fl + 11 * n; g.hgy = fl + 12 * n; g.bias = fl + 13 * n; g.nsk = fl + 14 * n; g.twn = fl + 15 * n;
         if (!hk[0]) { float t = 0; for (int i = 0; i <= HR; i++) { hk[i] = expf(-i * i / (2 * 3.0f * 3.0f)); t += i ? 2 * hk[i] : hk[i]; } for (int i = 0; i <= HR; i++) hk[i] /= t; }
         for (size_t i = 0; i < n; i++) { s[i].r = (src[i] & 255) / 255.f; s[i].g = ((src[i] >> 8) & 255) / 255.f; s[i].b = ((src[i] >> 16) & 255) / 255.f; }
         g.src = s;
         par(&g, ph_dedither, h);
         par(&g, ph_grad, h);
-        par(&g, ph_stats, h);
         fill_sky(&g);
+        g.tmp3 = g.err;                           /* tampon de passage (err ne sert qu'à la fin) */
+        par(&g, ph_skysmooth, h);
+        par(&g, ph_skycopy, h);
+        par(&g, ph_stats, h);
+        par(&g, ph_twn, h);
+        par(&g, ph_twncopy, h);
         par(&g, ph_h0, h);
         par(&g, ph_blurx, h);
         par(&g, ph_blury, h);
         par(&g, ph_hgrad, h);
+        /* relief 3D : essai, coupé par défaut (CB2_CIEL_3D=1 pour le voir) : le grain du relief inventé ne vaut pas
+         * encore le rendu 2D guidé par l'original */
+        g.crest = malloc(sizeof(float) * w); g.grid = malloc(sizeof(float) * (size_t)w * F * RN); g.g3 = malloc(4 * n * F * F); g.top3 = malloc(sizeof(int) * w * F);
+        if (g.crest && g.grid && g.g3 && g.top3 && getenv("CB2_CIEL_3D")) {
+            relief_crest(&g);
+            par(&g, ph_grid, w * F);
+            par(&g, ph_render, w * F);
+        } else { free(g.g3); g.g3 = 0; }
+        free(g.grid); g.grid = 0;
         par(&g, ph_rows, h * F);
         par(&g, ph_err, h);                       /* seuil ajusté, puis nouveau calcul */
         g.pass = 1;
@@ -419,7 +724,7 @@ void ciel_genere(const uint32_t *src, int w, int h, int F, uint32_t *out) {
         par(&g, ph_fix, h * F);
 #endif
     } else memset(out, 0, n * F * F * 4);
-    free(s); free(g.sd); free(g.lit); free(g.drk); free(g.err); free(fl);
+    free(g.crest); free(g.g3); free(g.top3); free(s); free(g.sd); free(g.lit); free(g.drk); free(g.err); free(fl);
 }
 
 /* ------------------------------------------------------------------ panoramas en mémoire (par empreinte) */
