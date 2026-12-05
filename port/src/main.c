@@ -18,7 +18,8 @@
  *   --verifier-seulement a,b   même chose pour ces fonctions seulement (les autres : version lisible)
  *   --sans-lisible       code d'origine traduit partout (pas de fonctions lisibles)
  *   --hash fichier       empreinte de la RAM et des registres à chaque image (comparaison des modes)
- *   --ibench             test de vitesse : 2 images interpolées par VBlank
+ *   --vbench F           test de vitesse : VBlank par seconde (jeu, dessin et image affichée) à partir de l'image F
+ *   --ibench F           test de vitesse : 2 images interpolées par VBlank, temps moyen à partir de l'image F
  *   --interp             enregistre les images pour l'interpolation ; --ishot F:alpha:img.png capture l'image
  *                        interpolée (alpha 0 : image précédente du jeu, 1 : dernière) à l'image F ; --tshot F:r:img.png
  *                        capture ce que montrerait la fenêtre r VBlank avant la fin de l'image F
@@ -28,6 +29,9 @@
  *   --no-ciel            fond des courses d'origine (sinon panorama redessiné en x2..x4, ciel.c)
  *   --dump-2d F:fichier  outil : éléments 2D texturés de l'image F et mémoire vidéo (pour tools/hd2d.py)
  *   --no-subpixel        sommets entiers comme la console (sinon positions exactes du GTE)
+ *   --poke F:ADR:VAL     écrit le mot de 16 bits VAL (hexadécimal) à l'adresse ADR de la RAM à l'image F (essais :
+ *                        parcours débloqués…)
+ *   --neige / --eclairage   effets en x2..x4 : neige poudreuse, éclairage réaliste (sinon cb2native.ini ; coupés en test)
  *   --scale N            résolution interne x1..x4 (sinon cb2native.ini ; x1 en test)
  *   --shot F:fichier     capture PNG à l'image F (répétable, mode headless)
  *   --press F-G:BOUTONS  boutons tenus des images F à G (ex. 300-310:START ; noms : CROSS CIRCLE SQUARE TRIANGLE
@@ -46,6 +50,7 @@
 #include "psx.h"
 #include "menu.h"
 #include "ciel.h"
+#include "fx.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -162,6 +167,7 @@ static void grab_from(const u16 *buf, int S, int x, int y, int w, int h) {
         if (X + W <= st) { const u16 *r = row + X; for (int i = 0; i < W; i++) o[i] = c15[r[i] & 0x7fff]; }
         else for (int i = 0; i < W; i++) o[i] = c15[row[(X + i) % st] & 0x7fff];
     }
+    fx_post(fb, buf, S, X, Y, W, H);                   /* neige poudreuse, éclairage (fx.c) */
 }
 
 static void grab(void) {
@@ -627,6 +633,7 @@ static void win_poll(void) {                  /* messages, manette, réglages du
     if (gpu_scale != res) { gpu_set_scale(res); grab(); }   /* changé dans le menu ou par F2 */
     gpu_subpixel = cfg.subpix && !classic; gpu_perspective = cfg.persp && !classic; gpu_interp = cfg.interp;
     gpu_hdtex = cfg.hdtex && !classic; gpu_hd2d = cfg.hd2d && !classic; ciel_on = ciel_cfg && !classic;
+    fx_snow = cfg.snow && !classic; fx_light = cfg.light && !classic;
     if (want_wide() != win_wide) apply_window();   /* option 16:9 changée (menu ou écran REMIX du jeu) : la fenêtre suit */
     /* images fluides : l'émulation garde sa cadence (50 VBlank par seconde), l'affichage suit l'écran
      * (60 Hz ou plus) et redessine la dernière image du jeu à l'instant voulu, sommets interpolés */
@@ -695,8 +702,8 @@ static void wl_open(const char *dir, const char *disc) {
     time_t t = time(0); char ts[64]; strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", localtime(&t));
     SYSTEM_INFO si; GetSystemInfo(&si);
     fprintf(wlog, "cb2native (compilé le %s %s), lancé le %s, %u cœurs\ndisque : %s\nréglages : résolution x%d, fluide %d, "
-            "sous-pixel %d, perspective %d, format %d, plein écran %d\n", __DATE__, __TIME__, ts, (unsigned)si.dwNumberOfProcessors,
-            disc, cfg.res + 1, cfg.interp, cfg.subpix, cfg.persp, cfg.aspect, cfg.fullscreen);
+            "sous-pixel %d, perspective %d, format %d, plein écran %d, neige %d, éclairage %d\n", __DATE__, __TIME__, ts, (unsigned)si.dwNumberOfProcessors,
+            disc, cfg.res + 1, cfg.interp, cfg.subpix, cfg.persp, cfg.aspect, cfg.fullscreen, cfg.snow, cfg.light);
     fprintf(wlog, "format du disque : %s\n", cd_disc_kind());
     if (cd_disc_info()[0]) fprintf(wlog, "attention : %s%s\n", cd_disc_info(), cd_music_ready() ? " ; musiques de l'autre version jouées"
                                    : " ; pour avoir de la musique, mettre l'autre version du jeu (.chd ou .bin/.cue) à côté (onglet SON)");
@@ -806,11 +813,12 @@ typedef struct { int from, to; u16 b; } Press;
 typedef struct { int frame; char path[260]; } Shot;
 
 /* options du mode test (--headless) */
-static const char *hashf, *wav, *music_cli; static int headless = -1, ibench, toc;
+static const char *hashf, *wav, *music_cli; static int headless = -1, ibench, toc, vbench;
 static struct { int f, t; double a; char path[260]; } ishots[256]; static int nishots;   /* test : --ishot F:alpha:img.png, --tshot F:retard:img.png */
 static Press press[256]; static int npress, hz_from, hz_to = -1; static u32 hz_seed = 1; static Shot shots[256]; static int nshots; static Shot d2f[64]; static int nd2;
 static int mk_f[16], mk_t[16], mk_c[16], nmk;           /* test : --menu-key F:onglet:ligne (comme Entrée dans le menu) */
 static Shot eshots[64]; static int neshots;              /* test : --ecran F:img.png (fenêtre entière : jauge, bandeau) */
+static struct { int f; u32 a, v; } pokes[32]; static int npoke;   /* test : --poke F:ADRESSE:VALEUR (16 bits en RAM) */
 
 /* Mode test, une image (un VBlank) : hl_vblank() est appelé après chaque VBlank du jeu, par la boucle de main() ou,
  * quand une fonction lisible appelle du code d'origine qui attend un VBlank, depuis cet appel (game_vblank_hook) :
@@ -842,6 +850,7 @@ static void hl_vblank(void) {
     int f = hl_f;
     if (f > headless) return;
     { s16 tmp[4096 * 2]; int n = spu_out_pull(tmp, 4096); if (hl_wf && n) { fwrite(tmp, 4, (size_t)n, hl_wf); hl_wav_n += (u32)n; } }
+    for (int i = 0; i < npoke; i++) if (pokes[i].f == f) *(u16 *)(P->ram + (pokes[i].a & 0x1ffffe)) = (u16)pokes[i].v;
     for (int i = 0; i < nshots; i++) if (shots[i].frame == f) { grab(); save_png(shots[i].path); }
     etat_pending_tick(st_save_f >= 0 && !st_saved && f >= st_save_f);
 #ifdef _WIN32
@@ -849,7 +858,30 @@ static void hl_vblank(void) {
     for (int i = 0; i < neshots; i++) if (eshots[i].frame == f) { grab(); menu_shot(eshots[i].path, -1); }
 #endif
     for (int i = 0; i < nd2; i++) if (d2f[i].frame == f) { void gpu_dump2d(const char *); gpu_dump2d(d2f[i].path); }
-    if (ibench) { grab_at(P->frames - 0.5, -1); grab_at(P->frames, -1); }
+    if (vbench && f >= vbench) {             /* jeu entier (émulation + dessin + image affichée) par VBlank */
+#ifdef _WIN32
+        static LARGE_INTEGER fq, t0; LARGE_INTEGER t1;
+        if (!fq.QuadPart) QueryPerformanceFrequency(&fq);
+        grab();
+        QueryPerformanceCounter(&t1);
+        if (f == vbench) t0 = t1;
+        else if (f == headless) { double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart / (f - vbench); fprintf(stderr, "vbench : %d VBlank, %.2f ms par VBlank (%.0f VBlank/s)\n", f - vbench, ms, 1000 / ms); }
+#endif
+    }
+    if (ibench && f >= ibench) {
+#ifdef _WIN32
+        static LARGE_INTEGER fq, t0, t1; static double tot, mx; static int n;
+        if (!fq.QuadPart) QueryPerformanceFrequency(&fq);
+        QueryPerformanceCounter(&t0);
+#endif
+        grab_at(P->frames - 0.5, -1); grab_at(P->frames, -1);
+#ifdef _WIN32
+        QueryPerformanceCounter(&t1);
+        double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / fq.QuadPart / 2;
+        if (f >= ibench) { tot += ms; n++; if (ms > mx) mx = ms; }
+        if (f == headless && n) fprintf(stderr, "ibench : %d images, %.2f ms par image interpolée (%.0f images/s), pire %.2f ms\n", n, tot / n, 1000 / (tot / n), mx);
+#endif
+    }
     for (int i = 0; i < nishots; i++) if (ishots[i].f == f) {
         if (ishots[i].t) grab_at(P->frames - ishots[i].a, -1); else grab_at(0, ishots[i].a);   /* --tshot : instant d'affichage, comme la fenêtre */
         save_png(ishots[i].path);
@@ -873,7 +905,7 @@ static void hl_vblank(void) {
 int main(int argc, char **argv) {
     P = &machine;
     const char *collectf = 0, *gendir = 0, *proff = 0, *coverf = 0;
-    const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0;
+    const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, fx_on = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0;
     int skip_opt = 0, jauge_opt = 0; (void)jauge_opt;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bios") && i + 1 < argc) bios = argv[++i];
@@ -909,8 +941,15 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--hdtex")) cfg.hdtex = 1;
         else if (!strcmp(argv[i], "--no-textes")) nohd2d = 1;
         else if (!strcmp(argv[i], "--no-ciel")) ciel_sync = -1;
+        else if (!strcmp(argv[i], "--poke") && i + 1 < argc && npoke < 32) {
+            char *e; pokes[npoke].f = (int)strtol(argv[++i], &e, 10);
+            if (*e == ':') { pokes[npoke].a = (u32)strtoul(e + 1, &e, 16); if (*e == ':') { pokes[npoke].v = (u32)strtoul(e + 1, 0, 16); npoke++; } }
+        }
+        else if (!strcmp(argv[i], "--neige")) fx_on |= 1;
+        else if (!strcmp(argv[i], "--eclairage")) fx_on |= 2;
         else if (!strcmp(argv[i], "--interp")) interp_opt = 1;
-        else if (!strcmp(argv[i], "--ibench")) interp_opt = ibench = gpu_interp_display = 1;     /* test : 2 images interpolées par VBlank */
+        else if (!strcmp(argv[i], "--vbench") && i + 1 < argc) vbench = atoi(argv[++i]);     /* test : VBlank par seconde à partir de l'image F */
+        else if (!strcmp(argv[i], "--ibench") && i + 1 < argc) { interp_opt = gpu_interp_display = 1; ibench = atoi(argv[++i]); if (ibench < 1) ibench = 1; }     /* test : 2 images interpolées par VBlank */
         else if ((!strcmp(argv[i], "--ishot") || !strcmp(argv[i], "--tshot")) && i + 1 < argc && nishots < 256) {
             int tm = argv[i][2] == 't';
             char *s = argv[++i], *c1 = strchr(s, ':'), *c2 = c1 ? strchr(c1 + 1, ':') : 0; if (!c2) continue;
@@ -1018,6 +1057,7 @@ int main(int argc, char **argv) {
     if (headless < 0) settings_load(dir);
     if (music_cli) { snprintf(cfg_music_path, sizeof cfg_music_path, "%s", music_cli); cfg.music = 1; }   /* musiques de l'autre version */
     if (cfg.music && !version_music_apply()) fprintf(stderr, "musiques : autre version introuvable (%s)\n", cfg_music_path[0] ? cfg_music_path : "pas de chemin");
+    regions_apply();                                  /* écran titre, panneaux, musique de chargement de l'autre version */
     if (scale_opt) cfg.res = (scale_opt < 1 ? 1 : scale_opt > 4 ? 4 : scale_opt) - 1;
     else if (headless >= 0) cfg.res = 0;
     gpu_set_scale(cfg.res + 1);
@@ -1029,6 +1069,8 @@ int main(int argc, char **argv) {
     gpu_hdtex = cfg.hdtex;
     if (nohd2d) cfg.hd2d = 0;
     gpu_hd2d = cfg.hd2d;
+    if (headless >= 0) { cfg.snow = fx_on & 1; cfg.light = fx_on >> 1 & 1; }
+    fx_snow = cfg.snow; fx_light = cfg.light;
     if (headless >= 0) cfg.interp = interp_opt;
     if (ciel_sync < 0) ciel_cfg = 0;          /* --no-ciel */
     ciel_on = ciel_cfg; ciel_sync = headless >= 0;

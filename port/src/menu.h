@@ -1,8 +1,9 @@
 #ifndef MENU_H
 #define MENU_H
 #include "psx.h"
+#include <stdio.h>
 
-typedef struct { int fullscreen, aspect, smooth, volume, scale, res, subpix, persp, interp, hdtex, hd2d, skip_intro, jauge, music; } Settings;   /* aspect : 0 auto, 1 4:3, 2 16:9 ; scale 0..3 = fenêtre ; res 0..3 = rendu x1..x4 ; subpix : sommets précis ; persp : perspective des textures ; interp : images interpolées ; hdtex : textures lissées ; hd2d : textes redessinés ; skip_intro : démarrage à l'écran titre ; jauge : jauge de charge des figures ; music : musiques de l'autre version */
+typedef struct { int fullscreen, aspect, smooth, volume, scale, res, subpix, persp, interp, hdtex, hd2d, skip_intro, jauge, music, snow, light; } Settings;   /* aspect : 0 auto, 1 4:3, 2 16:9 ; scale 0..3 = fenêtre ; res 0..3 = rendu x1..x4 ; subpix : sommets précis ; persp : perspective des textures ; interp : images interpolées ; hdtex : textures lissées ; hd2d : textes redessinés ; skip_intro : démarrage à l'écran titre ; jauge : jauge de charge des figures ; music : musiques de l'autre version ; snow : neige poudreuse ; light : éclairage réaliste */
 extern Settings cfg;
 extern char cfg_music_path[700];      /* disque des musiques de l'autre version (musiques_de= dans le .ini) */
 extern int menu_open, menu_tab, menu_cursor;
@@ -30,5 +31,13 @@ const char *const *version_bios(void);
 int  version_music_apply(void);
 void version_set_exe_dir(const char *dir);
 const char *version_music_label(void);
+int  version_other_open(void);
+
+/* contenus de l'autre version : écran titre, panneaux, musique de chargement (regions.c, onglet VERSIONS) */
+void regions_apply(void);
+int  regions_menu_lines(MenuLine *out);
+void regions_menu_toggle(int line);
+int  regions_ini(const char *k, int v);
+void regions_ini_save(FILE *f);
 
 #endif
