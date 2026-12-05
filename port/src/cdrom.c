@@ -1,23 +1,53 @@
-/* Lecteur CD : contrôleur (commandes, réponses, interruptions), lecture des secteurs depuis l'image du joueur
- * (.cue + un .bin, secteurs bruts de 2352 octets). Pas encore de son CD (pistes audio, XA). */
+/* Lecteur CD : contrôleur (commandes, réponses, interruptions), lecture des secteurs depuis l'image du joueur, et son CD
+ * (pistes audio, XA-ADPCM).
+ *
+ * Formats d'image acceptés (img_open) :
+ *   - .chd v5 (codecs cdlz / cdzl / cdfl), lu directement ;
+ *   - .cue avec un seul .bin ou un .bin par piste (format Redump : « (Track 01).bin », « (Track 02).bin »…), lignes
+ *     FILE / TRACK / INDEX 00 / INDEX 01 / PREGAP ; FILE … BINARY (audio petit-boutiste), MOTOROLA (gros-boutiste),
+ *     WAVE (.wav PCM 16 bits stéréo) ; pistes MODE2/2352, et MODE1/2048 / MODE2/2048 (image .iso dans un .cue) ;
+ *   - .bin seul (secteurs bruts de 2352 octets) : si un .cue du même dossier le cite, c'est lui qu'on ouvre ; sinon la
+ *     table des pistes est refaite d'après le disque : piste 1 = données, pistes audio = fichiers *.DA du système de
+ *     fichiers (Cool Boarders 2 : /CDDA/BGMx.DA, chacun pointe sur le début, INDEX 01, d'une piste ; prégap de 2 s
+ *     supposé, comme sur le disque). Un « (Track 01).bin » seul n'a que les données : pistes audio muettes ;
+ *   - .iso (secteurs de 2048 octets, données seules) : secteurs bruts refaits (synchro, en-tête MSF, mode 2,
+ *     sous-en-tête). Un .iso n'a ni pistes audio (pas de musique) ni secteurs mode 2 forme 2 : la voix des films XA
+ *     (fichiers .STR) est perdue. Sous-en-têtes refaits selon la convention des films PsyQ : dans un .STR, secteur
+ *     vidéo (mot 0x80010160 en tête) = fichier 1 canal 1 « temps réel + données » ; autre secteur non nul = son XA
+ *     (fichier 1 canal 1, stéréo 37,8 kHz) rendu muet (ses 2 048 octets sont le début tronqué de 2 324 : du bruit) ;
+ *     ailleurs = données. Le jeu se joue (films compris, sans leur son) ; cd_disc_info() dit ce qui manque.
+ */
 #include "psx.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <time.h>
 #include "chd.h"
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
 
+/* un morceau de fichier image : secteurs foff.. du fichier = LBA absolus abs.. (00:02:00 = 150) */
+typedef struct { FILE *f; u32 abs, foff, n; u16 ssz; u8 be; u32 hdr; } Seg;
+enum { IMG_NONE, IMG_CHD, IMG_CUE, IMG_BIN, IMG_ISO };
 /* une image de disque : le disque du jeu (D0) ; celui des musiques de l'autre version (D1, voir version.c) */
 typedef struct {
-    FILE *ibin; Chd *ichd;
+    int kind;
+    Chd *ichd;
     u32 chd_disc_first[100], chd_first[100], chd_frames[100];   /* LBA absolu / trame CHD du début stocké de chaque piste */
+    Seg seg[128]; int nseg;
+    FILE *fl[100]; int nfl;
+    u32 str[32][2]; int nstr;  /* secteurs (LBA ISO) des fichiers .STR / .XA */
+    u8 *smap; u32 nsmap;       /* .iso : sorte de chaque secteur (K_…), pour refaire les sous-en-têtes */
     int ntr;
-    u32 tstart[100];         /* LBA absolu (00:02:00 = 150) du début (INDEX 01) de chaque piste */
+    u32 tstart[100];           /* LBA absolu du début (INDEX 01) de chaque piste */
+    u32 tbeg[100];             /* LBA absolu du début de la piste, prégap compris (fin de la piste précédente) */
+    u8 taudio[100];
     u32 dend;
 } Img;
 static Img D0, D1;
-#define bin (D0.ibin)
-#define chd (D0.ichd)
 #define ntracks (D0.ntr)
 #define track_start (D0.tstart)
 #define disc_end (D0.dend)
@@ -55,15 +85,86 @@ static void push1(u8 type, u64 delay) { u8 s = stat; push(type, &s, 1, delay); }
 
 static u32 period(void) { return (mode & 0x80) ? CPU_HZ / 150 : CPU_HZ / 75; }
 
+static const u8 SYNC[12] = { 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0 };
+static int str_video(const u8 *u) { return u[0] == 0x60 && u[1] == 0x01 && u[2] == 0x01 && u[3] == 0x80; }
+
+/* EDC / ECC (mode 2 forme 1) des secteurs refaits */
+static u8 ecc_f[256], ecc_b[256]; static u32 edc_t[256];
+static void ecc_init(void) {
+    if (edc_t[1]) return;
+    for (int i = 0; i < 256; i++) {
+        int j = ((i << 1) ^ (i & 0x80 ? 0x11d : 0)) & 0xff; ecc_f[i] = (u8)j; ecc_b[i ^ j] = (u8)i;
+        u32 e = (u32)i; for (int k = 0; k < 8; k++) e = (e >> 1) ^ (e & 1 ? 0xd8018001u : 0); edc_t[i] = e;
+    }
+}
+static u32 edc_calc(const u8 *p, int n) { u32 e = 0; while (n--) e = (e >> 8) ^ edc_t[(e ^ *p++) & 0xff]; return e; }
+static void ecc_part(u8 *s, int majc, int minc, int majm, int mininc, int dst) {
+    int size = majc * minc;
+    for (int maj = 0; maj < majc; maj++) {
+        int idx = (maj >> 1) * majm + (maj & 1); u8 a = 0, b = 0;
+        for (int k = 0; k < minc; k++) { u8 t = s[12 + idx]; idx += mininc; if (idx >= size) idx -= size; a ^= t; b ^= t; a = ecc_f[a]; }
+        a = ecc_b[ecc_f[a] ^ b]; s[dst + maj] = a; s[dst + maj + majc] = a ^ b;
+    }
+}
+static void put32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); p[3] = (u8)(v >> 24); }
+
+/* .iso : sortes de secteurs, d'après le système de fichiers (règles de gravure des disques PS1, vérifiées sur les deux
+ * versions de Cool Boarders 2 : tous les sous-en-têtes refaits sont ceux du disque) */
+enum { K_NONE, K_DATA, K_EOF, K_VD, K_F2, K_STR, K_STRL };
+static void smap_mark(Img *d, u32 lba, u32 n, int k) {
+    for (u32 i = 0; i < n; i++) if (lba + i < d->nsmap) d->smap[lba + i] = (u8)(i == n - 1 ? (k == K_STR ? K_STRL : k == K_DATA ? K_EOF : k) : k);
+}
+/* secteur brut refait autour des 2 048 octets de données d'un .iso (déjà en out + 24) */
+static void synth_sector(const Img *d, u32 lba, u8 *out) {
+    ecc_init();
+    memcpy(out, SYNC, 12); out[12] = bcd(lba / 4500); out[13] = bcd(lba / 75 % 60); out[14] = bcd(lba % 75); out[15] = 2;
+    u32 il = lba - 150; int k = il < d->nsmap ? d->smap[il] : K_NONE;
+    u8 sh[4] = { 0, 0, 0, 0 };
+    memset(out + 2072, 0, 2352 - 2072);
+    switch (k) {
+    case K_DATA: sh[2] = 0x08; break;
+    case K_EOF: sh[2] = 0x89; break;
+    case K_VD: sh[2] = 0x09; break;
+    case K_F2: sh[2] = 0x20; break;                       /* zone système, secteurs 12 à 15 */
+    case K_STR: case K_STRL: {                            /* film : vidéo, son XA, ou secteur vide */
+        const u8 *u = out + 24; int z = 1; for (int i = 0; i < 2048 && z; i++) z = !u[i];
+        u8 eof = k == K_STRL ? 0x80 : 0;
+        if (str_video(u)) { sh[0] = 1; sh[1] = 1; sh[2] = 0x48 | eof; }
+        else if (z) { sh[0] = 1; }
+        else { sh[0] = 1; sh[1] = 1; sh[2] = 0x64 | eof; sh[3] = 1; memset(out + 24, 0, 2324); }   /* son XA tronqué : muet */
+        break;
+    }
+    }
+    memcpy(out + 16, sh, 4); memcpy(out + 20, sh, 4);
+    if (sh[2] & 0x20) return;                             /* forme 2 : EDC laissé à 0, comme sur le disque */
+    put32(out + 2072, edc_calc(out + 16, 8 + 2048));
+    u8 h[4]; memcpy(h, out + 12, 4); memset(out + 12, 0, 4);
+    ecc_part(out, 86, 24, 2, 86, 0x81c); ecc_part(out, 52, 43, 86, 88, 0x8c8);
+    memcpy(out + 12, h, 4);
+}
 static int img_read_raw(Img *d, u32 lba, u8 *out) {
     if (d->ichd) {
         for (int t = 1; t <= d->ntr; t++)
-            if (lba >= d->chd_disc_first[t] && lba < d->chd_disc_first[t] + d->chd_frames[t]) return chd_read_frame(d->ichd, d->chd_first[t] + (lba - d->chd_disc_first[t]), out);
+            if (lba >= d->chd_disc_first[t] && lba < d->chd_disc_first[t] + d->chd_frames[t]) {
+                if (!chd_read_frame(d->ichd, d->chd_first[t] + (lba - d->chd_disc_first[t]), out)) return 0;
+                if (d->taudio[t]) for (int i = 0; i < 2352; i += 2) { u8 x = out[i]; out[i] = out[i + 1]; out[i + 1] = x; }   /* audio du CHD : gros-boutiste */
+                return 1;
+            }
         memset(out, 0, 2352); return 0;
     }
-    if (!d->ibin || lba < 150) { memset(out, 0, 2352); return 0; }
-    if (_fseeki64(d->ibin, (long long)(lba - 150) * 2352, SEEK_SET)) return 0;
-    return fread(out, 1, 2352, d->ibin) == 2352;
+    for (int k = 0; k < d->nseg; k++) {
+        Seg *s = &d->seg[k];
+        if (lba < s->abs || lba - s->abs >= s->n) continue;
+        long long off = (long long)s->hdr + (long long)(s->foff + lba - s->abs) * s->ssz;
+        if (s->ssz == 2048) {
+            if (_fseeki64(s->f, off, SEEK_SET) || fread(out + 24, 1, 2048, s->f) != 2048) break;
+            synth_sector(d, lba, out); return 1;
+        }
+        if (_fseeki64(s->f, off, SEEK_SET) || fread(out, 1, 2352, s->f) != 2352) break;
+        if (s->be) for (int i = 0; i < 2352; i += 2) { u8 x = out[i]; out[i] = out[i + 1]; out[i + 1] = x; }
+        return 1;
+    }
+    memset(out, 0, 2352); return 0;
 }
 int cd_read_raw(u32 lba, u8 *out) { return img_read_raw(&D0, lba, out); }
 int cd_read_sector_user(u32 lba, u8 *out) {      /* lba : numéro ISO (0 = 00:02:00) */
@@ -74,11 +175,13 @@ int cd_read_sector_user(u32 lba, u8 *out) {      /* lba : numéro ISO (0 = 00:02
 static int open_chd(Img *d, const char *path) {
     ChdTrack tr[99]; int n = 0;
     d->ichd = chd_open(path, tr, &n); if (!d->ichd || !n) return 0;
+    d->kind = IMG_CHD;
     u32 disc = 150, frame = 0;
     for (int i = 0; i < n; i++) {
         int t = tr[i].number; if (t < 1 || t > 99) continue;
         if (!tr[i].pregap_stored) disc += tr[i].pregap;
         d->chd_disc_first[t] = disc; d->chd_first[t] = frame; d->chd_frames[t] = tr[i].frames;
+        d->tbeg[t] = disc; d->taudio[t] = (u8)tr[i].audio;
         d->tstart[t] = disc + (tr[i].pregap_stored ? tr[i].pregap : 0);
         disc += tr[i].frames; frame += (tr[i].frames + 3) & ~3u;
         if (t > d->ntr) d->ntr = t;
@@ -87,27 +190,263 @@ static int open_chd(Img *d, const char *path) {
     return 1;
 }
 
-static int img_open(Img *d, const char *cue) {
-    { FILE *m = fopen(cue, "rb"); char mg[8] = { 0 }; if (m) { if (fread(mg, 1, 8, m) != 8) mg[0] = 0; fclose(m); }
-      if (!memcmp(mg, "MComprHD", 8)) return open_chd(d, cue); }
+static u32 rd32(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
+static int img_user(Img *d, u32 lba, u8 *out);
+/* parcours du système de fichiers : fichiers *.DA (pistes audio) et *.STR / *.XA (films) */
+typedef struct { u32 lba, size; } DaRec;
+static void iso_scan(Img *d, u32 lba, u32 size, int depth, DaRec *da, int *nda, u32 *data_end) {
+    if (depth > 8 || size > (1u << 20)) return;
+    smap_mark(d, lba, (size + 2047) / 2048, K_DATA);
+    for (u32 s = 0; s < (size + 2047) / 2048; s++) {
+        u8 b[2048]; if (!img_user(d, lba + s, b)) return;
+        for (u32 o = 0; o + 33 < 2048 && b[o]; o += b[o]) {
+            u32 el = rd32(b + o + 2), es = rd32(b + o + 10); u8 fl = b[o + 25], nl = b[o + 32];
+            if (o + 33 + nl > 2048) break;
+            if (nl == 1 && b[o + 33] <= 1) continue;                     /* « . » et « .. » */
+            if (fl & 2) { iso_scan(d, el, es, depth + 1, da, nda, data_end); continue; }
+            char n[40]; int k = 0; for (; k < nl && k < 39 && b[o + 33 + k] != ';'; k++) n[k] = (char)toupper(b[o + 33 + k]); n[k] = 0;
+            const char *x = strrchr(n, '.');
+            if (x && !strcmp(x, ".DA")) { if (*nda < 99) { da[*nda].lba = el; da[*nda].size = es; (*nda)++; } continue; }
+            int film = x && (!strcmp(x, ".STR") || !strcmp(x, ".XA"));
+            if (film && d->nstr < 32) { d->str[d->nstr][0] = el; d->str[d->nstr][1] = el + (es + 2047) / 2048; d->nstr++; }
+            smap_mark(d, el, es ? (es + 2047) / 2048 : 1, film ? K_STR : K_DATA);
+            if (el + (es + 2047) / 2048 > *data_end) *data_end = el + (es + 2047) / 2048;
+        }
+    }
+}
+/* .iso : zone système, descripteurs de volume, tables des chemins (les répertoires et fichiers : iso_scan) */
+static void iso_prepare(Img *d) {
+    u32 n = 0;
+    for (int k = 0; k < d->nseg; k++) if (d->seg[k].ssz == 2048 && d->seg[k].abs + d->seg[k].n - 150 > n) n = d->seg[k].abs + d->seg[k].n - 150;
+    if (!n || d->smap) return;
+    d->smap = calloc(n, 1); if (!d->smap) return;
+    d->nsmap = n;
+    smap_mark(d, 0, 12, K_DATA); d->smap[11] = K_DATA; smap_mark(d, 12, 4, K_F2);
+    u8 b[2048], pvd[2048] = { 0 };
+    for (u32 l = 16; l < 48 && img_user(d, l, b); l++) {
+        if (l == 16) memcpy(pvd, b, 2048);
+        if (b[0] == 255) { smap_mark(d, l, 1, K_EOF); break; }
+        smap_mark(d, l, 1, K_VD);
+    }
+    if (memcmp(pvd + 1, "CD001", 5)) return;
+    u32 psz = rd32(pvd + 132), pn = (psz + 2047) / 2048;
+    u32 pt[4] = { rd32(pvd + 140), rd32(pvd + 144), (u32)pvd[148] << 24 | pvd[149] << 16 | pvd[150] << 8 | pvd[151], (u32)pvd[152] << 24 | pvd[153] << 16 | pvd[154] << 8 | pvd[155] };
+    for (int i = 0; i < 4; i++) if (pt[i]) smap_mark(d, pt[i], pn, K_DATA);
+}
+
+/* .bin seul ou .iso : piste 1 = données ; pistes audio d'après les fichiers *.DA (début INDEX 01, prégap de 2 s) */
+static void toc_from_fs(Img *d) {
+    d->ntr = 1; d->tstart[1] = d->tbeg[1] = 150; d->taudio[1] = 0;
+    u8 pvd[2048]; if (!img_user(d, 16, pvd) || memcmp(pvd + 1, "CD001", 5)) return;
+    DaRec da[100]; int nda = 0; u32 data_end = 0;
+    iso_scan(d, rd32(pvd + 158), rd32(pvd + 166), 0, da, &nda, &data_end);
+    for (int i = 1; i < nda; i++) for (int j = i; j > 0 && da[j].lba < da[j - 1].lba; j--) { DaRec x = da[j]; da[j] = da[j - 1]; da[j - 1] = x; }
+    u32 end = d->dend;
+    for (int i = 0; i < nda && d->ntr < 99; i++) {
+        if (da[i].lba < data_end || da[i].lba < 150 || (i && da[i].lba == da[i - 1].lba)) continue;
+        int t = ++d->ntr; d->tstart[t] = da[i].lba + 150; d->tbeg[t] = da[i].lba; d->taudio[t] = 1;
+        u32 e = d->tstart[t] + (da[i].size + 2047) / 2048; if (e > end) end = e;
+    }
+    d->dend = end;
+}
+
+static FILE *img_file(Img *d, const char *path) {
+    FILE *f = fopen(path, "rb"); if (!f) return 0;
+    if (d->nfl < 100) d->fl[d->nfl++] = f; else { fclose(f); return 0; }
+    return f;
+}
+static long long fsize(FILE *f) { _fseeki64(f, 0, SEEK_END); return _ftelli64(f); }
+
+static int open_raw(Img *d, const char *path, int ssz) {
+    FILE *f = img_file(d, path); if (!f) return 0;
+    long long sz = fsize(f);
+    d->kind = ssz == 2048 ? IMG_ISO : IMG_BIN;
+    Seg *s = &d->seg[d->nseg++]; memset(s, 0, sizeof *s);
+    s->f = f; s->abs = 150; s->n = (u32)(sz / ssz); s->ssz = (u16)ssz;
+    d->dend = 150 + s->n;
+    if (ssz == 2048) iso_prepare(d);
+    toc_from_fs(d);
+    return d->ntr >= 1;
+}
+
+static int msf_parse(const char *p, u32 *v) { int m, s, f; if (sscanf(p, "%d:%d:%d", &m, &s, &f) != 3) return 0; *v = (u32)((m * 60 + s) * 75 + f); return 1; }
+static void seg_close(Seg *s) {         /* le dernier morceau d'un fichier va jusqu'à sa fin */
+    if (!s || !s->f || s->n) return;
+    long long sz = fsize(s->f) - s->hdr; u32 tot = sz > 0 ? (u32)(sz / s->ssz) : 0;
+    s->n = tot > s->foff ? tot - s->foff : 0;
+}
+static int open_cue(Img *d, const char *cue) {
     FILE *f = fopen(cue, "r"); if (!f) return 0;
-    char line[512], dir[512], binname[512] = "";
-    strncpy(dir, cue, sizeof dir - 1); dir[sizeof dir - 1] = 0;
+    char line[1024], dir[700];
+    snprintf(dir, sizeof dir, "%s", cue);
     char *sl = strrchr(dir, '/'), *bs = strrchr(dir, '\\'); if (bs > sl) sl = bs; if (sl) sl[1] = 0; else dir[0] = 0;
-    int t = 0;
-    while (fgets(line, sizeof line, f)) {
-        char *p = line; while (*p == ' ' || *p == '\t') p++;
-        if (!strncmp(p, "FILE", 4) && !binname[0]) { char *a = strchr(p, '"'), *b = a ? strchr(a + 1, '"') : 0; if (a && b) { *b = 0; snprintf(binname, sizeof binname, "%s%s", dir, a + 1); } }
-        else if (!strncmp(p, "TRACK", 5)) t = atoi(p + 5);
-        else if (!strncmp(p, "INDEX 01", 8)) { int m, s, fr; if (sscanf(p + 8, "%d:%d:%d", &m, &s, &fr) == 3 && t > 0 && t < 100) { d->tstart[t] = (m * 60 + s) * 75 + fr + 150; if (t > d->ntr) d->ntr = t; } }
+    int t = 0, ok = 1, nfile = 0; u32 gap = 0; Seg *cur = 0;
+    d->kind = IMG_CUE;
+    while (ok && fgets(line, sizeof line, f)) {
+        char *p = line; while (*p == ' ' || *p == '\t' || (u8)*p == 0xEF || (u8)*p == 0xBB || (u8)*p == 0xBF) p++;
+        if (!strncmp(p, "FILE", 4)) {
+            char name[600] = "", *q = p + 4; while (*q == ' ' || *q == '\t') q++;
+            if (*q == '"') { char *e = strchr(q + 1, '"'); if (!e) { ok = 0; break; } *e = 0; snprintf(name, sizeof name, "%s", q + 1); q = e + 1; }
+            else { char *e = q; while (*e && *e != ' ' && *e != '\t') e++; char c = *e; *e = 0; snprintf(name, sizeof name, "%s", q); *e = c; q = e; }
+            while (*q == ' ' || *q == '\t') q++;
+            char path[1300]; if (name[0] == '/' || name[0] == '\\' || (name[0] && name[1] == ':')) snprintf(path, sizeof path, "%s", name); else snprintf(path, sizeof path, "%s%s", dir, name);
+            if (cur) seg_close(cur);
+            if (d->nseg >= 128) { ok = 0; break; }
+            u32 abs = cur ? cur->abs + cur->n : 150;
+            cur = &d->seg[d->nseg++]; memset(cur, 0, sizeof *cur);
+            cur->f = img_file(d, path); if (!cur->f) { fprintf(stderr, "[cd] fichier du .cue introuvable : %s\n", path); ok = 0; break; }
+            cur->abs = abs; cur->ssz = 2352; cur->be = !strncmp(q, "MOTOROLA", 8);
+            if (!strncmp(q, "WAVE", 4)) {                          /* RIFF : début du bloc « data » */
+                u8 h[12]; _fseeki64(cur->f, 0, SEEK_SET);
+                if (fread(h, 1, 12, cur->f) == 12 && !memcmp(h, "RIFF", 4)) {
+                    u32 o = 12; u8 c[8];
+                    while (_fseeki64(cur->f, o, SEEK_SET) == 0 && fread(c, 1, 8, cur->f) == 8) {
+                        if (!memcmp(c, "data", 4)) { cur->hdr = o + 8; break; }
+                        o += 8 + rd32(c + 4) + (rd32(c + 4) & 1);
+                    }
+                }
+                if (!cur->hdr) { fprintf(stderr, "[cd] .wav illisible : %s\n", path); ok = 0; break; }
+            }
+            nfile++;
+        } else if (!strncmp(p, "TRACK", 5)) {
+            t = atoi(p + 5); if (t < 1 || t > 99 || !cur) { ok = 0; break; }
+            char *ty = p + 5; while (*ty == ' ' || *ty == '\t' || isdigit((u8)*ty)) ty++;
+            d->taudio[t] = !strncmp(ty, "AUDIO", 5);
+            if (strstr(ty, "/2048")) cur->ssz = 2048;
+            else if (strstr(ty, "/2336") || strstr(ty, "/2328") || strstr(ty, "CDG")) { fprintf(stderr, "[cd] piste %d : format %s non géré\n", t, ty); ok = 0; break; }
+            if (t > d->ntr) d->ntr = t;
+            gap = 0;
+        } else if (!strncmp(p, "PREGAP", 6)) { if (!msf_parse(p + 6, &gap)) gap = 0; }
+        else if (!strncmp(p, "INDEX", 5) && t) {
+            int i = atoi(p + 5); char *m = p + 5; while (*m == ' ' || *m == '\t') m++; while (isdigit((u8)*m)) m++;
+            u32 x; if (!msf_parse(m, &x)) continue;
+            if (i == 0) d->tbeg[t] = cur->abs + (x - cur->foff);
+            else if (i == 1) {
+                if (gap) {                                          /* prégap absent du fichier : le disque avance */
+                    if (d->nseg >= 128) { ok = 0; break; }
+                    Seg *nx = &d->seg[d->nseg++]; *nx = *cur;
+                    cur->n = x - cur->foff; nx->foff = x; nx->abs = cur->abs + cur->n + gap; nx->n = 0; cur = nx;
+                    if (!d->tbeg[t]) d->tbeg[t] = cur->abs - gap;
+                    gap = 0;
+                }
+                d->tstart[t] = cur->abs + (x - cur->foff);
+                if (!d->tbeg[t]) d->tbeg[t] = d->tstart[t];
+            }
+        }
     }
     fclose(f);
-    d->ibin = fopen(binname, "rb"); if (!d->ibin) return 0;
-    _fseeki64(d->ibin, 0, SEEK_END); d->dend = (u32)(_ftelli64(d->ibin) / 2352) + 150;
+    if (cur) seg_close(cur);
+    if (!ok || !nfile || !d->ntr) return 0;
+    for (int k = 1; k <= d->ntr; k++) if (!d->tstart[k]) return 0;
+    d->dend = d->seg[d->nseg - 1].abs + d->seg[d->nseg - 1].n;
+    for (int k = 0; k < d->nseg; k++) if (d->seg[k].ssz == 2048) {   /* .iso dans un .cue : films à repérer */
+        u8 pvd[2048]; DaRec da[100]; int nda = 0; u32 de = 0;
+        iso_prepare(d);
+        if (img_user(d, 16, pvd) && !memcmp(pvd + 1, "CD001", 5)) iso_scan(d, rd32(pvd + 158), rd32(pvd + 166), 0, da, &nda, &de);
+        break;
+    }
     return 1;
 }
+
+/* .cue du même dossier qui cite ce fichier (même nom, ou un .cue qui le nomme dans une ligne FILE) */
+static int cue_for(const char *path, char *out, size_t n) {
+    char base[700]; snprintf(base, sizeof base, "%s", path);
+    char *dot = strrchr(base, '.'), *sl = strrchr(base, '/'), *bs = strrchr(base, '\\'); if (bs > sl) sl = bs;
+    if (dot && (!sl || dot > sl)) {
+        static const char *ext[] = { ".cue", ".CUE", ".Cue" };
+        for (int i = 0; i < 3; i++) { snprintf(out, n, "%.*s%s", (int)(dot - base), base, ext[i]); FILE *f = fopen(out, "r"); if (f) { fclose(f); return 1; } }
+    }
+#ifdef _WIN32
+    char dir[700]; snprintf(dir, sizeof dir, "%s", path);
+    char *a = strrchr(dir, '/'), *b = strrchr(dir, '\\'); if (b > a) a = b;
+    const char *fname = a ? path + (a - dir) + 1 : path;
+    if (a) a[1] = 0; else dir[0] = 0;
+    char pat[800]; snprintf(pat, sizeof pat, "%s*.cue", dir);
+    WIN32_FIND_DATAA fd; HANDLE h = FindFirstFileA(pat, &fd); int found = 0;
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    do {
+        char c[1000]; snprintf(c, sizeof c, "%s%s", dir, fd.cFileName);
+        FILE *f = fopen(c, "r"); if (!f) continue;
+        char line[1024];
+        while (!found && fgets(line, sizeof line, f)) {
+            char *p = line; while (*p == ' ' || *p == '\t') p++;
+            if (strncmp(p, "FILE", 4)) continue;
+            char *q = strchr(p, '"'), *e = q ? strchr(q + 1, '"') : 0; if (!q || !e) continue;
+            *e = 0; const char *nm = q + 1, *s1 = strrchr(nm, '/'), *s2 = strrchr(nm, '\\'); if (s2 > s1) s1 = s2; if (s1) nm = s1 + 1;
+            if (!_stricmp(nm, fname)) { snprintf(out, n, "%s", c); found = 1; }
+        }
+        fclose(f);
+    } while (!found && FindNextFileA(h, &fd));
+    FindClose(h);
+    return found;
+#else
+    return 0;
+#endif
+}
+
+static void img_close(Img *d) { for (int i = 0; i < d->nfl; i++) fclose(d->fl[i]); chd_close(d->ichd); free(d->smap); memset(d, 0, sizeof *d); }
+static int img_open(Img *d, const char *path) {
+    img_close(d);
+    FILE *m = fopen(path, "rb"); if (!m) return 0;
+    u8 h[16] = { 0 }, pv[8] = { 0 }; size_t got = fread(h, 1, 16, m);
+    long long sz = fsize(m);
+    int iso = sz >= 17 * 2048 && sz % 2048 == 0 && !_fseeki64(m, 16 * 2048, SEEK_SET) && fread(pv, 1, 8, m) == 8 && !memcmp(pv + 1, "CD001", 5);
+    fclose(m);
+    if (got >= 8 && !memcmp(h, "MComprHD", 8)) return open_chd(d, path);
+    int raw = got >= 12 && !memcmp(h, SYNC, 12) && sz % 2352 == 0;
+    int r = 0;
+    if (raw || iso) {
+        char cue[1000];
+        if (cue_for(path, cue, sizeof cue) && open_cue(d, cue)) return 1;
+        img_close(d);
+        r = open_raw(d, path, raw ? 2352 : 2048);
+    } else if (sz < (1 << 20)) r = open_cue(d, path);        /* un .cue est un petit fichier texte */
+    if (!r) img_close(d);
+    return r;
+}
 int cd_open(const char *cue) { return img_open(&D0, cue); }
-static void img_close(Img *d) { if (d->ibin) fclose(d->ibin); chd_close(d->ichd); memset(d, 0, sizeof *d); }
+
+/* pistes audio annoncées par la table des pistes mais absentes de l'image (.iso, « (Track 01).bin » seul…) */
+static int img_audio_missing(Img *d) {
+    int miss = 0, any = 0;
+    for (int t = 1; t <= d->ntr; t++) {
+        if (!d->taudio[t]) continue;
+        any++;
+        if (d->ichd) continue;
+        int in = 0; for (int k = 0; k < d->nseg; k++) if (d->tstart[t] >= d->seg[k].abs && d->tstart[t] - d->seg[k].abs < d->seg[k].n && d->seg[k].ssz == 2352) in = 1;
+        if (!in) miss++;
+    }
+    return any ? miss : -1;           /* -1 : aucune piste audio connue */
+}
+/* ce qui manque au disque du jeu, pour le journal et le bandeau de la fenêtre ("" : rien) */
+const char *cd_disc_info(void) {
+    static char s[200]; s[0] = 0;
+    int miss = img_audio_missing(&D0), iso = D0.kind == IMG_ISO;
+    for (int k = 0; k < D0.nseg; k++) if (D0.seg[k].ssz == 2048) iso = 1;
+    int nomus = miss > 0 || (miss < 0 && (D0.kind == IMG_ISO || D0.kind == IMG_BIN));
+    const char *films = iso && D0.nstr ? "films sans son (pas de secteurs XA)" : "";
+    if (iso && nomus) snprintf(s, sizeof s, "Image .iso : pas de musique (pas de pistes audio CD)%s%s", films[0] ? ", " : "", films);
+    else if (iso && films[0]) snprintf(s, sizeof s, "Image .iso : %s", films);
+    else if (nomus) snprintf(s, sizeof s, "Pas de musique : image sans pistes audio CD (seulement la piste de données)");
+    return s;
+}
+void cd_print_toc(void *file) {
+    FILE *f = file;
+    fprintf(f, "format : %s\n", cd_disc_kind());
+    for (int t = 1; t <= D0.ntr; t++) {
+        int in = D0.ichd != 0; for (int k = 0; k < D0.nseg; k++) if (D0.tstart[t] >= D0.seg[k].abs && D0.tstart[t] - D0.seg[k].abs < D0.seg[k].n) in = 1;
+        fprintf(f, "piste %2d %s début %6u prégap %3u fin %6u%s\n", t, D0.taudio[t] ? "audio  " : "données", D0.tstart[t], D0.tstart[t] - D0.tbeg[t],
+                t < D0.ntr ? D0.tbeg[t + 1] : D0.dend, in ? "" : "  (absente de l'image)");
+    }
+    for (int k = 0; k < D0.nstr; k++) fprintf(f, "film (.STR/.XA) : secteurs %u..%u\n", D0.str[k][0], D0.str[k][1] - 1);
+    fprintf(f, "fin du disque %u ; %s\n", D0.dend, cd_disc_info()[0] ? cd_disc_info() : "rien ne manque");
+}
+const char *cd_disc_kind(void) {
+    static const char *k[] = { "?", "CHD", "BIN/CUE", "BIN seul", "ISO" };
+    static char s[80];
+    if (D0.kind == IMG_CUE) { int nf = D0.nfl; snprintf(s, sizeof s, "BIN/CUE (%d fichier%s, %d piste%s)", nf, nf > 1 ? "s" : "", D0.ntr, D0.ntr > 1 ? "s" : ""); return s; }
+    snprintf(s, sizeof s, "%s (%d piste%s)", k[D0.kind], D0.ntr, D0.ntr > 1 ? "s" : ""); return s;
+}
 
 void cd_reset(void) {
     idxreg = 0; ien = 0; iflag = 0; nparam = 0; nresp = rpos = 0; stat = 0x02; mode = 0;
@@ -173,13 +512,12 @@ static void xa_decode(const u8 *raw) {
 /* piste CD : 588 échantillons stéréo par secteur (dans un CHD l'audio est rangé gros-boutiste) */
 static int track_of(u32 lba) { int t = 1; for (int i = 1; i <= ntracks; i++) if (track_start[i] && lba >= track_start[i]) t = i; return t; }
 static u32 img_track_end(const Img *d, int t) {
-    if (t < d->ntr) return d->ichd ? d->chd_disc_first[t + 1] : d->tstart[t + 1] - 150;   /* le bin : prégap de 2 s avant chaque piste */
+    if (t < d->ntr) return d->tbeg[t + 1];               /* début du prégap de la piste suivante */
     return d->dend;
 }
 static u32 track_end(int t) { return img_track_end(&D0, t); }
-static void audio_sample(const Img *d, const u8 *raw, int i, s32 *l, s32 *r) {
-    if (d->ichd) { *l = (s16)(raw[i * 4] << 8 | raw[i * 4 + 1]); *r = (s16)(raw[i * 4 + 2] << 8 | raw[i * 4 + 3]); }
-    else { *l = (s16)(raw[i * 4] | raw[i * 4 + 1] << 8); *r = (s16)(raw[i * 4 + 2] | raw[i * 4 + 3] << 8); }
+static void audio_sample(const u8 *raw, int i, s32 *l, s32 *r) {   /* img_read_raw rend l'audio petit-boutiste */
+    *l = (s16)(raw[i * 4] | raw[i * 4 + 1] << 8); *r = (s16)(raw[i * 4 + 2] | raw[i * 4 + 3] << 8);
 }
 
 /* ---- musiques d'un autre disque (option « musiques de l'autre version », voir version.c)
@@ -200,7 +538,7 @@ static float track_rms(Img *d, int t) {
         x = x * 1103515245u + 12345; u32 b = a + k * sl + (x >> 8) % (sl - 3);
         for (u32 l = b; l < b + 4 && l < e; l++) {
             if (!img_read_raw(d, l, raw)) continue;
-            for (int i = 0; i < 588; i++) { s32 sl_, sr_; audio_sample(d, raw, i, &sl_, &sr_); sum += (double)sl_ * sl_ + (double)sr_ * sr_; }
+            for (int i = 0; i < 588; i++) { s32 sl_, sr_; audio_sample(raw, i, &sl_, &sr_); sum += (double)sl_ * sl_ + (double)sr_ * sr_; }
             n += 1176;
         }
     }
@@ -210,7 +548,7 @@ static float track_rms(Img *d, int t) {
 }
 static void sub_begin(void) {                             /* read_lba (position dans le disque du jeu) -> source */
     sub_t = 0;
-    if (!mus_on || !(D1.ichd || D1.ibin)) return;
+    if (!mus_on || !D1.kind) return;
     int t = track_of(read_lba);
     if (t < ntracks && read_lba >= track_end(t)) t++;     /* dans le prégap de la piste suivante */
     int m = t >= 2 && t < 100 ? mus_map[t] : 0;
@@ -231,14 +569,14 @@ static void sub_begin(void) {                             /* read_lba (position 
 }
 int cd_music_open(const char *path) {
     cd_music_close();
-    if (!img_open(&D1, path)) { cd_music_close(); return 0; }
+    if (!img_open(&D1, path) || img_audio_missing(&D1) != 0) { cd_music_close(); return 0; }   /* il faut ses pistes audio */
     return 1;
 }
 void cd_music_close(void) {
     img_close(&D1); memset(rms1, 0, sizeof rms1); sub_t = 0;
 }
 void cd_music_map(const u8 *map) { memcpy(mus_map, map, sizeof mus_map); }
-int  cd_music_ready(void) { return D1.ichd || D1.ibin; }
+int  cd_music_ready(void) { return D1.kind != IMG_NONE; }
 void cd_music_enable(int on) {
     mus_on = on;
     if (playing) { sub_t = 0; sub_begin(); }              /* tout de suite, à la même place dans la piste */
@@ -257,14 +595,14 @@ static void play_next(void) {
     }
     if (sub_t) {
         img_read_raw(&D1, sub_lba, raw);
-        for (int i = 0; i < 588; i++) { s32 l, r; audio_sample(&D1, raw, i, &l, &r); cd_out((l * sub_gain) >> 12, (r * sub_gain) >> 12); }
+        for (int i = 0; i < 588; i++) { s32 l, r; audio_sample(raw, i, &l, &r); cd_out((l * sub_gain) >> 12, (r * sub_gain) >> 12); }
         sub_lba++;
         s64 rs = (s64)sub_lba - D1.tstart[sub_m];
         u32 ml = track_end(sub_t) - track_start[sub_t], sl = img_track_end(&D1, sub_m) - D1.tstart[sub_m];
         read_lba = rs < 0 ? (u32)((s64)track_start[sub_t] + rs) : track_start[sub_t] + (u32)((u64)rs * ml / sl);
     } else {
         cd_read_raw(read_lba, raw);
-        for (int i = 0; i < 588; i++) { s32 l, r; audio_sample(&D0, raw, i, &l, &r); cd_out(l, r); }
+        for (int i = 0; i < 588; i++) { s32 l, r; audio_sample(raw, i, &l, &r); cd_out(l, r); }
         read_lba++;
     }
     if ((mode & 4) && (++play_count % 10) == 0) {                     /* Report : position toutes les 10 trames */

@@ -4,7 +4,8 @@ Un exécutable Windows qui fait tourner Cool Boarders 2 (et le Remix) sans émul
 intégré (interrupteurs du Remix en direct, résolution, 16:9, 60 images/s…), dans l'esprit des portages PC de jeux
 décompilés.
 
-**Aucune donnée du jeu ici** : l'exe lit le `.chd` (ou `.bin/.cue`) et le BIOS **du joueur** au lancement.
+**Aucune donnée du jeu ici** : l'exe lit le `.chd` (ou `.bin/.cue`, `.bin`, `.iso`, voir « Formats du disque ») et le
+BIOS **du joueur** au lancement.
 
 ## État (5 décembre 2026)
 
@@ -13,7 +14,8 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
 - **code du jeu recompilé MIPS → C** (voir plus bas) ; processeur R3000A interprété pour ce qui n'est pas encore
   traduit ; GTE (calculs 3D) ;
 - interruptions, DMA, timers, manette (clavier + manette XInput) ;
-- lecteur CD (lecture du `.chd` v5 directement : zlib, LZMA, FLAC ; ou `.bin/.cue`) ;
+- lecteur CD (lecture du `.chd` v5 directement : zlib, LZMA, FLAC ; ou `.bin/.cue` à un ou plusieurs `.bin`, `.bin`
+  seul, `.iso`) ;
 - GPU logiciel (polygones, textures, transparences, transferts), MDEC (vidéos) ;
 - **rendu en haute résolution** x2, x3 ou x4 (réglage « Résolution interne ») : chaque primitive est dessinée deux fois,
   dans la mémoire vidéo d'origine (exacte, le jeu la relit : textures, palettes, copies) et dans une copie agrandie qui
@@ -131,8 +133,10 @@ L'exe reconnaît la version du disque à son exe de démarrage (ligne BOOT de `S
 
 **Musiques de l'autre version** (onglet SON du menu, ligne « Musiques » ; `.ini` : `musiques_autre_version=1` et
 `musiques_de=chemin` ; en test : `--musiques-de autre_disque.chd`) : pendant une partie sur un disque, les pistes CD de
-l'autre version sont lues directement dans son `.chd` (ou `.bin/.cue`), sans rien copier. Sans chemin, l'exe cherche
-l'autre version parmi les `.chd` / `.cue` au nom de Cool Boarders 2 du dossier du disque, puis de celui de l'exe.
+l'autre version sont lues directement dans son `.chd` (ou `.bin/.cue`, `.bin` complet), sans rien copier. Sans chemin,
+l'exe cherche l'autre version parmi les `.chd` / `.cue` / `.bin` au nom de Cool Boarders 2 du dossier du disque, puis de
+celui de l'exe (une image sans pistes audio, `.iso` ou « (Track 01).bin » seul, est écartée). C'est aussi le moyen
+d'avoir de la musique en jouant sur un `.iso`.
 
 - Correspondance des pistes (appels de musique des deux versions, comme `cb2disc.compose_soundtrack`) : 2 à 12 mêmes
   numéros (menus 2 et 3, liste des courses 4 à 12), Europe 13..20 = USA 14..21 ; la piste 13 américaine (pas
@@ -226,7 +230,33 @@ CC=/chemin/vers/clang ./build.sh        # llvm-mingw ; donne build/cb2native.exe
 
 Mettre `scph5502.bin` (BIOS PAL ; pour la version américaine : `scph1001.bin` ou un autre BIOS américain) à côté de
 `cb2native.exe`, puis glisser le `.chd` du Remix sur l'exe (ou le mettre
-dans le même dossier).
+dans le même dossier ; sans argument l'exe prend un `.chd`, sinon un `.cue`, un `.bin`, un `.iso`, « Remix » d'abord).
+
+### Formats du disque
+
+Mêmes formats pour le disque européen (SCES-00992) et américain (SCUS-94358) ; `--toc disque` affiche le format, la
+table des pistes et ce qui manque.
+
+| Format | Lu | Ce qui manque |
+|---|---|---|
+| `.chd` (v5 : cdlz, cdzl, cdfl) | directement | rien |
+| `.cue` + un `.bin` | `.cue` (`INDEX 00/01`, `PREGAP`) | rien |
+| `.cue` + un `.bin` par piste (Redump : « (Track 01).bin »…) | idem, un fichier par ligne `FILE` | rien |
+| `.bin` seul, disque complet | table des pistes refaite d'après les fichiers `/CDDA/BGMx.DA` du disque (début de chaque piste, prégap de 2 s) ; un `.cue` du dossier qui cite le `.bin` est pris s'il existe | rien |
+| « (Track 01).bin » seul | idem | la musique (pistes CD absentes) |
+| `.iso` (2 048 octets par secteur) | secteurs bruts refaits : synchro, en-tête, sous-en-têtes d'après le système de fichiers, EDC/ECC | la musique (19 / 20 pistes CD) et le son des trois films (XA) |
+| `.cue` avec `MODE1/2048` (`.iso`) + `.wav` | `.iso` comme ci-dessus, `.wav` comme pistes audio (`FILE … WAVE`, aussi `MOTOROLA`) | le son des films |
+
+Mesuré (5 600 images : démarrage, film d'intro, menus, film SBC, Tour Competition, descente) sur les deux versions :
+les `.cue` à un ou plusieurs `.bin`, le `.bin` seul (complet ou piste 1 seule) et le `.iso` donnent **le même `--hash`**
+(RAM et registres à chaque image) que le `.chd` ; même son au bit près pour le BIN/CUE à plusieurs fichiers. Le `.iso`
+se joue donc entièrement, films compris (le jeu lit les films en secteurs de 2 340 octets : sous-en-têtes et EDC/ECC
+refaits identiques au disque). Ce qu'il perd, mesuré au son enregistré (`--wav`, niveau efficace) : film d'intro
+4 413 → 0 (muet), film SBC 4 685 → 642 (seulement les bruitages), musique des menus 3 876 → 855, descente 4 591 →
+2 159 (bruitages sans musique). Pourquoi : un `.iso` ne garde que les 2 048 octets de données de chaque secteur de la
+piste 1 ; les musiques sont des pistes audio CD (absentes), et le son des films est en secteurs XA mode 2 forme 2
+(2 324 octets dont l'`.iso` n'a que le début : rendu muet plutôt que du bruit). Un bandeau le dit au lancement (10 s)
+et le journal `cb2native.log` aussi ; pour la musique, mettre l'autre version du jeu à côté (onglet SON).
 
 Touches : flèches, X = croix, C = rond, S = carré, D = triangle, Entrée = START, Retour arrière = SELECT,
 Q/E = L1/R1, A/Z = L2/R2, Échap = quitter. Une manette Xbox (XInput) marche aussi.
@@ -235,7 +265,7 @@ rapide (stick droit enfoncé + LB) ; Maj+F5 ou F9 : la recharger (stick droit en
 écran ; Tab maintenu : accéléré.
 
 Tests sans fenêtre : `cb2native.exe --headless 3000 --press 2200-2206:START --shot 2300:titre.png --wav son.wav disque.chd`
-(`--no-cd-audio` coupe la musique pour n'écouter que les voix du SPU, `--trace` journalise CD / SPU / carte,
+(`--toc` : format et table des pistes du disque, puis sortie ; `--no-cd-audio` coupe la musique pour n'écouter que les voix du SPU, `--trace` journalise CD / SPU / carte,
 `--card f.mcd` branche une carte, `--musiques-de autre.chd` joue les musiques de l'autre version, `--menu-key F:onglet:ligne` actionne une ligne du menu à l'image F,
 `--menu-shot onglet img.png` capture le menu à la fin, `--scale N` rend en xN ; sans fenêtre, x1 par défaut ; `--no-subpixel` garde les sommets entiers, `--no-perspective` le placage affine ;
 `--savestate F:etat` prend une sauvegarde rapide juste après l'image F, `--loadstate etat` part d'une sauvegarde

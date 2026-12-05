@@ -1,9 +1,11 @@
 /* Cool Boarders 2 natif : fenêtre Windows, manette, cadence 50 Hz (60 Hz : disque américain), démarrage rapide.
- * Usage : cb2native.exe [options] disque.chd|disque.cue
+ * Usage : cb2native.exe [options] disque.chd|disque.cue|disque.bin|disque.iso
+ *   (BIN/CUE à un ou plusieurs .bin, .bin seul, .iso : voir cdrom.c ; un .iso n'a ni musique ni son des films)
  *   --bios fichier       BIOS PlayStation du joueur (défaut : scph5502.bin à côté de l'exe ou dans emu/sys ; disque
  *                        américain : scph1001.bin, scph5501.bin…)
  *   --musiques-de disque l'autre version du jeu (Europe <-> USA) : ses musiques à la place de celles du disque
  *   --logo               démarrage complet par le BIOS (logo PlayStation) au lieu du démarrage rapide
+ *   --toc                format de l'image et table des pistes (début, prégap, audio présent ou non), puis sortie
  *   --headless N         sans fenêtre : N images puis sortie (tests)
  *   --cpu N              cycles comptés par instruction (2 ; 1 = processeur émulé deux fois plus rapide)
  *   --exec MODE          interp (instruction par instruction), blocs (interpréteur par blocs), recomp (code traduit en C
@@ -428,11 +430,11 @@ static int txt_w(HDC dc, const char *u8) {
  * D'origine : rendu x1, sommets et placage de la console, textes d'origine ; la cadence et le format ne changent pas. */
 static int classic;
 /* bandeau en haut à gauche pendant 2 secondes : F2, sauvegarde rapide */
-static char notice_txt[160]; static DWORD notice_t;
-static void notice(const char *t) { snprintf(notice_txt, sizeof notice_txt, "%s", t); notice_t = GetTickCount(); }
+static char notice_txt[200]; static DWORD notice_t, notice_ms = 2000;
+static void notice(const char *t) { snprintf(notice_txt, sizeof notice_txt, "%s", t); notice_t = GetTickCount(); notice_ms = 2000; }
 static void classic_toggle(void) { classic ^= 1; notice(classic ? "Graphismes d'origine   (F2)" : "Nouveaux graphismes   (F2)"); }
 static void draw_notice(HDC dc, int cw, int ch) {
-    if (!notice_t || GetTickCount() - notice_t > 2000) return;
+    if (!notice_t || GetTickCount() - notice_t > notice_ms) return;
     const char *t = notice_txt;
     SelectObject(dc, font_txt); SetBkMode(dc, TRANSPARENT);
     int x = ch / 30, y = ch / 30, w = txt_w(dc, t);
@@ -693,6 +695,9 @@ static void wl_open(const char *dir, const char *disc) {
     fprintf(wlog, "cb2native (compilé le %s %s), lancé le %s, %u cœurs\ndisque : %s\nréglages : résolution x%d, fluide %d, "
             "sous-pixel %d, perspective %d, format %d, plein écran %d\n", __DATE__, __TIME__, ts, (unsigned)si.dwNumberOfProcessors,
             disc, cfg.res + 1, cfg.interp, cfg.subpix, cfg.persp, cfg.aspect, cfg.fullscreen);
+    fprintf(wlog, "format du disque : %s\n", cd_disc_kind());
+    if (cd_disc_info()[0]) fprintf(wlog, "attention : %s%s\n", cd_disc_info(), cd_music_ready() ? " ; musiques de l'autre version jouées"
+                                   : " ; pour avoir de la musique, mettre l'autre version du jeu (.chd ou .bin/.cue) à côté (onglet SON)");
     fflush(wlog);
     CreateThread(0, 0, wl_watch, 0, 0, 0);
 }
@@ -799,7 +804,7 @@ typedef struct { int from, to; u16 b; } Press;
 typedef struct { int frame; char path[260]; } Shot;
 
 /* options du mode test (--headless) */
-static const char *hashf, *wav, *music_cli; static int headless = -1, ibench;
+static const char *hashf, *wav, *music_cli; static int headless = -1, ibench, toc;
 static struct { int f, t; double a; char path[260]; } ishots[256]; static int nishots;   /* test : --ishot F:alpha:img.png, --tshot F:retard:img.png */
 static Press press[256]; static int npress, hz_from, hz_to = -1; static u32 hz_seed = 1; static Shot shots[256]; static int nshots; static Shot d2f[64]; static int nd2;
 static int mk_f[16], mk_t[16], mk_c[16], nmk;           /* test : --menu-key F:onglet:ligne (comme Entrée dans le menu) */
@@ -871,6 +876,7 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bios") && i + 1 < argc) bios = argv[++i];
         else if (!strcmp(argv[i], "--logo")) fastboot = 0;
+        else if (!strcmp(argv[i], "--toc")) toc = 1;
         else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav = argv[++i];
         else if (!strcmp(argv[i], "--card") && i + 1 < argc) cardf = argv[++i];
         else if (!strcmp(argv[i], "--musiques-de") && i + 1 < argc) music_cli = argv[++i];
@@ -944,11 +950,18 @@ int main(int argc, char **argv) {
     GetModuleFileNameA(0, dir, sizeof dir - 40);
     { char *sl = strrchr(dir, '\\'); if (sl) sl[1] = 0; else dir[0] = 0; }
     static char found[900];
-    if (!cue) {
-        char pat[700]; snprintf(pat, sizeof pat, "%s*.chd", dir);
-        WIN32_FIND_DATAA fd; HANDLE fh = FindFirstFileA(pat, &fd);
-        if (fh != INVALID_HANDLE_VALUE) {
-            do { if (!found[0] || strstr(fd.cFileName, "Remix")) snprintf(found, sizeof found, "%s%s", dir, fd.cFileName); } while (FindNextFileA(fh, &fd));
+    if (!cue) {                                                 /* .chd, sinon .cue, .bin, .iso ; « Remix » d'abord */
+        static const char *pats[] = { "*.chd", "*.cue", "*.bin", "*.iso" };
+        for (int k = 0; k < 4 && !found[0]; k++) {
+            char pat[700]; snprintf(pat, sizeof pat, "%s%s", dir, pats[k]);
+            WIN32_FIND_DATAA fd; HANDLE fh = FindFirstFileA(pat, &fd);
+            if (fh == INVALID_HANDLE_VALUE) continue;
+            int remix = 0;
+            do {
+                if (k == 2 && (strstr(fd.cFileName, "cb2native") || (fd.nFileSizeHigh == 0 && fd.nFileSizeLow < 1u << 24))) continue;   /* blocs notés, BIOS… */
+                int r = strstr(fd.cFileName, "Remix") != 0;
+                if (!found[0] || (r && !remix)) { snprintf(found, sizeof found, "%s%s", dir, fd.cFileName); remix = r; }
+            } while (FindNextFileA(fh, &fd));
             FindClose(fh);
         }
         if (found[0]) cue = found;
@@ -973,6 +986,9 @@ int main(int argc, char **argv) {
         return 1;
     }
     version_detect(cue); version_set_exe_dir(dir);
+    if (toc) { cd_print_toc(stdout); return 0; }
+    if (headless < 0 || P->trace) fprintf(stderr, "disque : %s\n", cd_disc_kind());
+    if (cd_disc_info()[0]) fprintf(stderr, "attention : %s\n", cd_disc_info());
     /* BIOS : option, à côté de l'exe (ou bios/), ou dans emu/sys de l'atelier ; ceux de la région du disque d'abord */
     int ok = bios && load_file(bios, P->bios, BIOS_SIZE);
     { const char *pre[] = { dir, "bios/", "", "bios/", "../emu/sys/", "../../emu/sys/", "../../../emu/sys/" }; char bdir[700];
@@ -1067,6 +1083,10 @@ int main(int argc, char **argv) {
         if (!collectf) { collectf = cbf; rc_collect_load(cbf); }
         snprintf(etat_path, sizeof etat_path, "%scb2native_rapide.etat", dir);
         wl_open(dir, cue);
+        if (cd_disc_info()[0]) {                                /* format sans musique ni son des films : bandeau 10 s */
+            notice(cd_disc_info()); notice_ms = 10000;
+            if (cd_music_ready()) { size_t l = strlen(notice_txt); snprintf(notice_txt + l, sizeof notice_txt - l, " (musiques de l'autre version)"); }
+        }
         int r = run_window();
         rc_collect_save(collectf);
         return r;
