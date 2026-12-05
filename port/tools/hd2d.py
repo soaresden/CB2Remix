@@ -261,18 +261,41 @@ def dilate(m, r):
     return o
 
 
-def effects(P, W, H, ro, dx, dy):
+def effects(P, W, H, ro, dx, dy, wg=0):
     """silhouette (texels) : remplissage + contour de rayon ro + ombre décalée de (dx, dy), calculés 4 fois plus fin"""
     Q = [[(x * 4, y * 4) for x, y in p] for p in P]
     f = raster(Q, W * 4, H * 4, 2) >= 0.5
+    if wg < 0: f = ~dilate(~f, -wg * 4)
+    elif wg > 0: f = dilate(f, wg * 4)
     d = dilate(f, ro * 4); d = d | shift(d, dx * 4, dy * 4)
     return d.reshape(H, 4, W, 4).mean((1, 3)) >= 0.5
+
+
+def split_fill(c, alpha):
+    """remplissage = pixels de la couleur de l'intérieur de leur ligne ; le bord d'une autre couleur (contour rouge,
+    ombre sombre) n'en fait pas partie. Intérieur : pixels dont les 8 voisins sont opaques."""
+    H, W = alpha.shape
+    a = np.pad(alpha, 1)
+    inner = alpha.copy()
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            inner &= a[1 + dy:1 + dy + H, 1 + dx:1 + dx + W]
+    if inner.sum() < 4:                                       # traits trop fins : ancienne règle (canal le plus fort)
+        return alpha & (c.max(-1) > 8.5)
+    glob = np.median(c[inner], 0)
+    ref = np.zeros((H, 3))
+    for j in range(H):
+        ref[j] = np.median(c[j][inner[j]], 0) if inner[j].sum() >= 2 else glob
+    d = np.abs(c - ref[:, None, :]).max(-1)
+    fill = alpha & (inner | (d <= 6))
+    if fill.sum() < 0.25 * alpha.sum(): return alpha & (c.max(-1) > 8.5)
+    return fill
 
 
 def fit(font, text, t):
     """mesure la recette d'un élément (texels décodés t)"""
     H, W = t.shape; c = rgb(t); alpha = t != 0
-    fill = alpha & (c.max(-1) > 8.5)                         # intérieur coloré (pas le contour ni l'ombre sombres)
+    fill = split_fill(c, alpha)                              # intérieur (pas le contour ni l'ombre, clairs ou sombres)
     if fill.sum() < 4: return None
     ys, xs = np.nonzero(fill); box0 = (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)
     best = None
@@ -287,13 +310,20 @@ def fit(font, text, t):
                     if not best or s > best[0]: best = (s, skew, track, box)
     s, skew, track, box = best
     P, C = place(font, text, skew, track, box)
+    wg = 0
+    Q = [[(x * 4, y * 4) for x, y in p] for p in P]
+    f4 = raster(Q, W * 4, H * 4, 2) >= 0.5
+    for g in ():                                            # graisse : essayée, déforme (BIG AIR) ; gardée à 0
+        m = ~dilate(~f4, -g * 4) if g < 0 else dilate(f4, g * 4)
+        v = iou(m.reshape(H, 4, W, 4).mean((1, 3)) >= 0.5, fill)
+        if v > s + 0.01: s, wg = v, g
     dark = alpha & ~fill
     bs = (iou(fill, alpha), 0, 0, 0)
     if dark.sum() >= 3:
         for ro in (0, 0.5, 1.0, 1.5):
             for dx in range(0, 3):
                 for dy in range(0, 3):
-                    v = iou(effects(P, W, H, ro, dx, dy), alpha)
+                    v = iou(effects(P, W, H, ro, dx, dy, wg), alpha)
                     if v > bs[0] + 1e-9: bs = (v, ro, dx, dy)
     shadow = tuple(int(round(v)) for v in np.median(c[dark], 0)) if dark.any() else (0, 0, 0)
     stp = (t & 0x8000) != 0
@@ -305,8 +335,11 @@ def fit(font, text, t):
     for j in range(H):
         if rows[j] is None:
             k = min((k for k in range(H) if rows[k] is not None), key=lambda k: abs(k - j)); rows[j] = rows[k]
+    if H >= 3:                                                # dégradé : lignes lissées [1 2 1] (le jeu alterne des bandes)
+        R0 = [np.array(r, float) for r in rows]
+        rows = [tuple(int(round(v)) for v in (R0[max(0, j - 1)] + 2 * R0[j] + R0[min(H - 1, j + 1)]) / 4) for j in range(H)]
     return dict(score=s, ombre_score=bs[0], skew=skew, track=track, box=box, contours=C, orad=bs[1], sdx=bs[2], sdy=bs[3],
-                shadow=shadow, rows=rows, stp_f=stp_f, stp_s=stp_s)
+                shadow=shadow, rows=rows, stp_f=stp_f, stp_s=stp_s, wg=wg)
 
 
 def c15(c, stp=False):
@@ -337,8 +370,8 @@ def main():
                 print('  rejeté %-14s %08x %s' % (text, h, R and round(R['score'], 2))); continue
             seen.add((h, r[7], r[8]))
             R.update(text=text, font=fk, w=r[7], h=r[8], sum=h)
-            print('%-18s %08x  recouvrement %.2f  silhouette %.2f  penche %.2f  espace %.2f  contour %.1f  ombre (%d,%d)' % (
-                text, h, R['score'], R['ombre_score'], R['skew'], R['track'], R['orad'], R['sdx'], R['sdy']))
+            print('%-18s %08x  recouvrement %.2f  silhouette %.2f  penche %.2f  espace %.2f  contour %.1f  ombre (%d,%d)  graisse %+.2f' % (
+                text, h, R['score'], R['ombre_score'], R['skew'], R['track'], R['orad'], R['sdx'], R['sdy'], R['wg']))
             recs.append(R)
         if not found: print('  absent  %-14s' % text)
     write_c(recs, os.path.join(ICI, '..', 'src', 'hd2d_recettes.c'))
@@ -359,9 +392,9 @@ def write_c(recs, path):
     L.append('')
     L.append('const Hd2dRecette hd2d_recettes[] = {')
     for i, R in enumerate(recs):
-        L.append('    { 0x%08xu, %d, %d, p%d, n%d, %d, r%d, 0x%04x, %d, %d, %d },   /* %s */' % (
+        L.append('    { 0x%08xu, %d, %d, p%d, n%d, %d, r%d, 0x%04x, %d, %d, %d, %d },   /* %s */' % (
             R['sum'], R['w'], R['h'], i, i, len(R['contours']), i, c15(R['shadow'], R['stp_s']), R['sdx'], R['sdy'],
-            int(round(R['orad'] * 16)), R['text']))
+            int(round(R['orad'] * 16)), int(round(R['wg'] * 16)), R['text']))
     L.append('};')
     L.append('const int hd2d_nrecettes = %d;' % len(recs))
     open(path, 'w', encoding='utf-8', newline=NL).write(NL.join(L) + NL)

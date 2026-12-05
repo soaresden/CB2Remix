@@ -83,6 +83,16 @@ static unsigned short mix(unsigned short a, unsigned short b, int t /* 0..16 : p
     return c ? c : 0x8000;
 }
 
+/* couleur de remplissage au point y : dégradé continu entre les centres des lignes de texels (le jeu montre des bandes
+ * d'un texel ; redessiné, le dégradé est lisse). Une ligne sans couleur (0) prend celle de sa voisine. */
+static unsigned short row_at(const Hd2dRecette *r, int y, int F) {
+    float t = (y + 0.5f) / F - 0.5f; int a = (int)floorf(t), b = a + 1, k = (int)((t - a) * 16 + 0.5f);
+    if (a < 0) a = 0; if (b >= r->h) b = r->h - 1; if (a >= r->h) a = r->h - 1;
+    unsigned short ca = r->rows[a], cb = r->rows[b];
+    if (!ca) return cb; if (!cb) return ca;
+    return mix(ca, cb, k);
+}
+
 static unsigned short **imgs; static int *img_f;
 
 int hd2d_find(unsigned sum, int w, int h) {
@@ -101,6 +111,32 @@ const unsigned short *hd2d_image(int i, int F) {
     unsigned short *o = malloc((size_t)W * H * 2);
     if (!cov || !o) { free(cov); free(o); free(e); return 0; }
     cover(e, n, W, H, cov); free(e);
+    if (r->wgt) {   /* graisse : le remplissage grossi ou aminci d'un disque, puis bords adoucis (moyenne 3 x 3) */
+        int G = (abs(r->wgt) * F + 8) / 16;
+        unsigned char *m = malloc((size_t)W * H), *m2 = malloc((size_t)W * H);
+        if (m && m2 && G > 0) {
+            int grow = r->wgt > 0;
+            for (size_t k = 0; k < (size_t)W * H; k++) m[k] = (cov[k] >= 8) == grow;   /* grossir l'un = amincir l'autre */
+            memcpy(m2, m, (size_t)W * H);
+            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+                if (!m[(size_t)y * W + x]) continue;
+                for (int j = -G; j <= G; j++) for (int k = -G; k <= G; k++) {
+                    if (j * j + k * k > G * G + G) continue;
+                    int yy = y + j, xx = x + k;
+                    if (yy >= 0 && xx >= 0 && yy < H && xx < W) m2[(size_t)yy * W + xx] = 1;
+                }
+            }
+            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+                int a = 0;
+                for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++) {
+                    int yy = y + j < 0 ? 0 : y + j >= H ? H - 1 : y + j, xx = x + k < 0 ? 0 : x + k >= W ? W - 1 : x + k;
+                    a += m2[(size_t)yy * W + xx] == grow;
+                }
+                cov[(size_t)y * W + x] = (unsigned char)((a * 16 + 4) / 9);
+            }
+        }
+        free(m); free(m2);
+    }
     /* contour : remplissage grossi d'un disque de rayon orad ; ombre : remplissage + contour, décalés */
     int dx = r->sdx * F, dy = r->sdy * F, R = (r->orad * F + 8) / 16;
     unsigned char *dk = calloc((size_t)W * H, 1);
@@ -120,7 +156,7 @@ const unsigned short *hd2d_image(int i, int F) {
     }
     for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
         int fc = cov[(size_t)y * W + x];
-        unsigned short fill = r->rows[y / F], c = 0;
+        unsigned short fill = row_at(r, y, F), c = 0;
         if (dk[(size_t)y * W + x]) c = mix(r->shadow, fill, fc);
         else if (fc >= 8) c = fill;
         o[(size_t)y * W + x] = c;

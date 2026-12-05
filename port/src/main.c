@@ -236,6 +236,7 @@ static void apply_window(void) {
 
 static void menu_key(int k) { if (menu_input(k)) apply_window(); }
 
+static void classic_toggle(void);
 static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_CLOSE: running = 0; return 0;
@@ -246,6 +247,7 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         int down = m == WM_KEYDOWN, vk = (int)w;
         if (vk == VK_SHIFT) vk = MapVirtualKey((l >> 16) & 0xff, MAPVK_VSC_TO_VK_EX);
         if (vk == VK_TAB) { turbo = down; return 0; }
+        if (vk == VK_F2 && down) { classic_toggle(); return 0; }
         if (vk == VK_F11 && down) { cfg.fullscreen ^= 1; apply_window(); settings_save(); return 0; }
         if ((vk == VK_F1 || vk == VK_ESCAPE) && down) {
             if (menu_open) menu_key(MK_BACK); else { menu_open = 1; key_buttons = 0; }
@@ -290,6 +292,10 @@ static u16 pad_xinput(void) {
     WORD press = b & ~xprev; xprev = b;
     /* L3 + R3 : menu */
     WORD both = XINPUT_GAMEPAD_LEFT_THUMB | XINPUT_GAMEPAD_RIGHT_THUMB;
+    static int r3_alone;   /* clic du stick droit seul (relâché sans L3) : graphismes d'origine <-> nouveaux */
+    if (press & XINPUT_GAMEPAD_RIGHT_THUMB) r3_alone = 1;
+    if (b & XINPUT_GAMEPAD_LEFT_THUMB) r3_alone = 0;
+    if (!(b & XINPUT_GAMEPAD_RIGHT_THUMB) && r3_alone) { r3_alone = 0; if (!menu_open) classic_toggle(); }
     if ((b & both) == both && (press & both)) { if (menu_open) menu_key(MK_BACK); else menu_open = 1; return 0; }
     if (menu_open) {
         if (press & XINPUT_GAMEPAD_DPAD_UP) menu_key(MK_UP);
@@ -351,6 +357,20 @@ static int txt_w(HDC dc, const char *u8) {
     if (n > 0) GetTextExtentPoint32W(dc, w, n - 1, &sz); return sz.cx;
 }
 
+/* F2 (manette : clic du stick droit seul) : graphismes d'origine <-> nouveaux, à la volée, comme les remasters.
+ * D'origine : rendu x1, sommets et placage de la console, textes d'origine ; la cadence et le format ne changent pas. */
+static int classic; static DWORD classic_t;
+static void classic_toggle(void) { classic ^= 1; classic_t = GetTickCount(); }
+static void draw_notice(HDC dc, int cw, int ch) {
+    if (!classic_t || GetTickCount() - classic_t > 2000) return;
+    const char *t = classic ? "Graphismes d'origine   (F2)" : "Nouveaux graphismes   (F2)";
+    SelectObject(dc, font_txt); SetBkMode(dc, TRANSPARENT);
+    int x = ch / 30, y = ch / 30, w = txt_w(dc, t);
+    RECT r = { x - 10, y - 6, x + w + 10, y + ch / 30 + 8 }; HBRUSH b = CreateSolidBrush(RGB(16, 18, 30)); FillRect(dc, &r, b); DeleteObject(b);
+    HBRUSH e = CreateSolidBrush(RGB(240, 200, 40)); FrameRect(dc, &r, e); DeleteObject(e);
+    SetTextColor(dc, RGB(240, 200, 40)); txt(dc, x, y, t);
+}
+
 static void draw_menu(HDC dc, int cw, int ch) {
     int pw = cw * 86 / 100, ph = ch * 82 / 100, px = (cw - pw) / 2, py = (ch - ph) / 2;
     HBRUSH bg = CreateSolidBrush(RGB(16, 18, 30)); RECT pr = { px, py, px + pw, py + ph }; FillRect(dc, &pr, bg); DeleteObject(bg);
@@ -384,7 +404,7 @@ static void draw_menu(HDC dc, int cw, int ch) {
     }
     SelectObject(dc, font_small); SetTextColor(dc, RGB(130, 140, 170));
     const char *h1 = menu_tab < 6 ? "Effet à la scène suivante (16:9 et chocs : tout de suite). Sauvé avec la carte mémoire."
-                                  : "Alt+Entrée ou F11 : plein écran    Tab maintenu : accéléré    Alt+F4 : quitter";
+                                  : "F2 (stick droit) : graphismes d'origine / nouveaux    Alt+Entrée, F11 : plein écran    Tab : accéléré";
     const char *h2 = "Haut/Bas : choisir    Gauche/Droite, Entrée (A) : changer    Q/E (LB/RB) : onglet    Échap, F1 (L3+R3) : fermer";
     int fh = lh * 3 / 5;
     txt(dc, px + lh, py + ph - lh / 3 - fh * 2 - fh / 2, h1);
@@ -415,6 +435,7 @@ static void render(HDC dc, int cw, int ch) {
     SetStretchBltMode(bdc, cfg.smooth ? HALFTONE : COLORONCOLOR); SetBrushOrgEx(bdc, 0, 0, 0);
     StretchDIBits(bdc, dx, dy, dw, dh, 0, 0, fb_w, fb_h, src, &bi, DIB_RGB_COLORS, SRCCOPY);
     if (menu_open) draw_menu(bdc, cw, ch);
+    else draw_notice(bdc, cw, ch);
 }
 
 static void present(void) {
@@ -458,8 +479,10 @@ static void win_poll(void) {                  /* messages, manette, réglages du
     MSG m; while (PeekMessage(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessage(&m); }
     u16 xb = pad_xinput();
     pad_buttons = menu_open ? 0 : (key_buttons | xb | wt_pad);
-    if (gpu_scale != cfg.res + 1) { gpu_set_scale(cfg.res + 1); grab(); }   /* changé dans le menu */
-    gpu_subpixel = cfg.subpix; gpu_perspective = cfg.persp; gpu_interp = cfg.interp; gpu_hdtex = cfg.hdtex; gpu_hd2d = cfg.hd2d;
+    int res = classic ? 1 : cfg.res + 1;
+    if (gpu_scale != res) { gpu_set_scale(res); grab(); }   /* changé dans le menu ou par F2 */
+    gpu_subpixel = cfg.subpix && !classic; gpu_perspective = cfg.persp && !classic; gpu_interp = cfg.interp;
+    gpu_hdtex = cfg.hdtex && !classic; gpu_hd2d = cfg.hd2d && !classic;
     if (want_wide() != win_wide) apply_window();   /* option 16:9 changée (menu ou écran REMIX du jeu) : la fenêtre suit */
     /* images fluides : l'émulation garde sa cadence (50 VBlank par seconde), l'affichage suit l'écran
      * (60 Hz ou plus) et redessine la dernière image du jeu à l'instant voulu, sommets interpolés */
