@@ -5,55 +5,93 @@
 (() => {
   const $ = (s) => document.querySelector(s), $$ = (s) => [...document.querySelectorAll(s)], t = I18N.t, App = window.CB2App, Id = CB2Id;
   const KIT = 'https://github.com/soaresden/Cb2Remix/releases/latest/download/CoolBoarders2_PC.zip';   // the PC kit, link that never changes
-  const W = { entries: [], infos: [], problems: [], gen: 0, busy: false, step: 'want', want: null, target: null, base: null, made: null, seen: new Set(['want']) };
-  const NAME = { want: 'sWant', target: 'sTarget', discs: 'sDiscs', mods: 'sMods', costumes: 'sCostumes', boards: 'sBoards', result: 'sResult' };
+  const W = { entries: [], infos: [], problems: [], gen: 0, busy: false, step: 'want', want: null, target: null, bato: null, base: null, made: null, seen: new Set(['want']),
+    mode: 'wizard', pos: { about: 'decompilation', studio: 'costumes' } };
+  // three sequences of screens on the same ◀ ▶ bar: the installer (its path depends on the answers), "About" (the old
+  // home page's panes) and the Remix tab (the costume and board editors, outside the installer)
+  const ABOUT = ['decompilation', 'portage', 'remix', 'touches', 'chantier', 'jouer'], STUDIO = ['costumes', 'boards'];
+  const NAME = { want: 'sWant', target: 'sTarget', bato: 'sBato', discs: 'sDiscs', mods: 'sMods', costumes: 'sCostumes', boards: 'sBoards', result: 'sResult',
+    decompilation: 'home_n1', portage: 'home_n2', remix: 'home_n3', touches: 'home_n4', chantier: 'home_n5', jouer: 'home_n6', home: 'sInstall' };
   const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
   const size = (n) => n >= 1e9 ? (n / 1073741824).toFixed(2).replace('.', t('wDec')) + ' ' + t('wGB') : Math.round(n / 1048576) + ' ' + t('wMB');
   const isOrig = (r) => !!r && Id.ORIGINAL.includes(r.state);
-  const patching = () => W.want === 'remix' && isOrig(W.base);            // a disc is created at the end
+  const onBato = () => W.want === 'remix' && W.target === 'psx' && W.bato === 'yes';   // the console patches its own disc
+  const patching = () => W.want === 'remix' && isOrig(W.base) && !onBato();            // a disc is created at the end
   // discs the chosen path can use: any Cool Boarders 2 to just check it (original), an original or remixed one (Remix)
   const usable = () => { const ok = W.infos.filter((r) => !r.pending && !r.err && r.region); return W.want === 'orig' ? ok.sort((a, b) => (Id.usable(a) ? 0 : 1) - (Id.usable(b) ? 0 : 1)) : Id.best(ok); };
 
   // ---------- the path
+  // Original + PSX: nothing to do. Remix + PSX asks "Batocera?": yes = the console's own patcher (mods chosen here,
+  // no disc to drop), no = the disc built in the browser. PC: the disc (checked, or remixed here), editors, the kit.
   function flow() {
     const f = ['want', 'target'];
     if (!W.want || !W.target) return f;
     if (W.want === 'orig' && W.target === 'psx') return [...f, 'result'];
+    if (W.want === 'remix' && W.target === 'psx') { f.push('bato'); if (!W.bato) return f; }
+    if (onBato()) return [...f, 'mods', 'result'];
     f.push('discs');
     if (W.want === 'remix' && (!W.base || W.base.state === 'original')) f.push('mods');
     if (W.target === 'pc' || (W.want === 'remix' && (!W.base || W.base.state === 'original'))) f.push('costumes');
     f.push('boards', 'result');
     return f;
   }
-  const can = (s) => ({ want: !!W.want, target: !!W.target, discs: !!W.base && !W.busy }[s] ?? true);   // may leave step s forward
+  const seq = () => (W.mode === 'about' ? ABOUT : W.mode === 'studio' ? STUDIO : flow());
+  const cur = () => (W.mode === 'wizard' ? W.step : W.pos[W.mode]);
+  const can = (s) => W.mode !== 'wizard' || ({ want: !!W.want, target: !!W.target, bato: !!W.bato, discs: !!W.base && !W.busy }[s] ?? true);   // may leave step s forward
   function nav() {
-    const f = flow(), i = f.indexOf(W.step), prev = f[i - 1], next = f[i + 1];
+    const f = seq(), c = cur(), i = f.indexOf(c), out = W.mode !== 'wizard' && i === 0, prev = out ? 'home' : f[i - 1], next = f[i + 1];
     const p = $('#wPrev'), n = $('#wNext');
     p.hidden = !prev; p.textContent = prev ? '◀ ' + t(NAME[prev]) : '';
-    n.hidden = !next; n.textContent = next ? t(NAME[next]) + ' ▶' : ''; n.disabled = !can(W.step);
+    n.hidden = !next; n.textContent = next ? t(NAME[next]) + ' ▶' : ''; n.disabled = !can(c);
     const dots = $('#dots'); dots.innerHTML = '';
-    f.forEach((s, k) => { const li = mk('li', k === i ? 'on' : k < i ? 'done' : ''), b = mk('button'); b.type = 'button'; b.title = b.ariaLabel = (k + 1) + ' · ' + t(NAME[s]);
-      b.disabled = k === i || !(k < i || (W.seen.has(s) && f.slice(i, k).every(can))); b.onclick = () => go(s); li.append(b); dots.append(li); });
+    f.forEach((s, k) => { const li = mk('li', k === i ? 'on' : k < i && W.mode === 'wizard' ? 'done' : ''), b = mk('button'); b.type = 'button'; b.title = b.ariaLabel = (k + 1) + ' · ' + t(NAME[s]);
+      b.disabled = k === i || (W.mode === 'wizard' && !(k < i || (W.seen.has(s) && f.slice(i, k).every(can)))); b.onclick = () => go(s); li.append(b); dots.append(li); });
     if (i >= 0) dots.children[i].setAttribute('aria-current', 'step');
-    $('#assistant').dataset.target = W.target || '';
+    const A = $('#assistant'); A.dataset.mode = W.mode; A.dataset.target = W.mode === 'studio' ? 'all' : W.target || ''; A.classList.toggle('hasdisc', !!App.S.disc);
+    $$('.hb[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === W.mode));
+    $('#aboutBtn').classList.toggle('on', W.mode === 'about');
+    $$('#aboutMenu [data-go]').forEach((b) => b.classList.toggle('on', W.mode === 'about' && b.dataset.go === c));
   }
-  async function go(step) {
-    const f = flow(), dir = f.indexOf(step) >= f.indexOf(W.step) ? 'in-r' : 'in-l';
-    W.step = step; W.seen.add(step);
-    App.S.target = W.target;
-    if (['mods', 'costumes', 'boards', 'result'].includes(step) && W.base) await prepare();
+  async function go(step, mode = W.mode) {
+    const f0 = seq(), c0 = cur(); W.mode = mode;
+    const f = seq(), dir = mode !== 'wizard' || f0 !== f ? 'in-r' : f.indexOf(step) >= f.indexOf(c0) ? 'in-r' : 'in-l';
+    if (mode === 'wizard') { W.step = step; W.seen.add(step); } else W.pos[mode] = step;
+    App.S.target = mode === 'studio' ? 'all' : W.target;
+    if (mode === 'wizard' && ['mods', 'costumes', 'boards', 'result'].includes(step) && W.base && !onBato()) await prepare();
+    if (mode === 'studio' && W.base && App.S.info !== W.base) await App.useDisc(W.base);
     for (const p of $$('.pane')) { const on = p.dataset.step === step; p.hidden = !on; p.classList.remove('in-r', 'in-l'); if (on) { void p.offsetWidth; p.classList.add(dir); } }
     render(); nav();
+    if (mode === 'wizard') history.replaceState(null, '', location.pathname + location.search + (step === 'want' ? '' : '#' + Seed.encode(App.S.cfg)));
+    else history.replaceState(null, '', '#' + (mode === 'studio' ? (step === 'boards' ? 'planches' : 'costumes') : step));
+    document.dispatchEvent(new CustomEvent('cb2:screen', { detail: { mode, step } }));
   }
-  const next = () => { const f = flow(), i = f.indexOf(W.step); if (i >= 0 && i + 1 < f.length && can(W.step)) go(f[i + 1]); };
-  const back = () => { const f = flow(), i = f.indexOf(W.step); if (i > 0) go(f[i - 1]); };
+  const next = () => { const f = seq(), c = cur(), i = f.indexOf(c); if (i >= 0 && i + 1 < f.length && can(c)) go(f[i + 1]); };
+  const back = () => { const f = seq(), i = f.indexOf(cur()); if (i > 0) go(f[i - 1]); else if (W.mode !== 'wizard') go(W.step, 'wizard'); };
   $('#wPrev').onclick = back; $('#wNext').onclick = next;
-  const busyUI = () => !$('#extra').hidden || [...$$('.modal')].some((m) => m.style.display === 'flex') || /^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '');
+  const busyUI = () => !$('#extra').hidden || !$('#aboutMenu').hidden || [...$$('.modal')].some((m) => m.style.display === 'flex') || /^(INPUT|TEXTAREA|SELECT|VIDEO)$/.test((document.activeElement || {}).tagName || '');
   document.addEventListener('keydown', (e) => { if (busyUI() || e.altKey || e.ctrlKey || e.metaKey) return; if (e.key === 'ArrowRight') next(); else if (e.key === 'ArrowLeft') back(); });
   { let x0 = null, y0 = 0; const P = $('#panes');   // swipe (not over the drawing surfaces)
-    P.addEventListener('touchstart', (e) => { x0 = e.target.closest('canvas, input[type=range], .paged, .bigchoice') ? null : e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+    P.addEventListener('touchstart', (e) => { x0 = e.target.closest('canvas, input[type=range], .paged, .bigchoice, video') ? null : e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
     P.addEventListener('touchend', (e) => { if (x0 == null) return; const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
       if (Math.abs(dx) > 70 && Math.abs(dy) < 60) (dx < 0 ? next : back)(); }, { passive: true }); }
+
+  // ---------- header: Installer, Remix (editors), About menu; old home page anchors (#portage, #remix…) and #costumes / #planches
+  $$('.hb[data-mode]').forEach((b) => (b.onclick = () => (b.dataset.mode === 'studio' ? go(W.pos.studio, 'studio') : go(W.step, 'wizard'))));
+  const menu = $('#aboutMenu'), mbtn = $('#aboutBtn');
+  const menuShow = (on) => { menu.hidden = !on; mbtn.setAttribute('aria-expanded', on); };
+  mbtn.onclick = (e) => { e.stopPropagation(); menuShow(menu.hidden); };
+  document.addEventListener('click', (e) => { if (!menu.hidden && !e.target.closest('.menu')) menuShow(false); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { menuShow(false); mbtn.focus(); } });
+  menu.addEventListener('click', (e) => { const b = e.target.closest('[data-go], [data-open], a'); if (!b) return; menuShow(false); if (b.dataset.go) go(b.dataset.go, 'about'); });
+  function route(h) {   // -> true if the anchor names a screen
+    h = (h || '').replace(/^#/, '');
+    if (ABOUT.includes(h)) { go(h, 'about'); return true; }
+    if (h === 'costumes' || h === 'planches' || h === 'studio') { go(h === 'planches' ? 'boards' : 'costumes', 'studio'); return true; }
+    if (h === 'accueil' || h === 'assistant' || h === 'installer') { go(h === 'accueil' ? 'want' : W.step, 'wizard'); return true; }
+    return false;
+  }
+  addEventListener('hashchange', () => route(location.hash));
+  document.addEventListener('click', (e) => { const a = e.target.closest('a[href^="#"]'); if (a && !a.closest('#extra') && route(a.getAttribute('href'))) e.preventDefault(); });
 
   // the chosen disc becomes the page's disc (editors, patch); the USA .chd gives its music to a European .chd
   async function prepare() {
@@ -67,6 +105,7 @@
   const unmake = () => { if (!W.made) return; W.made = null; App.S.patchedName = null; $('#patchStatus').textContent = ''; };   // another choice: the disc made is not this one
   $$('#p-want .choice').forEach((b) => (b.onclick = () => { W.want = b.dataset.want; unmake(); if (W.base && !usable().includes(W.base)) W.base = usable()[0] || null; render(); nav(); next(); }));
   $$('#p-target .choice').forEach((b) => (b.onclick = () => { W.target = b.dataset.target; unmake(); render(); nav(); next(); }));
+  $$('#p-bato .choice').forEach((b) => (b.onclick = () => { W.bato = b.dataset.bato; unmake(); render(); nav(); next(); }));
 
   // ---------- 3: the disc(s)
   const drop = $('#drop');
@@ -94,7 +133,7 @@
     const list = usable();
     if (!list.includes(W.base)) W.base = list[0] || null;
     if (W.base && App.S.info !== W.base) await App.useDisc(W.base);
-    renderDiscs(); nav();
+    renderDiscs(); if (W.mode === 'studio') render(); nav();
   }
   function removeInfo(r) {
     const gone = new Set([r.item.main, r.item.cue].filter(Boolean));
@@ -102,6 +141,7 @@
     W.entries = W.entries.filter((e) => !gone.has(e)); regroup();
   }
   function removeProblem(p) { W.entries = W.entries.filter((e) => !(e.name === p.name || (p.code === 'audioTracks' && e.name.startsWith(p.name)))); regroup(); }
+  $$('.sfile').forEach((f) => (f.onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; addFiles(fs); }));   // Remix tab without a disc
   $('#w1Clear').onclick = () => { W.entries = []; W.base = null; regroup(); };
 
   const regionTag = (r) => (r.region === 'us' ? t('wUS') : t('wPAL'));
@@ -209,11 +249,13 @@
     modPager.layout(); skinPager.layout();
   }));
   function renderMods() {
-    $('#w3Base').textContent = t('wForDisc', W.base.name);
-    const ok = !!W.us, mus = $('#usMus');
+    const bato = onBato(), sk = $('.mtabs [data-mt=skins]');
+    $('#w3Base').textContent = bato ? t('wForBato') : t('wForDisc', W.base.name);
+    sk.hidden = bato; if (bato && sk.classList.contains('on')) $('.mtabs [data-mt=mods]').click();
+    const ok = bato || !!W.us, mus = $('#usMus');
     mus.disabled = !ok; mus.closest('label').classList.toggle('mut', !ok);
     if (!ok && App.S.cfg.usMusic) { App.S.cfg.usMusic = false; App.cfgChanged(); }
-    const notes = [ok ? t('wMusOK', W.us.name) : W.infos.some((r) => !r.err && r.region === 'us') ? t('wMusNeedChd') : t('wMusNo')];
+    const notes = [bato ? t('wMusBato') : ok ? t('wMusOK', W.us.name) : W.infos.some((r) => !r.err && r.region === 'us') ? t('wMusNeedChd') : t('wMusNo')];
     if (W.target === 'pc') notes.push(t('wMusPC'));
     $('#wMusNote').textContent = notes.join(' ');
     App.patchState(); requestAnimationFrame(() => { modPager.layout(); skinPager.layout(); });
@@ -221,10 +263,10 @@
 
   // ---------- 5, 6: costume and board editors (app.js); PC: files for customcostumes/ and customboards/
   function renderEditors() {
-    const pc = W.target === 'pc';
-    $('#cosText').textContent = pc ? t('cosTextPC') : t('cosTextPSX');
-    $('#brdText').textContent = pc ? t('brdTextPC') : t('brdTextPSX');
-    $('#btnBuild').hidden = true;   // on PSX the edited costumes go into the disc of the last step
+    const pc = W.target === 'pc', all = W.mode === 'studio';
+    $('#cosText').textContent = all ? t('cosTextAll') : pc ? t('cosTextPC') : t('cosTextPSX');
+    $('#brdText').textContent = all ? t('brdTextAll') : pc ? t('brdTextPC') : t('brdTextPSX');
+    $('#btnBuild').hidden = !all;   // installer: the edited costumes go into the disc of the last step; Remix tab: the workshop's own build
   }
 
   // ---------- last: create / where to put it / the PC kit
@@ -234,10 +276,15 @@
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   function renderResult() {
     const b = W.base, S = App.S, p = patching(), u = $('#wSummary'); u.innerHTML = '';
-    const origPSX = W.want === 'orig' && W.target === 'psx';
-    $('#w4Title').textContent = origPSX ? t('oPsxTitle') : p ? t('w4Make') : t('w4Ready');
+    const origPSX = W.want === 'orig' && W.target === 'psx', bato = onBato();
+    $('#w4Title').textContent = origPSX ? t('oPsxTitle') : bato ? t('wBatoTitle') : p ? t('w4Make') : t('w4Ready');
     u.hidden = origPSX; $('#wMake').hidden = !p;
-    if (!origPSX) {
+    if (bato) {
+      const c = batoCfg();
+      u.append(sumRow(t('wSumTarget'), t('wantRemix') + ' · ' + t('w2Psx') + ' · Batocera'));
+      u.append(sumRow(t('wSumMods'), t('summary', c.mods.length, App.MODS.length) + ' · ' + Seed.encode(c)));
+      u.append(sumRow(t('wSumMusic'), c.usMusic ? t('musUS').replace(/\s*\(.*\)$/, '') : t('musEU')));
+    } else if (!origPSX) {
       u.append(sumRow(t('wSumDisc'), b.name + ' — ' + regionTag(b) + ' · ' + formatTag(b)));
       u.append(sumRow(t('wSumTarget'), (W.want === 'orig' ? t('wantOrig') : t('wantRemix')) + ' · ' + (W.target === 'pc' ? t('w2Pc') : t('w2Psx'))));
       if (p && b.state === 'original') {
@@ -253,8 +300,40 @@
     renderAfter();
   }
   document.addEventListener('cb2:patched', (e) => { W.made = e.detail.name; W.code = e.detail.code; if (W.step === 'result') renderAfter(); });
+  const folded = (ul) => { const d = mk('details', 'more'); d.open = !matchMedia('(max-width: 640px), (max-height: 600px)').matches;   // phone: details on demand
+    d.append(mk('summary', null, t('wMoreNotes')), ul); return d; };
+  // Batocera: the console's own patcher (batocera/mkpygame.py copies it into the site), with the code written into it
+  const batoCfg = () => ({ ...App.S.cfg, skins: [] });   // ready-made outfits: the site's disc only
+  const save = (blob, name) => { const a = mk('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); };
+  async function batoDownload(btn) {
+    const code = Seed.encode(batoCfg()), st = $('#batoMsg');
+    btn.disabled = true; st.textContent = t('wBatoMaking');
+    try {
+      const r = await fetch('CB2_Remix_Patcher.pygame', { cache: 'no-cache' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const src = await r.text();
+      if (src.split('SITE_CODE = ""').length !== 2) throw new Error('SITE_CODE');
+      save(new Blob([src.replace('SITE_CODE = ""', 'SITE_CODE = "' + code + '"')], { type: 'application/octet-stream' }), 'CB2_Remix_Patcher.pygame');
+      st.textContent = t('wBatoDone', code);
+    } catch (e) { st.textContent = t('wBatoFail', e.message); }
+    btn.disabled = false;
+  }
+  function renderBato(box) {
+    const g = mk('div', 'guide'), code = Seed.encode(batoCfg()); g.append(mk('h3', null, t('wBatoGuide'))); box.append(g);
+    const btn = mk('button', 'cta kit', t('wBatoBtn')); btn.type = 'button'; btn.onclick = () => batoDownload(btn); g.append(btn);
+    const alt = mk('button', 'linkish', t('wBatoCodeOnly')); alt.type = 'button';
+    alt.onclick = () => save(new Blob([code + '\n'], { type: 'text/plain' }), 'cb2remix_code.txt'); g.append(alt);
+    const msg = mk('p', 'mut small', ''); msg.id = 'batoMsg'; msg.setAttribute('aria-live', 'polite'); g.append(msg);
+    const ol = mk('ol'); ol.append(li(t('wBatoS1')), li(t('wBatoS2')), li(t('wBatoS3'))); g.append(ol);
+    const ul = mk('ul'); ul.className = 'notes';
+    ul.append(li(t('wBatoDisc')), li(t('wBatoCode', code)));
+    if (batoCfg().usMusic) ul.append(li(t('wBatoUS')));
+    ul.append(li(t('wBatoLog')), li(t('wBatoNo')));
+    g.append(folded(ul));
+  }
   function renderAfter() {
     const box = $('#wAfter'), b = W.base, p = patching(); box.innerHTML = '';
+    if (onBato()) return renderBato(box);
     if (W.want === 'orig' && W.target === 'psx') {   // nothing to do
       const g = mk('div', 'guide'); g.append(mk('p', 'big', t('oPsxText')));
       const btn = mk('button', 'pri', t('oPsxToPc')); btn.type = 'button'; btn.onclick = () => { W.target = 'pc'; go('discs'); };
@@ -284,14 +363,14 @@
     const other = W.infos.find((r) => !r.err && !r.pending && r.region && r.region !== b.region);
     if (other) ul.append(li(other.audio ? t('wPcOther', esc(other.name), other.region === 'us' ? 'US' : 'PAL') : t('wPcOtherNoAudio', esc(other.name))));
     if (b.kind === 'iso') ul.append(li(t('wPcIso')));
-    g.append(ul);
+    g.append(folded(ul));
   }
 
   function render() {
-    const s = W.step;
-    const unmake = () => { if (!W.made) return; W.made = null; App.S.patchedName = null; $('#patchStatus').textContent = ''; };   // another choice: the disc made is not this one
-  $$('#p-want .choice').forEach((b) => b.classList.toggle('sel', b.dataset.want === W.want));
+    const s = cur();
+    $$('#p-want .choice').forEach((b) => b.classList.toggle('sel', b.dataset.want === W.want));
     $$('#p-target .choice').forEach((b) => b.classList.toggle('sel', b.dataset.target === W.target));
+    $$('#p-bato .choice').forEach((b) => b.classList.toggle('sel', b.dataset.bato === W.bato));
     if (s === 'discs') { $('#w1Text').textContent = W.want === 'orig' ? t('w1TextOrig') : t('w1TextRemix'); renderDiscs(); }
     if (s === 'mods') renderMods();
     if (s === 'costumes' || s === 'boards') renderEditors();
@@ -309,6 +388,6 @@
 
   I18N.onChange(() => { if (W.made && App.S.patchedName === W.made) $('#patchStatus').textContent = t('patchDone', W.made) + (W.code ? '\n' + t('cfgCode') + ' : ' + W.code : '');   // app.js writes it once
     render(); nav(); });
-  go('want');
+  if (!route(location.hash)) go('want');
   window.CB2Wizard = { W, addFiles, go, flow };   // for tests (tools/dev, the page's console)
 })();

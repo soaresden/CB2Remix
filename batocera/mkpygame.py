@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build the Batocera patcher: one self-contained .pygame file (template + disc module + Remix delta).
 usage: python3 batocera/mkpygame.py [delta.gz] [version] [output]
-       defaults: remix/cb2remix.delta.gz, the version in remix/VERSION, build/CB2_Remix_Patcher.pygame"""
+       defaults: remix/cb2remix.delta.gz, the version in remix/VERSION, build/CB2_Remix_Patcher.pygame
+       (+ a copy in site/remix/ for the site's installer, which writes the chosen code into it)"""
 import base64, os, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 delta = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'remix', 'cb2remix.delta.gz')
@@ -21,6 +22,12 @@ page = tpl.replace('__MODULAR__', msrc).replace('__MODS__', b64m).replace('__DIS
 os.makedirs(os.path.dirname(out), exist_ok=True)
 open(out, 'w', encoding='utf8', newline='\n').write(page)   # LF even on Windows (Batocera is Linux; shebang)
 print(out, len(page), 'octets')
+# the site's copy (site/remix/, served at /remix/): the installer fetches it and writes the chosen configuration code
+# into SITE_CODE before the download (Batocera path of the installer, site/remix/wizard.js)
+site = os.path.join(ROOT, 'site', 'remix', 'CB2_Remix_Patcher.pygame')
+if os.path.isdir(os.path.dirname(site)):
+    assert page.count('SITE_CODE = ""') == 1
+    open(site, 'w', encoding='utf8', newline='\n').write(page); print(site, len(page), 'octets')
 # v86: the same patcher for PC (Windows, Linux, Mac): CB2_Remix_Patcher.py + LANCER.bat (Windows) in a zip
 import zipfile
 pc = os.path.join(os.path.dirname(out), 'CB2_Remix_Patcher_PC.zip')
