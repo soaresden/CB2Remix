@@ -11,6 +11,7 @@
 #include "menu.h"
 #include "fx.h"
 #include "ciel.h"
+#include "large.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -19,15 +20,17 @@ typedef struct { u32 *px; int w, h; size_t cap; int ok; } Img;
 static Img cote[2];                            /* 0 : « sans », 1 : « avec » */
 static u32 *plein; static size_t plein_cap;    /* image entière redessinée (pixels agrandis) */
 static int etiq_actuel;                        /* côté qui correspond au réglage actuel (0 ou 1) */
-static int disposition;                        /* 0 : deux images 4:3 (ou 16:9) ; 1 : 4:3 à gauche, 16:9 à droite ; 2 : net / doux */
+static int disposition;                        /* 0 : deux images 4:3 (ou 16:9) ; 1 : 4:3 à gauche, 16:9 à droite ; 2 : net / doux ;
+                                                * 3 : deux images 16:9, la première en 4:3 entre deux bandes */
 static int sans_images;                        /* ligne sans aperçu : seulement la note */
+static int bandes[2];                          /* côté : image 4:3 montrée entre deux bandes noires dans un cadre 16:9 */
 static int wide_cur, course_cur;
 static char etiq[2][24], note[160];
 static double derniere_ms;
 
 /* ce dont dépend l'aperçu : refait quand ça change */
 extern int gpu_arbres;                     /* arbres redessinés (gpu.c / arbres.c) */
-typedef struct { int ligne, flips, scale, hdtex, hd2d, arbres, ciel, snow, light, subpix, persp, interp, smooth, wide, course; u32 frames; } Cle;
+typedef struct { int ligne, flips, scale, hdtex, hd2d, arbres, ciel, snow, light, subpix, persp, interp, smooth, wide, course, large; u32 frames; } Cle;
 static Cle cle = { -1 };
 static int relance_n; static double relance_t;      /* panorama du ciel en calcul (fenêtre : en arrière-plan) : on refait l'aperçu un peu plus tard */
 
@@ -110,14 +113,23 @@ static void boite_cadre(const int box[4], double zmin, double zmax, double marge
     if (*z < zmin) *z = zmin; if (*z > zmax) *z = zmax;
 }
 
+/* l'écran 2D recomposé en 16:9 (large.c) dans cote[c] ; 0 si pas possible (vidéo 24 bits, pas d'image enregistrée) */
+static int rendre_large(int c) {
+    int lw = 0, lh = 0; size_t need = (size_t)(W * 16 / 9 + 8) * H;
+    if (need > plein_cap) { free(plein); plein = malloc(need * 4); plein_cap = plein ? need : 0; }
+    if (!plein || !large_grab(plein, &lw, &lh, plein_cap)) return 0;
+    int sW = W, sH = H; W = lw; H = lh; recadrer(&cote[c], 0.5, 0.5, 1); W = sW; H = sH; large_invalidate();
+    return cote[c].ok;
+}
+
 void apercu_maj(int ligne, int wide, int en_course) {
-    Cle k = { ligne, (int)gpu_flips, gpu_scale, gpu_hdtex, gpu_hd2d, gpu_arbres, ciel_on, fx_snow, fx_light, gpu_subpixel, gpu_perspective, cfg.interp, cfg.smooth, wide, en_course, P->frames };
+    Cle k = { ligne, (int)gpu_flips, gpu_scale, gpu_hdtex, gpu_hd2d, gpu_arbres, ciel_on, fx_snow, fx_light, gpu_subpixel, gpu_perspective, cfg.interp, cfg.smooth, wide, en_course, large_on, P->frames };
     if (!memcmp(&k, &cle, sizeof k)) {
         if (relance_n && maintenant() - relance_t > 700) relance_n--; else return;   /* le fond HD se calculait : on réessaie */
     } else relance_n = 0;
     cle = k;
     double t0 = maintenant();
-    cote[0].ok = cote[1].ok = 0; note[0] = 0; disposition = 0; sans_images = 0; etiq_actuel = 1;
+    cote[0].ok = cote[1].ok = 0; note[0] = 0; disposition = 0; sans_images = 0; etiq_actuel = 1; bandes[0] = bandes[1] = 0;
     snprintf(etiq[0], sizeof etiq[0], "sans"); snprintf(etiq[1], sizeof etiq[1], "avec");
     wide_cur = wide; course_cur = en_course;
     int S = gpu_scale, S2 = S > 1 ? S : 2;     /* les options « x2 à x4 » : aperçu en x2 quand le jeu est en x1 */
@@ -129,9 +141,19 @@ void apercu_maj(int ligne, int wide, int en_course) {
     case 1:                                        /* format : la même image en 4:3 et en 16:9 */
         disposition = 1; snprintf(etiq[0], sizeof etiq[0], "4:3"); snprintf(etiq[1], sizeof etiq[1], "16:9");
         r0 = r1 = rendre(S, -1, -1, -1, -1, -1, 0, 0, 1, 0); if (r0) { recadrer(&cote[0], 0.5, 0.5, 1); copier(&cote[1], &cote[0]); }
+        if (r0 && !en_course) bandes[1] = !(large_on && rendre_large(1));   /* 16:9 hors course : écran recomposé, sinon entre deux bandes */
         etiq_actuel = wide ? 1 : 0;
-        snprintf(note, sizeof note, en_course ? "En course : image plus large avec WIDESCREEN 16:9 du Remix (onglet GAME), sinon étirée." : "Hors des courses, l'image reste en 4:3 entre deux bandes noires.");
+        snprintf(note, sizeof note, en_course ? "En course : image plus large avec WIDESCREEN 16:9 du Remix (onglet GAME), sinon étirée." : large_on ? "Hors des courses : écran 2D recomposé à la largeur de l'écran (ligne « Écrans 2D en 16:9 »)." : "Hors des courses, l'image reste en 4:3 entre deux bandes noires.");
         break;
+    case 15: {                                     /* écrans 2D en 16:9 : 4:3 entre deux bandes, ou recomposé (large.c) */
+        disposition = 3; snprintf(etiq[0], sizeof etiq[0], "bandes noires"); snprintf(etiq[1], sizeof etiq[1], "recomposé");
+        r0 = rendre(S, -1, -1, -1, -1, -1, 0, 0, 1, 0); if (r0) { recadrer(&cote[0], 0.5, 0.5, 1); bandes[0] = 1; }
+        if (r0 && !en_course) r1 = rendre_large(1);
+        etiq_actuel = large_on ? 1 : 0;
+        if (en_course) snprintf(note, sizeof note, "Sans effet en course (image 3D déjà en 16:9) : s'applique aux menus, chargements et résultats.");
+        else if (!r1) snprintf(note, sizeof note, "Pas d'aperçu pour cette image (vidéo ou chargement en 24 bits : reste en 4:3).");
+        else snprintf(note, sizeof note, "Fond prolongé (motif répété, aplat étendu, image continuée) à la largeur de l'écran ; le jeu ne change pas.");
+        break; }
     case 2:                                        /* lissage : même image, affichée nette et douce */
         disposition = 2; snprintf(etiq[0], sizeof etiq[0], "net (pixels)"); snprintf(etiq[1], sizeof etiq[1], "doux");
         r0 = r1 = rendre(S, -1, -1, -1, -1, -1, 0, 0, 1, 0); if (r0) { recadrer(&cote[0], 0.5, 0.6, S == 1 ? 0.22 : 0.3); copier(&cote[1], &cote[0]); }
@@ -285,7 +307,7 @@ void apercu_dessine(HDC dc, int x0, int y0, int x1, int y1, HFONT police, HFONT 
     int cw = x1 - x0, chh = ymax - y0, gap = fh / 2;
     /* format des images : celui de l'image affichée (4:3, ou 16:9 étiré) ; la ligne « format » montre les deux */
     int an0 = 4, ad0 = 3, an1 = 4, ad1 = 3;
-    if (disposition == 1) { an1 = 16; ad1 = 9; } else if (wide_cur && course_cur) { an0 = an1 = 16; ad0 = ad1 = 9; }
+    if (disposition == 1) { an1 = 16; ad1 = 9; } else if (disposition == 3 || (wide_cur && course_cur)) { an0 = an1 = 16; ad0 = ad1 = 9; }
     /* côte à côte ou l'une sous l'autre : la disposition qui donne les plus grandes images */
     int iw_a = (cw - gap) / 2, ih_a = iw_a * ad0 / an0;
     if (ih_a + th > chh) { ih_a = chh - th; iw_a = ih_a * an0 / ad0; }
@@ -304,7 +326,7 @@ void apercu_dessine(HDC dc, int x0, int y0, int x1, int y1, HFONT police, HFONT 
         if (texte_l(dc, e) > w) snprintf(e, sizeof e, "%s%s", etiq[c], actuel ? " *" : "");
         texte(dc, x, y, e);
         rect_plein(dc, x, yimg, x + w, yimg + h, noir);
-        if (disposition == 1 && c == 1 && !course_cur) {                /* 16:9 hors course : image 4:3 entre deux bandes */
+        if (bandes[c]) {                                               /* image 4:3 entre deux bandes dans un cadre 16:9 */
             int w43 = h * 4 / 3; blit(dc, &cote[1], x + (w - w43) / 2, yimg, w43, h, lisse);
         } else blit(dc, &cote[c], x, yimg, w, h, disposition == 2 ? c : lisse);
         cadre(dc, x - 1, yimg - 1, x + w + 1, yimg + h + 1, actuel ? jaune : bord);
