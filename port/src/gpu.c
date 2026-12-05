@@ -565,6 +565,7 @@ static void draw_prim(u16 *buf, int stride, int S, const Prim *p, int t, int N) 
 
 /* ------------------------------------------------------------------ rendu d'une liste de primitives sur plusieurs cœurs */
 static Prim *batch; static int nbatch, batch_cap;
+static int hv_stale;                  /* image agrandie pas dessinée depuis la dernière image du jeu (voir rec_flip) */
 static int nthreads = 1;
 static const Prim *run_list; static int run_n; static u16 *run_buf;
 
@@ -608,11 +609,21 @@ static void run_job(void (*f)(int, int)) {
     f(0, 1);
 }
 
+/* mesure (PERF=1, main.c) : ms cumulées par étape ; 0-1 image du jeu agrandie (textures HD, dessin), 2 interpolation :
+ * préparation, 3 fond, 4-5 image interpolée (textures HD, dessin) */
+double gpu_perf[8]; int gpu_perf_on;
+#ifdef _WIN32
+static double gp_now(void) { static LARGE_INTEGER f; LARGE_INTEGER t; if (!f.QuadPart) QueryPerformanceFrequency(&f); QueryPerformanceCounter(&t); return (double)t.QuadPart * 1000.0 / (double)f.QuadPart; }
+#else
+static double gp_now(void) { return 0; }
+#endif
 /* dessine la liste dans une mémoire à l'échelle gpu_scale (le processeur émulé attend : aucune course) */
 static void render_list(Prim *list, int n, u16 *buf) {
     if (!n || !buf) return;
+    double t0 = gpu_perf_on ? gp_now() : 0; int k = buf == gpu_hvram ? 0 : 4;
     if ((gpu_hdtex || gpu_hd2d) && gpu_scale > 1) { hd_prepass(list, n); if (hd_nb) run_job(hd_build_part); }
     else for (int i = 0; i < n; i++) { list[i].hd = 0; list[i].rep = 0; }
+    if (gpu_perf_on) { double t1 = gp_now(); gpu_perf[k] += t1 - t0; t0 = t1; }
     /* fond des courses redessiné (ciel.c) : les quadrilatères du dôme qui lisent le panorama */
     int nc = 0;
     for (int i = 0; i < n; i++) { Prim *p = &list[i]; const RState *s = &p->st;
@@ -622,12 +633,14 @@ static void render_list(Prim *list, int n, u16 *buf) {
     fx_begin(buf, gpu_scale);
     run_job(run_part);
     fx_end();
+    if (gpu_perf_on) gpu_perf[k + 1] += gp_now() - t0;
 }
 void gpu_parallel(void (*f)(int, int)) { threads_start(); run_job(f); }
 
 /* dessine le lot en attente dans la mémoire agrandie */
 void gpu_flush(void) {
     if (!nbatch) return;
+    if (hv_stale) { nbatch = 0; return; }       /* image agrandie périmée : refaite entière par gpu_hv_refresh avant d'être lue */
     if (gpu_hvram) render_list(batch, nbatch, gpu_hvram);
     nbatch = 0;
 }
@@ -638,6 +651,22 @@ void gpu_flush(void) {
  * depuis sa position dans l'image précédente : alpha = 0 donne l'image précédente, 1 la dernière. */
 int gpu_interp;                       /* 1 : enregistrer les images du jeu */
 int gpu_interp_display;               /* 1 : l'affichage redessine les images (inutile de les dessiner deux fois) */
+static void hv_rebuild_part(int t, int N) {   /* mémoire vidéo d'origine agrandie telle quelle, par bandes de lignes */
+    int S = gpu_scale;
+    for (int y = t; y < 512; y += N) {
+        u16 *o = gpu_hvram + (size_t)y * S * HSTRIDE; const u16 *src = vram_buf + y * 1024;
+        for (int x = 0; x < 1024; x++) { u16 c = src[x]; for (int i = 0; i < S; i++) o[x * S + i] = c; }
+        for (int j = 1; j < S; j++) memcpy(o + (size_t)j * HSTRIDE, o, (size_t)HSTRIDE * 2);
+    }
+}
+/* avant de lire l'image agrandie (affichage sans interpolation) : la refaire si elle est périmée */
+void gpu_hv_refresh(void) {
+    if (!hv_stale || !gpu_hvram) return;
+    hv_stale = 0; gpu_interp_display = 0;
+    run_job(hv_rebuild_part);
+    fx_clear_rect(gpu_hvram, gpu_scale, 0, 0, 1024, 512);
+    gpu_flush();
+}
 typedef struct { u32 id, gen; int fx, fy; float z; } PosE;
 #define PM_SIZE (1 << 15)
 typedef struct {
@@ -695,9 +724,12 @@ static void rec_flip(int dx, int dy) {
         r->gen++;
         for (int i = 0; i < r->n; i++) if (r->p[i].kind == 0) for (int k = 0; k < 3; k++) if (r->p[i].v[k].id) pm_put(r, &r->p[i].v[k]);
     }
-    /* l'image agrandie est toujours dessinée : l'affichage la reprend dès que l'interpolation n'est pas possible
-     * (transfert dans l'image affichée, image sans primitives) ; ne pas la dessiner laissait voir une image périmée */
-    gpu_flush();
+    /* L'image agrandie n'est dessinée que si l'affichage s'en sert : quand il redessine l'image enregistrée (mode fluide,
+     * gpu_interp_display), la dessiner aussi doublait le travail (5 à 6 ms par VBlank en x4). Elle est alors marquée
+     * périmée et le lot oublié ; si l'affichage y revient (interpolation impossible : transfert dans l'image affichée,
+     * image sans primitives), gpu_hv_refresh la refait d'abord depuis la mémoire vidéo d'origine, agrandie telle quelle
+     * (contenu exact du moment), puis les primitives en attente la raffinent. */
+    if (gpu_interp_display && gpu_hvram) { hv_stale = 1; nbatch = 0; } else gpu_flush();
     r_prev = r_last; r_last = r_cur;
     for (int i = 0; i < 3; i++) if (i != r_last && i != r_prev) { r_cur = i; break; }
     recs[r_cur].n = 0; recs[r_cur].ok = 1;
@@ -747,10 +779,27 @@ static DispE *dm_slot(int fx, int fy, int add) {
     return 0;
 }
 
+/* fond de l'image interpolée : l'image d'origine du moment (L->vr), agrandie telle quelle, par bandes de lignes */
+static struct { const Rec *L; int w, h, S; } bg;
+static void bg_part(int t, int N) {
+    const Rec *L = bg.L; int S = bg.S, st = 1024 * S, W = bg.w * S, X0 = (L->dx * S) % st;
+    for (int ny = t; ny < bg.h; ny += N) {
+        const u16 *src = L->vr + (size_t)((L->dy + ny) & 511) * 1024;
+        u16 *o = gpu_ivram + (size_t)(((L->dy + ny) * S) % (512 * S)) * st;
+        int X = X0;
+        for (int k = 0; k < bg.w; k++) { u16 c = src[(L->dx + k) & 1023]; for (int a = 0; a < S; a++) { o[X] = c; if (++X == st) X = 0; } }
+        for (int j = 1; j < S; j++) {               /* les S - 1 lignes suivantes : copie de la première (avec repli) */
+            u16 *d = gpu_ivram + (size_t)(((L->dy + ny) * S + j) % (512 * S)) * st;
+            if (X0 + W <= st) memcpy(d + X0, o + X0, (size_t)W * 2);
+            else { memcpy(d + X0, o + X0, (size_t)(st - X0) * 2); memcpy(d, o, (size_t)(X0 + W - st) * 2); }
+        }
+    }
+}
 /* redessine la dernière image à l'instant alpha (0 : image précédente, 1 : dernière) dans gpu_ivram ;
  * *dx, *dy : coin de l'image affichée */
 int gpu_interp_render(double alpha, int *dx, int *dy) {
     if (r_last < 0) return 0;
+    double pt0 = gpu_perf_on ? gp_now() : 0;
     Rec *L = &recs[r_last], *Pv = r_prev >= 0 ? &recs[r_prev] : 0;
     int S = gpu_scale;
     if (!gpu_ivram || iv_scale != S) {
@@ -861,18 +910,16 @@ int gpu_interp_render(double alpha, int *dx, int *dy) {
         }
         ilist[n++] = q;
     }
+    if (gpu_perf_on) { double t1 = gp_now(); gpu_perf[2] += t1 - pt0; pt0 = t1; }
     /* fond : l'image d'origine (taille réelle, agrandie) de ce moment-là, pour ce que les primitives ne recouvrent pas
      * (image posée directement en mémoire vidéo, écran de chargement) ; puis les primitives, textures de ce moment-là */
     {
         int x0, y0, w, h, is24; gpu_display_rect(&x0, &y0, &w, &h, &is24);
         if (h > 512) h = 512;
-        size_t st = (size_t)1024 * S;
-        for (int j = 0; j < h * S; j++) {
-            const u16 *src = L->vr + (size_t)((L->dy + j / S) & 511) * 1024;
-            u16 *o = gpu_ivram + (size_t)((L->dy * S + j) % (512 * S)) * st;
-            for (int i = 0; i < w * S; i++) { int X = (L->dx * S + i) % (int)st; o[X] = src[(L->dx + i / S) & 1023]; }
-        }
+        bg.L = L; bg.w = w; bg.h = h; bg.S = S;
+        run_job(bg_part);
     }
+    if (gpu_perf_on) { gpu_perf[3] += gp_now() - pt0; gpu_perf[6] += n; }
     tex_src = L->vr;
     render_list(ilist, n, gpu_ivram);
     tex_src = vram_buf;

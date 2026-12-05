@@ -3,11 +3,12 @@
 #include "psx.h"
 #include <stdio.h>
 
-typedef struct { int fullscreen, aspect, smooth, volume, scale, res, subpix, persp, interp, hdtex, hd2d, skip_intro, jauge, music, snow, light, remix_menu, menu_cont; } Settings;   /* aspect : 0 auto, 1 4:3, 2 16:9 ; scale 0..3 = fenêtre ; res 0..3 = rendu x1..x4 ; subpix : sommets précis ; persp : perspective des textures ; interp : images interpolées ; hdtex : textures lissées ; hd2d : textes redessinés ; skip_intro : démarrage à l'écran titre ; jauge : jauge de charge des figures ; music : musiques de l'autre version ; snow : neige poudreuse ; light : éclairage réaliste ; remix_menu : entrée REMIX du menu du jeu visible (0 : cachée, le menu F1 la remplace) ; menu_cont : la musique des menus reprend où elle en était au lieu de repartir du début (cdrom.c) */
+typedef struct { int fullscreen, aspect, smooth, volume, scale, res, subpix, persp, interp, hdtex, hd2d, skip_intro, jauge, music, snow, light, remix_menu, menu_cont, autoq; } Settings;   /* aspect : 0 auto, 1 4:3, 2 16:9 ; scale 0..3 = fenêtre ; res 0..3 = rendu x1..x4 ; subpix : sommets précis ; persp : perspective des textures ; interp : images interpolées ; hdtex : textures lissées ; hd2d : textes redessinés ; skip_intro : démarrage à l'écran titre ; jauge : jauge de charge des figures ; music : musiques de l'autre version ; snow : neige poudreuse ; light : éclairage réaliste ; remix_menu : entrée REMIX du menu du jeu visible (0 : cachée, le menu F1 la remplace) ; menu_cont : la musique des menus reprend où elle en était au lieu de repartir du début (cdrom.c) ; autoq : qualité automatique (main.c : baisse les réglages quand l'image affichée dépasse son budget de temps, les remonte ensuite) */
 extern Settings cfg;
 extern char cfg_music_path[700];      /* disque des musiques de l'autre version (musiques_de= dans le .ini) */
 extern int menu_open, menu_tab, menu_cursor;
 extern int menu_action;           /* demandé depuis le menu (onglet CONFORT) : 1 sauvegarde rapide, 2 la recharger */
+extern char menu_auto_status[120];  /* réglage automatique en cours (main.c), montré en bas du menu ; vide : aucun */
 
 typedef struct { char label[64]; char value[40]; } MenuLine;
 enum { MK_UP, MK_DOWN, MK_LEFT, MK_RIGHT, MK_OK, MK_BACK, MK_TAB_PREV, MK_TAB_NEXT };

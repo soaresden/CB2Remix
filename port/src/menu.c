@@ -9,8 +9,9 @@
 #include <string.h>
 #include <stdlib.h>
 
-Settings cfg = { 0, 0, 0, 10, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1 };
+Settings cfg = { 0, 0, 0, 10, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1 };
 int menu_open, menu_tab, menu_cursor, menu_action;
+char menu_auto_status[120];
 char cfg_music_path[700];
 static int remix;
 
@@ -134,6 +135,7 @@ int menu_lines(MenuLine *out) {
         snprintf(out[n].label, 64, "La recharger (Entrée : maintenant)"); snprintf(out[n++].value, 40, "Maj+F5, F9");
         if (remix) { snprintf(out[n].label, 64, "Entrée REMIX du menu du jeu"); snprintf(out[n++].value, 40, "%s", cfg.remix_menu ? "visible" : "cachée (ce menu la remplace)"); }
         snprintf(out[n].label, 64, "Musique des menus continue"); snprintf(out[n++].value, 40, "%s", cfg.menu_cont ? "oui (reprend où elle en était)" : "non (repart du début)");
+        snprintf(out[n].label, 64, "Qualité automatique (si l'image saccade)"); snprintf(out[n++].value, 40, "%s", cfg.autoq ? "oui" : "non");
     }
     return n;
 }
@@ -170,12 +172,13 @@ int menu_input(int k) {           /* renvoie 1 si un réglage d'affichage a chan
             if (menu_cursor == 1) { cfg.music ^= 1; version_music_apply(); }
             else { cfg.volume += d; if (cfg.volume < 0) cfg.volume = 0; if (cfg.volume > 10) cfg.volume = 10; }
         } else if (menu_tab == NREMIX + 3) regions_menu_toggle(menu_cursor);
-        else switch (menu_cursor) {
+        else switch (menu_cursor + (!remix && menu_cursor >= 4)) {   /* sans Remix, la ligne REMIX (4) n'existe pas */
             case 0: cfg.skip_intro ^= 1; break;
             case 1: cfg.jauge ^= 1; break;
             case 2: case 3: if (k == MK_OK) { menu_action = menu_cursor - 1; menu_open = 0; settings_save(); } break;
-            case 4: if (remix) cfg.remix_menu ^= 1; else cfg.menu_cont ^= 1; break;   /* sans Remix, la ligne REMIX n'existe pas */
+            case 4: cfg.remix_menu ^= 1; break;
             case 5: cfg.menu_cont ^= 1; break;
+            case 6: cfg.autoq ^= 1; changed = 1; break;
         }
         break;
     }
@@ -213,6 +216,7 @@ void settings_load(const char *dir) {
         else if (!strcmp(k, "fonds_realistes")) ciel_cfg = !!v;
         else if (!strcmp(k, "entree_remix_jeu")) cfg.remix_menu = !!v;
         else if (!strcmp(k, "musique_menus_continue")) cfg.menu_cont = !!v;
+        else if (!strcmp(k, "qualite_auto")) cfg.autoq = !!v;
     }
     fclose(f);
 }
@@ -224,7 +228,7 @@ void settings_save(void) {
     fprintf(f, "fonds_realistes=%d\n", ciel_cfg);
     fprintf(f, "neige_poudreuse=%d\neclairage_realiste=%d\n", cfg.snow, cfg.light);
     fprintf(f, "entree_remix_jeu=%d\n", cfg.remix_menu);
-    fprintf(f, "musique_menus_continue=%d\n", cfg.menu_cont);
+    fprintf(f, "musique_menus_continue=%d\nqualite_auto=%d\n", cfg.menu_cont, cfg.autoq);
     regions_ini_save(f);
     fclose(f);
 }
