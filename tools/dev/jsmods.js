@@ -1,5 +1,5 @@
 // JS = Python check, site side (CB2Remix disc.js + patches.js): node tools/dev/jsmods.js > js.out; python3 tools/dev/pymd5.py > py.out; diff
-const SITE = process.env.CB2_SITE || '/home/user/CB2Remix', CHD = process.env.CB2_CHD || '/home/user/work/cb2/pal.chd';
+const SITE = process.env.CB2_SITE || __dirname + '/../../site/remix', CHD = process.env.CB2_CHD || '/home/user/work/cb2/pal.chd';
 const fs = require('fs'), zlib = require('zlib'), Disc = require(SITE + '/disc.js');
 global.window = {}; require(SITE + '/patches.js');
 (async () => {

@@ -1,17 +1,17 @@
 #!/usr/bin/env node
 // Apply skins (.cb2skin.json, made with the web site's Prêt-à-porter) to a Cool Boarders 2 disc, with or without the
 // Remix, and turn an image into a custom board on a memory card. Same code as the site (cb2.js, menu.js, board.js,
-// disc.js are loaded from a checkout of the CB2Remix repository), so the result matches "Créer le jeu modifié".
+// disc.js are loaded from site/remix of this repository), so the result matches "Créer le jeu modifié".
 //
 //   node skins/cb2skins.js jeu.chd --remix --skin a.cb2skin.json --skin b.cb2skin.json -o "CB2 Remix perso.chd"
 //   node skins/cb2skins.js jeu.chd --board planche.png [--board-bottom dessous.png] [--card carte.srm] -o carte.srm
 //
-// Options: --site <dir> (CB2Remix checkout, default ../CB2Remix next to this repo), --style 0-2, --type 0-2
+// Options: --site <dir> (default: site/remix of this repository), --style 0-2, --type 0-2
 'use strict';
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
 
 function args() {
-  const a = process.argv.slice(2), o = { skins: [], site: path.join(__dirname, '..', '..', 'CB2Remix'), style: 0, type: 0 };
+  const a = process.argv.slice(2), o = { skins: [], site: path.join(__dirname, '..', 'site', 'remix'), style: 0, type: 0 };
   for (let i = 0; i < a.length; i++) {
     const k = a[i], v = () => a[++i];
     if (k === '--skin') o.skins.push(v()); else if (k === '--remix') o.remix = true; else if (k === '-o') o.out = v();

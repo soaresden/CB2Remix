@@ -37,5 +37,5 @@ with zipfile.ZipFile(pc, 'w', zipfile.ZIP_DEFLATED) as z:
         '4. Le Remix est ecrit a cote : "Cool Boarders 2 Remix v%s (Europe).chd".\r\n'
         '   Il marche dans DuckStation / RetroArch sur PC et sur Batocera (meme fichier).\r\n'
         '   Pygame est facultatif (pip install pygame) : sans lui, tout se passe dans la console.\r\n'
-        '\r\nSans rien installer : le site https://soaresden.github.io/Cb2Remix/ fait le meme patch dans le navigateur.\r\n') % (ver, ver))
+        '\r\nSans rien installer : le site https://soaresden.github.io/Cb2Remix/remix/ fait le meme patch dans le navigateur.\r\n') % (ver, ver))
 print(pc, os.path.getsize(pc), 'octets')

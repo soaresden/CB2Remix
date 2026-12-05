@@ -1,6 +1,6 @@
 # Cool Boarders 2 Remix
 
-👉 **https://soaresden.github.io/Cb2Remix/**
+👉 **https://soaresden.github.io/Cb2Remix/remix/**
 
 🇬🇧 **English:** a browser tool for **Cool Boarders 2** (PS1, PAL SCES-00992) in three parts: **Patches** installs the Remix hack on your original game, **Ready-to-wear** repaints the riders' outfits with a live 3D preview (in race and in the game menu), and **Workshop** designs your own snowboard and writes it to your memory card. FR / EN switch at the top. No game files are included: everything is read from your own `.chd` / `.bin`, in your browser.
 
