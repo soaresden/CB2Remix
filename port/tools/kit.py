@@ -1,8 +1,8 @@
 """Kit PC : fabrique build/CoolBoarders2_PC_<commit>.zip pour une version GitHub.
 
-Contenu : cb2native.exe (build/, à compiler d'abord avec build.sh) + kit/LANCER.bat, kit/LANCER.ps1, kit/LISEZMOI.txt
+Contenu : cb2native.exe (build/, à compiler d'abord avec build.sh) + kit/RUNME.bat, kit/RUNME.ps1, kit/LISEZMOI.txt
 + VERSION.txt. AUCUNE donnée du jeu : le script refuse tout disque, BIOS, carte mémoire, image ou son.
-Les .bat/.ps1/.txt passent en fins de ligne Windows ; LANCER.ps1 reçoit un BOM UTF-8 (sinon Windows PowerShell 5.1
+Les .bat/.ps1/.txt passent en fins de ligne Windows ; RUNME.ps1 reçoit un BOM UTF-8 (sinon Windows PowerShell 5.1
 le lit en ANSI et casse les accents).
 
     python tools/kit.py            (depuis port/)
@@ -13,7 +13,7 @@ ICI = os.path.dirname(os.path.abspath(__file__))
 PORT = os.path.dirname(ICI)
 EXE = os.path.join(PORT, 'build', 'cb2native.exe')
 KIT = os.path.join(PORT, 'kit')
-TEXTES = ['LANCER.bat', 'LANCER.ps1', 'LISEZMOI.txt']
+TEXTES = ['RUNME.bat', 'RUNME.ps1', 'LISEZMOI.txt']
 INTERDIT = ('.chd', '.cue', '.bin', '.iso', '.img', '.mcd', '.etat', '.png', '.jpg', '.wav', '.mp4', '.str', '.xa')
 
 
