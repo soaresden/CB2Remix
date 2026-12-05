@@ -50,7 +50,7 @@ h1 span{color:var(--acc)}
 #discline .pill{padding:5px 12px;border-radius:999px;font-weight:700;font-size:.88rem;border:1px solid var(--line2)}
 #discline .pill.ok{border-color:rgba(95,211,141,.6);color:var(--ok)} #discline .pill.warn{border-color:rgba(255,122,26,.6);color:var(--acc)}
 /* tabs */
-.tabs{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:8px 0 14px}
+.tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:8px 0 14px}
 #music.show{display:block}
 .usmus{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0 4px}
 .mhead{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
@@ -60,7 +60,7 @@ h1 span{color:var(--acc)}
 .mrow.on{border-color:var(--acc)}
 .mrow .mn,.mrow .md,.mrow .mp{color:var(--mut);font-variant-numeric:tabular-nums;font-size:.9rem}
 .mrow b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:1100px){.tabs{grid-template-columns:repeat(3,minmax(0,1fr))}}@media (max-width:640px){.tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:1100px){.tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}@media (max-width:640px){.tabs{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:560px){.mrow{grid-template-columns:2em minmax(0,1fr) auto;row-gap:6px}.mrow .md,.mrow .mp{grid-column:2}.mrow .mplay{grid-column:3;grid-row:1}.mrow .msave{grid-column:3;grid-row:2}}
 .tab{display:flex;gap:12px;align-items:flex-start;text-align:left;padding:14px 16px;border-radius:16px;border:1px solid var(--line);background:rgba(19,35,57,.85);color:var(--txt);cursor:pointer;font:inherit}
 .tab svg{width:36px;height:36px;flex:none}
@@ -69,6 +69,102 @@ h1 span{color:var(--acc)}
 .tab.on{border-color:var(--acc);background:linear-gradient(180deg,rgba(255,122,26,.14),rgba(19,35,57,.9));box-shadow:0 0 0 1px var(--acc) inset}
 .tab:hover{border-color:var(--ice)}
 .needdisc{display:none;padding:18px;border-radius:14px;border:1px dashed var(--line2);color:var(--mut);text-align:center}
+/* installer: one full screen, one pane per step, ◀ / ▶ at the bottom (wizard.js) */
+body.app{height:100vh;height:100dvh;overflow:hidden;display:flex;flex-direction:column}
+.appbar{display:flex;align-items:center;gap:10px;padding:8px max(14px,env(safe-area-inset-left,0px));background:linear-gradient(180deg,#07101e,#0b1728);border-bottom:1px solid var(--line);z-index:3;flex:none}
+.appbar .sp{flex:1}.appbar .ghost{background:none;border-color:transparent;color:var(--mut);padding:6px 10px}.appbar .ghost:hover{color:var(--snow);border-color:var(--line2)}
+#assistant{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;background:radial-gradient(900px 380px at 85% -10%,rgba(143,211,255,.16),transparent 60%),linear-gradient(180deg,#0b1728,#11284a 120%)}
+#assistant #snow{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
+.panes{position:relative;flex:1;min-height:0;z-index:1}
+.pane{position:absolute;inset:0;display:flex;flex-direction:column;gap:10px;max-width:1440px;margin:0 auto;padding:16px 22px 10px;min-height:0;overflow:hidden}
+.pane.in-r{animation:inR .28s ease}.pane.in-l{animation:inL .28s ease}
+@keyframes inR{from{opacity:0;transform:translateX(40px)}}@keyframes inL{from{opacity:0;transform:translateX(-40px)}}
+@media (prefers-reduced-motion:reduce){.pane.in-r,.pane.in-l{animation:none}}
+.phead{flex:none}.phead h2{margin:0 0 4px;font:400 clamp(1.25rem,2.6vw,1.8rem)/1.1 var(--display);letter-spacing:.02em}.phead p{margin:0;max-width:90ch}
+.wnav{position:relative;z-index:2;flex:none;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:10px;padding:10px max(14px,env(safe-area-inset-left,0px)) max(10px,env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);background:rgba(7,16,30,.85);backdrop-filter:blur(6px)}
+.navb{justify-self:start;padding:10px 16px;border-radius:12px;font:700 .95rem var(--body);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#wNext{justify-self:end;font:400 1rem var(--display);letter-spacing:.03em}
+.navb[hidden]{display:block!important;visibility:hidden}
+.dots{display:flex;gap:8px;margin:0;padding:0;list-style:none}
+.dots button{width:12px;height:12px;padding:0;border-radius:50%;border:0;background:rgba(244,251,255,.22);cursor:pointer}
+.dots button:disabled{cursor:default;opacity:1}.dots li.done button{background:var(--ok)}.dots li.on button{background:var(--acc);width:28px;border-radius:999px}
+.privacy{margin:0;font-size:.86rem;color:var(--ok);flex:none}.privacy::before{content:"🔒 "}
+#drop{flex:none;padding:16px}
+.dcards{flex:1;min-height:0;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));align-content:start;gap:10px;padding:2px}
+.dcard{position:relative;border:1px solid var(--line);border-left:4px solid var(--line2);border-radius:14px;padding:10px 12px;background:rgba(10,22,38,.55);min-width:0}
+.dcard.ok{border-left-color:var(--ok)}.dcard.remix{border-left-color:var(--ice)}.dcard.warn{border-left-color:var(--acc)}.dcard.bad{border-left-color:var(--bad)}.dcard.wait{opacity:.75}
+.dcard .dh{display:flex;gap:8px;align-items:flex-start}.dcard .dh b{flex:1;min-width:0;overflow-wrap:anywhere;font-size:.92rem}
+.dcard .x{padding:0 8px;line-height:1.6;font-size:1rem;background:none;border-color:transparent;color:var(--mut)}.dcard .x:hover{color:var(--bad);border-color:var(--bad)}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 4px}
+.tags span{padding:1px 8px;border-radius:999px;font-size:.76rem;font-weight:700;border:1px solid var(--line2)}.tags .reg{border-color:rgba(143,211,255,.55);color:var(--ice)}
+.dcard .st{margin:0;font-weight:700;font-size:.88rem}.dcard.ok .st{color:var(--ok)}.dcard.remix .st{color:var(--ice)}.dcard.warn .st{color:var(--acc)}.dcard.bad .st{color:var(--bad)}
+.dcard ul{margin:4px 0 0;padding-left:18px;color:var(--mut);font-size:.8rem}.dcard li{margin:1px 0}
+.dcard.pickable{cursor:pointer}.dcard.pickable:hover{border-color:var(--ice)}.dcard.sel{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset}
+.dcard .what{margin:4px 0 0;color:var(--snow);font-size:.84rem}
+.wsumrow{flex:none;display:flex;gap:10px;align-items:center}.wsum{flex:1;margin:0;font-weight:600;font-size:.92rem}
+#log{flex:none;max-height:3em}
+.bigchoice{flex:1;min-height:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-content:center;max-height:440px;margin:auto 0}
+.choice{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:8px;padding:22px 18px;border-radius:20px;border:1px solid var(--line2);background:linear-gradient(180deg,rgba(26,46,74,.95),rgba(19,35,57,.95));color:var(--txt);cursor:pointer;font:inherit;min-height:0}
+.choice svg{width:min(120px,22vw);height:auto;flex:none}
+.choice b{font:400 clamp(1.2rem,2.4vw,1.6rem) var(--display);letter-spacing:.03em;color:var(--snow)}
+.choice span{color:#c9daec;font-size:.95rem;max-width:40ch}
+.choice:hover,.choice:focus-visible{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc) inset,0 12px 30px rgba(255,122,26,.18);outline:none}
+.choice.sel{border-color:var(--acc);box-shadow:0 0 0 2px var(--acc) inset}
+/* mods pane: code + tabs + paged lists */
+#p-mods #patch{flex:1;min-height:0;display:flex;flex-direction:column;gap:8px}
+#p-mods .cfg{flex:none;padding:8px 12px}#p-mods .cfghelp{display:none}#p-mods .presets{margin-top:6px}
+.mtabs{flex:none;display:flex;gap:6px;align-items:center;flex-wrap:wrap}.mtabs .sp{flex:1}
+.mtabs button[data-mt]{border-radius:999px;padding:6px 14px}.mtabs button.on{background:var(--acc);border-color:var(--acc);color:#1a0d02}
+.mtabs .tip{font-size:.8rem}
+.mpanel{flex:1;min-height:0;display:flex;flex-direction:column;gap:6px}
+.paged{flex:1;min-height:0;display:grid;gap:8px;align-content:start;overflow:hidden}
+.pager{flex:none;display:flex;gap:10px;align-items:center;justify-content:center}.pager span{font-weight:700;color:var(--mut);min-width:4em;text-align:center}
+.pager button{padding:4px 14px}
+#modList .mod{grid-template-columns:auto minmax(0,1fr) auto;gap:10px;padding:8px 10px;overflow:hidden;height:100%}
+#modList .mod b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.92rem}
+#modList .mod p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;font-size:.8rem;line-height:1.35;cursor:help}
+#modList .mod img{grid-column:auto;width:84px;max-width:none;height:63px;aspect-ratio:auto}
+#modList .mod img.big{width:min(92vw,640px);height:auto}
+#skinList .skgrp{display:contents}#skinList .skgrp>b{display:flex;align-items:end;padding-bottom:2px}
+#skinList label{height:100%;overflow:hidden;padding:4px 10px}#skinList label span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:.86rem}
+#skinList small{font-size:.76rem}
+.small{font-size:.8rem;margin:0}
+.usmus{flex-direction:column;align-items:flex-start}
+/* result pane */
+.rbody{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:10px}
+.wsumm{list-style:none;margin:0;padding:8px 12px;border:1px solid var(--line);border-radius:14px;background:rgba(10,22,38,.5);display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:2px 18px}
+.wsumm li{display:flex;gap:10px;font-size:.88rem;min-width:0}.wsumm li b{color:var(--ice);flex:none}.wsumm li span{overflow-wrap:anywhere}
+#wMake .go{margin-top:0;padding:13px}#patchStatus{margin-top:6px;font-size:.9rem}
+.guide{padding:12px 16px;border:1px solid var(--line2);border-radius:14px;background:rgba(10,22,38,.55)}
+.guide h3{margin:0 0 8px;font:400 1.05rem var(--display);letter-spacing:.03em}
+.guide p{margin:0 0 8px}
+.guide ol,.guide ul{margin:0;padding-left:22px}.guide li{margin:5px 0;color:#d6e4f2}
+.guide code{font:600 .88em ui-monospace,Consolas,monospace;color:var(--snow);background:rgba(244,251,255,.07);padding:1px 5px;border-radius:5px}
+.guide .kit{display:inline-block;margin:2px 0 10px}
+.guide ul.notes{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}.guide ul.notes li{font-size:.84rem;color:var(--mut);margin:3px 0}
+.guide .big{font-size:1.1rem;color:var(--snow);margin:0 0 14px}
+/* everything else (news, tools) in a full-screen sheet over the installer */
+.extra{position:fixed;inset:0;z-index:10;overflow:auto;background:var(--bg)}
+.xclose{position:fixed;top:10px;right:14px;z-index:12;width:42px;height:42px;border-radius:50%;font-size:1.4rem;line-height:1;padding:0;background:rgba(10,22,38,.85)}
+.extra .hero{padding-top:30px}
+#more .tabs{margin-top:14px}
+#more .panel-ws.show{margin:0 0 10px}   /* not the showcase's .show (same class name) */
+@media (max-width:900px){#modList .mod img{display:none}#modList .mod{grid-template-columns:auto minmax(0,1fr)}}
+@media (max-width:640px){
+  .appbar .ghost{padding:6px 6px;font-size:12px}.logo{font-size:15px}
+  .pane{padding:12px 12px 8px;gap:8px}
+  .bigchoice{grid-template-columns:minmax(0,1fr);gap:10px;max-height:none}
+  .choice{padding:12px;gap:4px;flex-direction:row;text-align:left;justify-content:flex-start}
+  .choice svg{width:72px}.choice b{font-size:1.15rem}.choice span{font-size:.85rem}
+  .choice>b,.choice>span{display:block}.choice{display:grid;grid-template-columns:72px minmax(0,1fr);grid-template-rows:auto auto;column-gap:12px;align-items:center}
+  .choice svg{grid-row:span 2}
+  #drop{padding:10px}.dcards{grid-template-columns:minmax(0,1fr)}
+  .navb{padding:9px 8px;font-size:.82rem}#wNext{font-size:.82rem;letter-spacing:0}.wnav{gap:6px;padding-left:8px;padding-right:8px}
+  .dots{gap:5px}.dots button{width:9px;height:9px}.dots li.on button{width:18px}
+  .mtabs .tip{display:none}#p-mods .cfgrow input,#p-mods #cfgLoad,#p-mods #cfgLink{display:none}
+  .wsumm{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-height:620px){.phead p{display:none}.privacy{display:none}}
 /* patch panel */
 #patch .feat{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .cfg{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:rgba(10,22,38,.4)}
@@ -119,7 +215,7 @@ button.pri,label.btn.pri{background:var(--acc);border-color:var(--acc);color:#1a
 button:disabled{opacity:.45;cursor:default}
 .mut{color:var(--mut)}
 .panel-ws{display:none}
-#work.show{display:grid}#patch.show{display:block}#prog.show{display:block}
+#work.show{display:grid}#prog.show{display:block}
 #work{grid-template-columns:230px minmax(280px,1fr) minmax(300px,420px);gap:14px;height:min(860px,calc(100vh - 40px))}
 #boards.show{display:block}
 .col{background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:auto;min-height:0}
@@ -210,106 +306,86 @@ select{background:var(--panel2);color:var(--txt);border:1px solid var(--line2);b
 .tv .slides img:nth-child(4){animation-delay:12s}.tv .slides img:nth-child(5){animation-delay:16s}.tv .slides img:nth-child(6){animation-delay:20s}
 @keyframes slide{0%{opacity:0}3%{opacity:1}16.6%{opacity:1}20%{opacity:0}100%{opacity:0}}
 @media (prefers-reduced-motion:reduce){.tv .slides img{animation:none}.tv .slides img:first-child{opacity:1}}
+/* the costume and board editors, each in its pane (app.js); PSX / PC bits */
+.pane>.phead{display:block;margin:0}
+#assistant[data-target=pc] .psxonly,#assistant:not([data-target=pc]) .pconly{display:none!important}
+#p-costumes #work{display:grid;flex:1;min-height:0;height:auto;grid-template-columns:190px minmax(240px,1fr) minmax(300px,400px);gap:10px}
+#p-costumes #view canvas{min-height:0}
+#p-costumes #edit .row{padding:6px 8px}
+#p-costumes .pconly.row{align-items:center}
+#p-boards #boards{display:block;flex:1;min-height:0}
+#p-boards #bwork{height:100%;grid-template-columns:270px minmax(0,1fr);gap:10px}
+#p-boards #bwork>.col{overflow:auto}
+#p-boards .faces{gap:10px;padding:10px}
+#bName{width:100%;margin-top:4px;padding:6px 8px;border-radius:8px;border:1px solid var(--line2);background:rgba(10,22,38,.6);color:var(--txt);font:inherit}
+@media (max-width:960px){
+  #p-costumes,#p-boards{overflow:auto}
+  #p-costumes #work{flex:none;grid-template-columns:minmax(0,1fr)}#p-costumes #riders{max-height:180px}#p-costumes #view canvas{height:300px;flex:none}
+  #p-boards #boards{flex:none}#p-boards #bwork{height:auto;grid-template-columns:minmax(0,1fr)}
+}
 </style>
 </head>
-<body>
-<div class="hero">
+<body class="app">
+<header class="appbar">
+  <div class="logo">CB2 <b>Remix</b></div><span class="sp"></span>
+  <button type="button" class="ghost" data-open="news" data-i18n="barNews"></button>
+  <button type="button" class="ghost" data-open="more" data-i18n="barTools"></button>
+  <div class="lang"><button data-lang="fr">FR</button><button data-lang="en">EN</button></div>
+</header>
+<main id="assistant">
   <canvas id="snow" aria-hidden="true"></canvas>
-  <div class="wrap">
-    <div class="topbar"><div class="logo">CB2 <b>Remix</b></div><div class="sp"></div><div class="lang"><button data-lang="fr">FR</button><button data-lang="en">EN</button></div></div>
-    <div class="hero-in">
-      <div>
-        <p class="kicker">Cool Boarders 2 · PlayStation · PAL SCES-00992</p>
-        <h1>Cool Boarders 2 <span>Remix</span></h1>
-        <p class="lead" data-i18n="heroLead"></p>
-        <ul class="chips"><li data-i18n="chip1"></li><li data-i18n="chip2"></li><li data-i18n="chip3"></li></ul>
-        <p class="hero-cta"><a class="cta" href="#open" data-i18n="ctaPatch"></a><a class="cta ghost" href="#news" data-i18n="ctaNews"></a></p>
+  <div class="panes" id="panes">
+    <section class="pane" id="p-want" data-step="want">
+      <div class="phead"><h2 data-i18n="qWantTitle"></h2><p class="mut" data-i18n="qWantText"></p></div>
+      <div class="bigchoice">
+        <button type="button" class="choice" data-want="orig"><svg viewBox="0 0 64 48" aria-hidden="true"><rect x="12" y="4" width="40" height="40" rx="4" fill="#1a2e4a" stroke="#8fd3ff" stroke-width="2"/><circle cx="32" cy="24" r="13" fill="#c9d3de"/><circle cx="32" cy="24" r="4" fill="#1a2e4a"/><path d="M22 18a12 12 0 0 1 8-6" stroke="#fff" stroke-width="2" fill="none" opacity=".7"/></svg><b data-i18n="wantOrig"></b><span data-i18n="wantOrigSub"></span></button>
+        <button type="button" class="choice" data-want="remix"><svg viewBox="0 0 64 48" aria-hidden="true"><path d="M6 42 24 12l10 16 6-9 18 23z" fill="#ff7a1a"/><path d="M24 12l-5 8 5-2 4 4z" fill="#f4fbff"/><path d="M48 6l2 5 5 1-4 3 1 5-4-3-4 3 1-5-4-3 5-1z" fill="#ffd25e"/></svg><b data-i18n="wantRemix"></b><span data-i18n="wantRemixSub"></span></button>
       </div>
-      <figure class="tv" style="margin:0"><div class="slides"><img src="screens/feat_title.png" alt="" width="320" height="240"><img src="screens/feat_boost.png" alt="" width="320" height="240"><img src="screens/mod_crew.png" alt="" width="320" height="240"><img src="screens/mod_radar.png" alt="" width="320" height="240"><img src="screens/feat_menu.png" alt="" width="320" height="240"><img src="screens/mod_riders.png" alt="" width="320" height="240"></div><figcaption data-i18n="heroCap"></figcaption></figure>
-    </div>
-  </div>
-  <svg class="mountains" viewBox="0 0 1440 170" preserveAspectRatio="none" aria-hidden="true">
-    <path fill="#2a4f7d" d="M0 120 140 46 250 104 380 22 520 110 650 54 760 98 900 16 1050 104 1180 52 1300 96 1440 40V170H0Z"/>
-    <path fill="#f4fbff" d="M380 22 352 46 372 42 392 54 410 40ZM900 16 868 44 892 38 912 52 930 36ZM140 46 120 62 140 58 156 66Z" opacity=".9"/>
-    <path fill="#0f223b" d="M0 150 180 92 300 132 460 70 610 140 760 84 900 140 1080 78 1230 136 1440 90V170H0Z"/>
-    <path fill="#0b1728" d="M0 170V158C220 140 420 168 720 150S1180 140 1440 160V170Z"/>
-  </svg>
-</div>
-<main class="wrap">
-  <section class="show" id="news">
-    <h2 class="show-h" data-i18n-html="showTitle"></h2>
-    <p class="show-lead" data-i18n="showLead"></p>
-    <article class="fr" id="f-boost"><figure class="scr"><span class="badge" data-i18n="badgeNew"></span><img src="screens/feat_boost.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>01</span><b data-i18n="fk_boost"></b></p><h3 data-i18n="ft_boost"></h3><p class="fp" data-i18n="fp_boost"></p><p class="fd" data-i18n="fd_boost"></p><p class="keys"><kbd>R2</kbd><kbd>L1 / R1 / ▢ / ○ / △</kbd></p></div></article>
-    <article class="fr rev" id="f-crew"><figure class="scr"><span class="badge" data-i18n="badgeNew"></span><img src="screens/mod_crew.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>02</span><b data-i18n="fk_crew"></b></p><h3 data-i18n="ft_crew"></h3><p class="fp" data-i18n="fp_crew"></p><p class="fd" data-i18n="fd_crew"></p></div></article>
-    <article class="fr" id="f-park"><figure class="scr"><span class="badge" data-i18n="badgeNew"></span><img src="screens/feat_park.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>03</span><b data-i18n="fk_park"></b></p><h3 data-i18n="ft_park"></h3><p class="fp" data-i18n="fp_park"></p><p class="fd" data-i18n="fd_park"></p><p class="keys"><kbd>L1 + R1</kbd></p></div></article>
-    <article class="fr rev" id="f-riders"><figure class="scr"><img src="screens/feat_snowman.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>04</span><b data-i18n="fk_riders"></b></p><h3 data-i18n="ft_riders"></h3><p class="fp" data-i18n="fp_riders"></p><p class="fd" data-i18n="fd_riders"></p></div></article>
-    <article class="fr" id="f-radar"><figure class="scr"><img src="screens/mod_radar.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>05</span><b data-i18n="fk_radar"></b></p><h3 data-i18n="ft_radar"></h3><p class="fp" data-i18n="fp_radar"></p><p class="fd" data-i18n="fd_radar"></p></div></article>
-    <article class="fr rev" id="f-falls"><figure class="scr"><img src="screens/feat_falls.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>06</span><b data-i18n="fk_falls"></b></p><h3 data-i18n="ft_falls"></h3><p class="fp" data-i18n="fp_falls"></p><p class="fd" data-i18n="fd_falls"></p></div></article>
-    <article class="fr" id="f-ramming"><figure class="scr"><img src="screens/feat_ram.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>07</span><b data-i18n="fk_ramming"></b></p><h3 data-i18n="ft_ramming"></h3><p class="fp" data-i18n="fp_ramming"></p><p class="fd" data-i18n="fd_ramming"></p></div></article>
-    <article class="fr rev" id="f-remix"><figure class="scr"><span class="badge" data-i18n="badgeNew"></span><img src="screens/mod_options.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>08</span><b data-i18n="fk_remix"></b></p><h3 data-i18n="ft_remix"></h3><p class="fp" data-i18n="fp_remix"></p><p class="fd" data-i18n="fd_remix"></p><p class="keys"><kbd>X</kbd><kbd>← →</kbd><kbd>△</kbd></p></div></article>
-    <article class="fr" id="f-ws"><figure class="scr"><img src="screens/feat_ws.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>09</span><b data-i18n="fk_ws"></b></p><h3 data-i18n="ft_ws"></h3><p class="fp" data-i18n="fp_ws"></p><p class="fd" data-i18n="fd_ws"></p></div></article>
-    <article class="fr rev" id="f-rear"><figure class="scr"><img src="screens/feat_rear.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>10</span><b data-i18n="fk_rear"></b></p><h3 data-i18n="ft_rear"></h3><p class="fp" data-i18n="fp_rear"></p><p class="fd" data-i18n="fd_rear"></p><p class="keys"><kbd>O</kbd></p></div></article>
-    <article class="fr" id="f-air"><figure class="scr"><img src="screens/feat_air.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>11</span><b data-i18n="fk_air"></b></p><h3 data-i18n="ft_air"></h3><p class="fp" data-i18n="fp_air"></p><p class="fd" data-i18n="fd_air"></p><p class="keys"><kbd>← →</kbd></p></div></article>
-    <article class="fr rev" id="f-hplive"><figure class="scr"><img src="screens/mod_hplive.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>12</span><b data-i18n="fk_hplive"></b></p><h3 data-i18n="ft_hplive"></h3><p class="fp" data-i18n="fp_hplive"></p><p class="fd" data-i18n="fd_hplive"></p></div></article>
-    <article class="fr" id="f-bam"><figure class="scr"><img src="screens/feat_bam.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>13</span><b data-i18n="fk_bam"></b></p><h3 data-i18n="ft_bam"></h3><p class="fp" data-i18n="fp_bam"></p><p class="fd" data-i18n="fd_bam"></p></div></article>
-    <article class="fr rev" id="f-outfits"><figure class="scr"><img src="screens/mod_outfits.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>14</span><b data-i18n="fk_outfits"></b></p><h3 data-i18n="ft_outfits"></h3><p class="fp" data-i18n="fp_outfits"></p><p class="fd" data-i18n="fd_outfits"></p></div></article>
-    <article class="fr" id="f-max"><figure class="scr"><img src="screens/mod_max.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>15</span><b data-i18n="fk_max"></b></p><h3 data-i18n="ft_max"></h3><p class="fp" data-i18n="fp_max"></p><p class="fd" data-i18n="fd_max"></p></div></article>
-    <article class="fr rev" id="f-hardmirror"><figure class="scr"><img src="screens/mod_hardmirror.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>16</span><b data-i18n="fk_hardmirror"></b></p><h3 data-i18n="ft_hardmirror"></h3><p class="fp" data-i18n="fp_hardmirror"></p><p class="fd" data-i18n="fd_hardmirror"></p><p class="keys"><kbd>L1 + R1 + X</kbd></p></div></article>
-    <article class="fr" id="f-news"><figure class="scr"><img src="screens/mod_news.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>17</span><b data-i18n="fk_news"></b></p><h3 data-i18n="ft_news"></h3><p class="fp" data-i18n="fp_news"></p><p class="fd" data-i18n="fd_news"></p></div></article>
-    <article class="fr rev" id="f-progress"><figure class="scr"><img src="screens/mod_progress.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>18</span><b data-i18n="fk_progress"></b></p><h3 data-i18n="ft_progress"></h3><p class="fp" data-i18n="fp_progress"></p><p class="fd" data-i18n="fd_progress"></p><p class="keys"><kbd>PROGRESS</kbd></p></div></article>
-    <article class="fr" id="f-skipq"><figure class="scr"><img src="screens/mod_skipq.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>19</span><b data-i18n="fk_skipq"></b></p><h3 data-i18n="ft_skipq"></h3><p class="fp" data-i18n="fp_skipq"></p><p class="fd" data-i18n="fd_skipq"></p><p class="keys"><kbd>SELECT</kbd></p></div></article>
-    <article class="fr rev" id="f-unlock"><figure class="scr"><img src="screens/mod_unlock.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>20</span><b data-i18n="fk_unlock"></b></p><h3 data-i18n="ft_unlock"></h3><p class="fp" data-i18n="fp_unlock"></p><p class="fd" data-i18n="fd_unlock"></p></div></article>
-    <p class="show-cta"><a class="cta" href="#open" data-i18n="showCta"></a></p>
-  </section>
-  <section class="step" id="open">
-    <h2><span class="num">1</span><span data-i18n="openTitle"></span></h2>
-    <p class="mut" data-i18n-html="openText"></p>
-    <label id="drop"><b data-i18n-html="drop"></b><span class="mut" data-i18n="dropSmall"></span><input id="file" type="file" accept=".chd,.bin,.img,.iso" hidden></label>
-    <div id="discline"><span class="pill" id="discname"></span><span class="pill" id="discstate"></span><label class="btn"><span data-i18n="otherDisc"></span><input id="file2" type="file" accept=".chd,.bin,.img,.iso" hidden></label></div>
-    <div id="log"></div>
-  </section>
-  <section class="step">
-    <h2><span class="num">2</span><span data-i18n="chooseTitle"></span></h2>
-    <div class="tabs" role="tablist">
-      <button class="tab on" data-tab="patch" role="tab"><svg viewBox="0 0 36 36"><path d="M8 32V5" stroke="#eef6ff" stroke-width="2.5" stroke-linecap="round"/><path d="M9 6h18l-4 6 4 6H9z" fill="#ff7a1a"/></svg><div><b data-i18n="tabPatch"></b><span data-i18n="tabPatchSub"></span></div></button>
-      <button class="tab" data-tab="skins" role="tab"><svg viewBox="0 0 36 36"><path d="M12 5 6 9l-3 9 5 2 2-5v16h16V15l2 5 5-2-3-9-6-4c-1 3-3 4-6 4s-5-1-6-4z" fill="#8fd3ff"/></svg><div><b data-i18n="tabSkins"></b><span data-i18n="tabSkinsSub"></span></div></button>
-      <button class="tab" data-tab="boards" role="tab"><svg viewBox="0 0 36 36"><rect x="4" y="13" width="28" height="10" rx="5" fill="#ff7a1a"/><path d="M10 15v6M26 15v6" stroke="#0b1728" stroke-width="2"/></svg><div><b data-i18n="tabBoards"></b><span data-i18n="tabBoardsSub"></span></div></button>
-      <button class="tab" data-tab="music" role="tab"><svg viewBox="0 0 36 36"><path d="M14 26V8l16-3v18" fill="none" stroke="#8fd3ff" stroke-width="2.5" stroke-linejoin="round"/><circle cx="10" cy="26" r="4.5" fill="#ff7a1a"/><circle cx="26" cy="23" r="4.5" fill="#ff7a1a"/></svg><div><b data-i18n="tabMusic"></b><span data-i18n="tabMusicSub"></span></div></button>
-      <button class="tab" data-tab="prog" role="tab"><svg viewBox="0 0 36 36"><path d="M10 6h16v6a8 8 0 0 1-16 0z" fill="#ffd25e"/><path d="M10 8H5c0 5 2 7 6 7M26 8h5c0 5-2 7-6 7" fill="none" stroke="#ffd25e" stroke-width="2"/><path d="M15 20h6v5h-6zM11 30h14" stroke="#8fd3ff" stroke-width="3" stroke-linecap="round"/></svg><div><b data-i18n="tabProg"></b><span data-i18n="tabProgSub"></span></div></button>
-    </div>
-    <p class="needdisc" id="needdisc" data-i18n="needDisc"></p>
-    <section id="music" class="panel-ws">
-      <div class="mhead"><label class="mut"><span data-i18n="mFormat"></span> <select id="mFmt"><option value="mp3-320">MP3 320 kb/s</option><option value="mp3-192">MP3 192 kb/s</option><option value="mp3-128">MP3 128 kb/s</option><option value="wav" data-i18n="mWav"></option></select></label><button id="mAll" class="pri" data-i18n="mAll"></button><span id="mStatus" class="mut" aria-live="polite"></span></div>
-      <audio id="mAudio" controls hidden></audio>
-      <div id="mList"></div>
-      <p class="mut" style="font-size:12px" data-i18n="mNote"></p>
     </section>
-    <section id="prog" class="panel-ws">
-      <h3 class="ph" id="progTitle"></h3>
-      <p id="progLead"></p>
-      <label class="btn pri"><span id="progPickTxt"></span><input type="file" id="progFile" accept=".srm,.mcr,.mcd,.mc,.mem,.gme,.vmp,.mcs,.psx,.ps1,.psv,.bin,.sav" hidden></label>
-      <p class="mut" id="progWhere"></p>
-      <div id="progOut"></div>
+    <section class="pane" id="p-target" data-step="target" hidden>
+      <div class="phead"><h2 data-i18n="w2Title"></h2><p class="mut" data-i18n="w2Text"></p></div>
+      <div class="bigchoice">
+        <button type="button" class="choice" data-target="psx"><svg viewBox="0 0 64 48" aria-hidden="true"><rect x="6" y="10" width="52" height="30" rx="5" fill="#c9d3de"/><rect x="6" y="10" width="52" height="30" rx="5" fill="none" stroke="#8fa1b5" stroke-width="1.5"/><circle cx="22" cy="25" r="9" fill="#9aa8b8"/><circle cx="22" cy="25" r="3" fill="#c9d3de"/><rect x="36" y="16" width="16" height="3" rx="1.5" fill="#8fa1b5"/><rect x="36" y="22" width="16" height="3" rx="1.5" fill="#8fa1b5"/><circle cx="40" cy="33" r="2" fill="#ff7a1a"/><circle cx="47" cy="33" r="2" fill="#5fd38d"/></svg><b data-i18n="w2Psx"></b><span data-i18n="w2PsxSub"></span></button>
+        <button type="button" class="choice" data-target="pc"><svg viewBox="0 0 64 48" aria-hidden="true"><rect x="6" y="6" width="52" height="32" rx="4" fill="#132339" stroke="#8fd3ff" stroke-width="2"/><path d="M14 30 24 16l6 8 4-5 8 11z" fill="#ff7a1a"/><path d="M24 16l-2.5 3.5 2.5-1 2 2z" fill="#f4fbff"/><rect x="26" y="38" width="12" height="4" fill="#8fd3ff"/><rect x="18" y="42" width="28" height="3" rx="1.5" fill="#8fd3ff"/></svg><b data-i18n="w2Pc"></b><span data-i18n="w2PcSub"></span></button>
+      </div>
     </section>
-    <section id="patch" class="panel-ws">
+    <section class="pane" id="p-discs" data-step="discs" hidden>
+      <div class="phead"><h2 data-i18n="w1Title"></h2><p class="mut" id="w1Text"></p></div>
+      <label id="drop"><b data-i18n-html="drop"></b><span class="mut" data-i18n="dropSmall"></span><input id="file" type="file" multiple accept=".chd,.bin,.img,.iso,.cue" hidden></label>
+      <p class="privacy" data-i18n="wPrivacy"></p>
+      <div class="dcards" id="dcards" role="radiogroup"></div>
+      <div class="wsumrow"><p class="wsum" id="w1Sum" aria-live="polite"></p><button type="button" id="w1Clear" data-i18n="wClear" hidden></button></div>
+      <div id="log"></div>
+    </section>
+    <section class="pane" id="p-mods" data-step="mods" hidden>
+      <div class="phead"><h2 data-i18n="w3Title"></h2><p class="mut" id="w3Base"></p></div>
+      <section id="patch">
       <div class="cfg">
         <div class="cfgrow"><span class="cfglbl" data-i18n="cfgCode"></span><output id="cfgOut"></output><button id="cfgCopy" data-i18n="cfgCopy"></button><button id="cfgLink" data-i18n="cfgLink"></button>
           <span class="sp"></span><input id="cfgIn" type="text" spellcheck="false" autocomplete="off" data-i18n-ph="cfgPaste"><button id="cfgLoad" data-i18n="cfgLoad"></button></div>
         <p class="mut cfghelp"><span data-i18n="cfgHelp"></span> <span id="cfgMsg"></span></p>
         <div class="presets"><button data-preset="all" data-i18n="preAll"></button><button data-preset="earn" data-i18n="preEarn" data-i18n-title="preEarnTip"></button><button data-preset="none" data-i18n="preNone"></button><span id="cfgSum" class="mut"></span></div>
       </div>
-      <h3 class="ph" data-i18n="grpMods"></h3>
-      <div class="mods" id="modList"></div>
-      <p class="mut" id="usNote" hidden></p>
-      <h3 class="ph" data-i18n="grpMusic"></h3>
-      <div class="usmus"><label class="chk"><input type="radio" name="mus" id="musEU" checked> <span data-i18n="musEU"></span></label><label class="chk"><input type="radio" name="mus" id="usMus"> <span data-i18n="musUS"></span></label><label class="btn" id="usPick" hidden><span data-i18n="usPick"></span><input type="file" id="usFile" accept=".chd" hidden></label><span id="usInfo" class="mut"></span></div>
-      <h3 class="ph" data-i18n="grpSkins"></h3>
-      <div class="skinpick" id="skinList"></div>
-      <p class="mut" data-i18n="skinsNote"></p>
-      <button class="go" id="patchGo" disabled data-i18n="patchGoMods"></button>
-      <div id="patchStatus"></div>
+        <div class="mtabs" role="tablist"><button type="button" data-mt="mods" class="on" data-i18n="mtMods"></button><button type="button" data-mt="music" data-i18n="mtMusic"></button><button type="button" data-mt="skins" data-i18n="mtSkins"></button><span class="sp"></span><span class="mut tip" data-i18n="wMoreTip"></span></div>
+        <div class="mpanel" data-mt="mods">
+          <div class="mods paged" id="modList"></div>
+          <p class="mut" id="usNote" hidden></p>
+          <div class="pager" id="modPager"><button type="button" class="pp">◀</button><span></span><button type="button" class="pn">▶</button></div>
+        </div>
+        <div class="mpanel" data-mt="music" hidden>
+      <div class="usmus"><label class="chk"><input type="radio" name="mus" id="musEU" checked> <span data-i18n="musEU"></span></label><label class="chk"><input type="radio" name="mus" id="usMus"> <span data-i18n="musUS"></span></label></div>
+      <p class="mut" id="wMusNote"></p>
+        </div>
+        <div class="mpanel" data-mt="skins" hidden>
+          <div class="skinpick paged" id="skinList"></div>
+          <div class="pager" id="skinPager"><button type="button" class="pp">◀</button><span></span><button type="button" class="pn">▶</button></div>
+          <p class="mut small" data-i18n="skinsNote"></p>
+        </div>
+      </section>
     </section>
-  <section id="work" class="panel-ws">
+    <section class="pane" id="p-costumes" data-step="costumes" hidden>
+      <div class="phead"><h2 data-i18n="cosTitle"></h2><p class="mut" id="cosText"></p></div>
+  <section id="work">
     <div class="col" id="riders"></div>
     <div class="col" id="view">
       <div id="title"></div>
@@ -350,20 +426,27 @@ select{background:var(--panel2);color:var(--txt);border:1px solid var(--line2);b
         <label class="btn"><span data-i18n="loadSkin"></span><input id="loadSkin" type="file" accept=".json,.cb2skin" hidden></label>
         <button id="gallery" data-i18n="gallery">Galerie</button>
       </div>
+      <div class="row pconly"><button id="skinPC" class="pri" data-i18n="pcDl"></button><span class="mut small" data-i18n="pcSkinWhere"></span>
+      </div>
     </div>
   </section>
-  <section id="boards" class="panel-ws">
+    </section>
+    <section class="pane" id="p-boards" data-step="boards" hidden>
+      <div class="phead"><h2 data-i18n="brdTitle"></h2><p class="mut" id="brdText"></p></div>
+  <section id="boards">
     <div id="bwork">
       <div class="col bpanel">
-        <h3 data-i18n="mcTitle">Carte mémoire</h3>
+        <div class="psxonly"><h3 data-i18n="mcTitle">Carte mémoire</h3>
         <p class="mut" style="margin:0 0 8px" data-i18n-html="mcText"></p>
         <div class="rowb"><label class="btn"><span data-i18n="mcOpen"></span><input id="mcFile" type="file" accept=".srm,.mcd,.mcr" hidden></label><button id="mcNew" data-i18n="mcNew">Carte vierge</button></div>
-        <p id="mcInfo" class="mut"></p>
+        <p id="mcInfo" class="mut"></p></div>
         <h3 data-i18n="board">Planche</h3>
         <label class="mut">Style <select id="bStyle"><option value="0">Free Style</option><option value="1">All-Around</option><option value="2">Alpine</option></select></label>
         <label class="mut">Type <select id="bType"><option value="0">Type-1</option><option value="1">Type-2</option><option value="2">Type-3</option></select></label>
         <p class="mut" style="font-size:12px" data-i18n="boardHelp"></p>
-        <div class="rowb"><button id="bSave" class="pri" disabled data-i18n="bSave">Écrire dans la carte et télécharger</button></div>
+        <div class="rowb psxonly"><button id="bSave" class="pri" disabled data-i18n="bSave">Écrire dans la carte et télécharger</button></div>
+        <div class="pconly"><label class="mut"><span data-i18n="bName"></span> <input type="text" id="bName" maxlength="40" spellcheck="false"></label>
+          <div class="rowb"><button id="bPC" class="pri" data-i18n="pcDl"></button></div><p class="mut small" data-i18n="pcBoardWhere"></p><p class="mut small" id="bPCInfo"></p></div>
       </div>
       <div class="col">
         <div id="btools">
@@ -400,9 +483,96 @@ select{background:var(--panel2);color:var(--txt);border:1px solid var(--line2);b
       </div>
     </div>
   </section>
+    </section>
+    <section class="pane" id="p-result" data-step="result" hidden>
+      <div class="phead"><h2 id="w4Title"></h2></div>
+      <div class="rbody">
+        <ul class="wsumm" id="wSummary"></ul>
+        <div id="wMake"><button class="go" id="patchGo" disabled data-i18n="patchGoMods"></button><div id="patchStatus"></div></div>
+        <div id="wAfter"></div>
+      </div>
+    </section>
+  </div>
+  <nav class="wnav" aria-label="steps">
+    <button type="button" id="wPrev" class="navb"></button>
+    <ol class="dots" id="dots"></ol>
+    <button type="button" id="wNext" class="navb pri"></button>
+  </nav>
+</main>
+<div id="extra" class="extra" hidden>
+  <button type="button" class="xclose" id="xclose" data-i18n-title="close" aria-label="×">×</button>
+<div class="hero">
+  <div class="wrap">
+    <div class="hero-in">
+      <div>
+        <p class="kicker">Cool Boarders 2 · PlayStation · PAL SCES-00992</p>
+        <h1>Cool Boarders 2 <span>Remix</span></h1>
+        <p class="lead" data-i18n="heroLead"></p>
+        <ul class="chips"><li data-i18n="chip1"></li><li data-i18n="chip2"></li><li data-i18n="chip3"></li></ul>
+        <p class="hero-cta"><a class="cta" href="#assistant" data-i18n="ctaPatch"></a><a class="cta ghost" href="#news" data-i18n="ctaNews"></a></p>
+      </div>
+      <figure class="tv" style="margin:0"><div class="slides"><img src="screens/feat_title.png" alt="" width="320" height="240"><img src="screens/feat_boost.png" alt="" width="320" height="240"><img src="screens/mod_crew.png" alt="" width="320" height="240"><img src="screens/mod_radar.png" alt="" width="320" height="240"><img src="screens/feat_menu.png" alt="" width="320" height="240"><img src="screens/mod_riders.png" alt="" width="320" height="240"></div><figcaption data-i18n="heroCap"></figcaption></figure>
+    </div>
+  </div>
+  <svg class="mountains" viewBox="0 0 1440 170" preserveAspectRatio="none" aria-hidden="true">
+    <path fill="#2a4f7d" d="M0 120 140 46 250 104 380 22 520 110 650 54 760 98 900 16 1050 104 1180 52 1300 96 1440 40V170H0Z"/>
+    <path fill="#f4fbff" d="M380 22 352 46 372 42 392 54 410 40ZM900 16 868 44 892 38 912 52 930 36ZM140 46 120 62 140 58 156 66Z" opacity=".9"/>
+    <path fill="#0f223b" d="M0 150 180 92 300 132 460 70 610 140 760 84 900 140 1080 78 1230 136 1440 90V170H0Z"/>
+    <path fill="#0b1728" d="M0 170V158C220 140 420 168 720 150S1180 140 1440 160V170Z"/>
+  </svg>
+</div>
+<div class="wrap">
+  <section class="show" id="news">
+    <h2 class="show-h" data-i18n-html="showTitle"></h2>
+    <p class="show-lead" data-i18n="showLead"></p>
+    <article class="fr" id="f-boost"><figure class="scr"><span class="badge" data-i18n="badgeNew"></span><img src="screens/feat_boost.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>01</span><b data-i18n="fk_boost"></b></p><h3 data-i18n="ft_boost"></h3><p class="fp" data-i18n="fp_boost"></p><p class="fd" data-i18n="fd_boost"></p><p class="keys"><kbd>R2</kbd><kbd>L1 / R1 / ▢ / ○ / △</kbd></p></div></article>
+    <article class="fr rev" id="f-crew"><figure class="scr"><span class="badge" data-i18n="badgeNew"></span><img src="screens/mod_crew.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>02</span><b data-i18n="fk_crew"></b></p><h3 data-i18n="ft_crew"></h3><p class="fp" data-i18n="fp_crew"></p><p class="fd" data-i18n="fd_crew"></p></div></article>
+    <article class="fr" id="f-park"><figure class="scr"><span class="badge" data-i18n="badgeNew"></span><img src="screens/feat_park.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>03</span><b data-i18n="fk_park"></b></p><h3 data-i18n="ft_park"></h3><p class="fp" data-i18n="fp_park"></p><p class="fd" data-i18n="fd_park"></p><p class="keys"><kbd>L1 + R1</kbd></p></div></article>
+    <article class="fr rev" id="f-riders"><figure class="scr"><img src="screens/feat_snowman.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>04</span><b data-i18n="fk_riders"></b></p><h3 data-i18n="ft_riders"></h3><p class="fp" data-i18n="fp_riders"></p><p class="fd" data-i18n="fd_riders"></p></div></article>
+    <article class="fr" id="f-radar"><figure class="scr"><img src="screens/mod_radar.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>05</span><b data-i18n="fk_radar"></b></p><h3 data-i18n="ft_radar"></h3><p class="fp" data-i18n="fp_radar"></p><p class="fd" data-i18n="fd_radar"></p></div></article>
+    <article class="fr rev" id="f-falls"><figure class="scr"><img src="screens/feat_falls.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>06</span><b data-i18n="fk_falls"></b></p><h3 data-i18n="ft_falls"></h3><p class="fp" data-i18n="fp_falls"></p><p class="fd" data-i18n="fd_falls"></p></div></article>
+    <article class="fr" id="f-ramming"><figure class="scr"><img src="screens/feat_ram.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>07</span><b data-i18n="fk_ramming"></b></p><h3 data-i18n="ft_ramming"></h3><p class="fp" data-i18n="fp_ramming"></p><p class="fd" data-i18n="fd_ramming"></p></div></article>
+    <article class="fr rev" id="f-remix"><figure class="scr"><span class="badge" data-i18n="badgeNew"></span><img src="screens/mod_options.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>08</span><b data-i18n="fk_remix"></b></p><h3 data-i18n="ft_remix"></h3><p class="fp" data-i18n="fp_remix"></p><p class="fd" data-i18n="fd_remix"></p><p class="keys"><kbd>X</kbd><kbd>← →</kbd><kbd>△</kbd></p></div></article>
+    <article class="fr" id="f-ws"><figure class="scr"><img src="screens/feat_ws.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>09</span><b data-i18n="fk_ws"></b></p><h3 data-i18n="ft_ws"></h3><p class="fp" data-i18n="fp_ws"></p><p class="fd" data-i18n="fd_ws"></p></div></article>
+    <article class="fr rev" id="f-rear"><figure class="scr"><img src="screens/feat_rear.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>10</span><b data-i18n="fk_rear"></b></p><h3 data-i18n="ft_rear"></h3><p class="fp" data-i18n="fp_rear"></p><p class="fd" data-i18n="fd_rear"></p><p class="keys"><kbd>O</kbd></p></div></article>
+    <article class="fr" id="f-air"><figure class="scr"><img src="screens/feat_air.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>11</span><b data-i18n="fk_air"></b></p><h3 data-i18n="ft_air"></h3><p class="fp" data-i18n="fp_air"></p><p class="fd" data-i18n="fd_air"></p><p class="keys"><kbd>← →</kbd></p></div></article>
+    <article class="fr rev" id="f-hplive"><figure class="scr"><img src="screens/mod_hplive.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>12</span><b data-i18n="fk_hplive"></b></p><h3 data-i18n="ft_hplive"></h3><p class="fp" data-i18n="fp_hplive"></p><p class="fd" data-i18n="fd_hplive"></p></div></article>
+    <article class="fr" id="f-bam"><figure class="scr"><img src="screens/feat_bam.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>13</span><b data-i18n="fk_bam"></b></p><h3 data-i18n="ft_bam"></h3><p class="fp" data-i18n="fp_bam"></p><p class="fd" data-i18n="fd_bam"></p></div></article>
+    <article class="fr rev" id="f-outfits"><figure class="scr"><img src="screens/mod_outfits.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>14</span><b data-i18n="fk_outfits"></b></p><h3 data-i18n="ft_outfits"></h3><p class="fp" data-i18n="fp_outfits"></p><p class="fd" data-i18n="fd_outfits"></p></div></article>
+    <article class="fr" id="f-max"><figure class="scr"><img src="screens/mod_max.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>15</span><b data-i18n="fk_max"></b></p><h3 data-i18n="ft_max"></h3><p class="fp" data-i18n="fp_max"></p><p class="fd" data-i18n="fd_max"></p></div></article>
+    <article class="fr rev" id="f-hardmirror"><figure class="scr"><img src="screens/mod_hardmirror.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>16</span><b data-i18n="fk_hardmirror"></b></p><h3 data-i18n="ft_hardmirror"></h3><p class="fp" data-i18n="fp_hardmirror"></p><p class="fd" data-i18n="fd_hardmirror"></p><p class="keys"><kbd>L1 + R1 + X</kbd></p></div></article>
+    <article class="fr" id="f-news"><figure class="scr"><img src="screens/mod_news.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>17</span><b data-i18n="fk_news"></b></p><h3 data-i18n="ft_news"></h3><p class="fp" data-i18n="fp_news"></p><p class="fd" data-i18n="fd_news"></p></div></article>
+    <article class="fr rev" id="f-progress"><figure class="scr"><img src="screens/mod_progress.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>18</span><b data-i18n="fk_progress"></b></p><h3 data-i18n="ft_progress"></h3><p class="fp" data-i18n="fp_progress"></p><p class="fd" data-i18n="fd_progress"></p><p class="keys"><kbd>PROGRESS</kbd></p></div></article>
+    <article class="fr" id="f-skipq"><figure class="scr"><img src="screens/mod_skipq.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>19</span><b data-i18n="fk_skipq"></b></p><h3 data-i18n="ft_skipq"></h3><p class="fp" data-i18n="fp_skipq"></p><p class="fd" data-i18n="fd_skipq"></p><p class="keys"><kbd>SELECT</kbd></p></div></article>
+    <article class="fr rev" id="f-unlock"><figure class="scr"><img src="screens/mod_unlock.png" alt="" width="320" height="240" loading="lazy"></figure><div class="cp"><p class="fk"><span>20</span><b data-i18n="fk_unlock"></b></p><h3 data-i18n="ft_unlock"></h3><p class="fp" data-i18n="fp_unlock"></p><p class="fd" data-i18n="fd_unlock"></p></div></article>
+    <p class="show-cta"><a class="cta" href="#assistant" data-i18n="showCta"></a></p>
+  </section>
+  <section class="step" id="more">
+    <h2><span data-i18n="toolsTitle"></span></h2>
+    <p class="mut" data-i18n="toolsText"></p>
+    <div id="discline"><span class="pill" id="discname"></span><span class="pill" id="discstate"></span></div>
+    <div class="tabs" role="tablist">
+      <button class="tab" data-tab="music" role="tab"><svg viewBox="0 0 36 36"><path d="M14 26V8l16-3v18" fill="none" stroke="#8fd3ff" stroke-width="2.5" stroke-linejoin="round"/><circle cx="10" cy="26" r="4.5" fill="#ff7a1a"/><circle cx="26" cy="23" r="4.5" fill="#ff7a1a"/></svg><div><b data-i18n="tabMusic"></b><span data-i18n="tabMusicSub"></span></div></button>
+      <button class="tab" data-tab="prog" role="tab"><svg viewBox="0 0 36 36"><path d="M10 6h16v6a8 8 0 0 1-16 0z" fill="#ffd25e"/><path d="M10 8H5c0 5 2 7 6 7M26 8h5c0 5-2 7-6 7" fill="none" stroke="#ffd25e" stroke-width="2"/><path d="M15 20h6v5h-6zM11 30h14" stroke="#8fd3ff" stroke-width="3" stroke-linecap="round"/></svg><div><b data-i18n="tabProg"></b><span data-i18n="tabProgSub"></span></div></button>
+    </div>
+    <p class="needdisc" id="needdisc" data-i18n="needDisc"></p>
+    <section id="music" class="panel-ws">
+      <div class="mhead"><label class="mut"><span data-i18n="mFormat"></span> <select id="mFmt"><option value="mp3-320">MP3 320 kb/s</option><option value="mp3-192">MP3 192 kb/s</option><option value="mp3-128">MP3 128 kb/s</option><option value="wav" data-i18n="mWav"></option></select></label><button id="mAll" class="pri" data-i18n="mAll"></button><span id="mStatus" class="mut" aria-live="polite"></span></div>
+      <audio id="mAudio" controls hidden></audio>
+      <div id="mList"></div>
+      <p class="mut" style="font-size:12px" data-i18n="mNote"></p>
+    </section>
+    <section id="prog" class="panel-ws">
+      <h3 class="ph" id="progTitle"></h3>
+      <p id="progLead"></p>
+      <label class="btn pri"><span id="progPickTxt"></span><input type="file" id="progFile" accept=".srm,.mcr,.mcd,.mc,.mem,.gme,.vmp,.mcs,.psx,.ps1,.psv,.bin,.sav" hidden></label>
+      <p class="mut" id="progWhere"></p>
+      <div id="progOut"></div>
+    </section>
   </section>
   <footer data-i18n-html="footer"></footer>
-</main>
+</div>
+</div>
 <div id="build" class="modal"><div class="box">
   <h3 style="margin-top:0" data-i18n="buildTitle"></h3>
   <p id="buildInfo" class="mut"></p>
@@ -415,6 +585,7 @@ select{background:var(--panel2);color:var(--txt);border:1px solid var(--line2);b
 <script src="i18n.js"></script>
 <script src="patches.js"></script>
 <script src="seed.js"></script>
+<script src="ident.js"></script>
 <script src="lzma.js"></script>
 <script src="chdpatch.js"></script>
 <script src="flac.js"></script>
@@ -423,6 +594,7 @@ select{background:var(--panel2);color:var(--txt);border:1px solid var(--line2);b
 <script src="board.js"></script>
 <script src="menu.js"></script>
 <script src="app.js"></script>
+<script src="wizard.js"></script>
 <script src="music.js"></script>
 <script src="progress.js"></script>
 </body>
