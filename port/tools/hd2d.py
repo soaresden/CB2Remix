@@ -16,7 +16,7 @@ from ttf import Font
 NL = chr(10)
 ICI = os.path.dirname(os.path.abspath(__file__))
 POL = os.path.join(ICI, '..', 'polices')
-FONTS = {'changa': 'ChangaOne-Italic.ttf', 'marker': 'PermanentMarker-Regular.ttf', 'tinos': 'Tinos-Bold.ttf', 'anton': 'Anton-Regular.ttf', 'caveat': 'CaveatBrush-Regular.ttf'}
+FONTS = {'changa': 'ChangaOne-Italic.ttf', 'marker': 'PermanentMarker-Regular.ttf', 'tinos': 'Tinos-Bold.ttf', 'anton': 'Anton-Regular.ttf', 'caveat': 'CaveatBrush-Regular.ttf', 'archivo': 'ArchivoBlack-Regular.ttf'}
 
 # (texte, police, endroit dans la mémoire vidéo : page x, page y, profondeur, palette x, palette y, u0, v0, largeur,
 #  hauteur ; empreinte attendue, ou None : toutes les variantes trouvées à cet endroit dont le texte s'ajuste)
@@ -152,6 +152,12 @@ CATALOGUE += [(t, 'anton', (384, 256, 0, 960, 460, u, v, 24, 8), None)
 # petite police manuscrite (planche ASCII 16 x 8 x 12, à partir de l'espace) : chiffres, ponctuation utile, majuscules
 CATALOGUE += [(ch, 'marker', (320, 256, 0, 992, 460, (ord(ch) % 16) * 8, (ord(ch) - 32) // 16 * 12, 8, 12), ATLAS)
               for ch in ':.-/!?' + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']
+# police système du jeu (planche ASCII 16 x 6 de cases 8 x 8, blanc gras cerné de noir : temps des secteurs, menus) :
+# Archivo Black (OFL), la plus proche au remplissage et à la silhouette parmi 9 polices grasses essayées
+# (l'apostrophe du jeu, signe des minutes, a la forme d'une virgule : effilée vers le bas ; 92 : un ¥ à la place de
+# la barre inverse)
+CATALOGUE += [(',' if k == 39 else chr(k), 'archivo', (320, 256, 0, 768, 460, (k - 32) % 16 * 8, 80 + (k - 32) // 16 * 8, 8, 8), ATLAS)
+              for k in range(33, 127) if k != 92]
 # ses chiffres : penchés, ronds (Changa One ; le 0 de Permanent Marker fait une goutte)
 CATALOGUE += [(ch, 'changa', (320, 256, 0, 992, 460, (ord(ch) % 16) * 8, (ord(ch) - 32) // 16 * 12, 8, 12), ATLAS) for ch in '0123456789']
 
@@ -290,6 +296,15 @@ def effects(P, W, H, ro, dx, dy, wg=0):
     return d.reshape(H, 4, W, 4).mean((1, 3)) >= 0.5
 
 
+def row_color(cj, m):
+    """couleur de remplissage d'une ligne de texels : médiane des pixels du remplissage ; sur un trait fin (1 ou 2
+    texels : apostrophe, haut du 1) le plus clair, car le pinceau du jeu y a laissé des demi-teintes"""
+    if not m.any(): return None
+    v = cj[m]
+    if len(v) <= 2: v = v[[int(np.argmax(v.sum(1)))]]
+    return tuple(int(round(x)) for x in np.median(v, 0))
+
+
 def split_fill(c, alpha):
     """remplissage = pixels clairs ; le contour / l'ombre (sombres, même rouges : luminance) n'en font pas partie.
     Seuil d'Otsu sur la luminance des pixels opaques ; s'il n'y a pas deux groupes nets : canal le plus fort > 8,5."""
@@ -354,10 +369,9 @@ def fit(font, text, t):
     shadow = tuple(int(round(v)) for v in np.median(c[dark], 0)) if dark.any() else (0, 0, 0)
     stp = (t & 0x8000) != 0
     stp_f = bool(stp[fill].mean() >= 0.5); stp_s = bool(stp[dark].mean() >= 0.5) if dark.any() else stp_f
-    rows = []
-    for j in range(H):
-        m = fill[j]
-        rows.append(tuple(int(round(v)) for v in np.median(c[j][m], 0)) if m.any() else None)
+    rows = [row_color(c[j], fill[j]) for j in range(H)]
+    if fill.sum() <= 8:                                       # signe minuscule (apostrophe) : tout en sa couleur la plus
+        rows = [tuple(int(v) for v in c[fill][int(np.argmax(c[fill].sum(1)))]) if r else None for r in rows]   # claire
     for j in range(H):
         if rows[j] is None:
             k = min((k for k in range(H) if rows[k] is not None), key=lambda k: abs(k - j)); rows[j] = rows[k]
@@ -479,10 +493,7 @@ def finish(P, C, t, c, alpha, fill, big):
     shadow = tuple(int(round(v)) for v in np.median(c[dark], 0)) if dark.any() else (0, 0, 0)
     stp = (t & 0x8000) != 0
     stp_f = bool(stp[fill].mean() >= 0.5); stp_s = bool(stp[dark].mean() >= 0.5) if dark.any() else stp_f
-    rows = []
-    for j in range(H):                                       # couleur de la ligne : celle du gros morceau s'il y en a
-        m = fill[j] & big[j] if (fill[j] & big[j]).any() else fill[j]
-        rows.append(tuple(int(round(v)) for v in np.median(c[j][m], 0)) if m.any() else None)
+    rows = [row_color(c[j], fill[j] & big[j] if (fill[j] & big[j]).any() else fill[j]) for j in range(H)]   # couleur de la ligne : celle du gros morceau s'il y en a
     for j in range(H):
         if rows[j] is None:
             k = min((k for k in range(H) if rows[k] is not None), key=lambda k: abs(k - j)); rows[j] = rows[k]
