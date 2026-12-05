@@ -765,7 +765,7 @@ void cd_dma(u32 madr, u32 bcr) {
 
 /* ------------------------------------------------------------------ ISO 9660 (pour le démarrage rapide) */
 static int img_user(Img *d, u32 lba, u8 *out) { u8 s[2352]; if (!img_read_raw(d, lba + 150, s)) return 0; memcpy(out, s + 24, 2048); return 1; }
-int cd_other_read_user(u32 lba, u8 *out) { return (D1.ichd || D1.ibin) && img_user(&D1, lba, out); }   /* autre disque (regions.c) */
+int cd_other_read_user(u32 lba, u8 *out) { return D1.kind != IMG_NONE && img_user(&D1, lba, out); }   /* autre disque (regions.c) */
 static int img_iso_find(Img *d, const char *name, u32 *lba, u32 *size) {
     u8 pvd[2048]; if (!img_user(d, 16, pvd)) return 0;
     u32 dl = pvd[156 + 2] | (pvd[156 + 3] << 8) | (pvd[156 + 4] << 16) | ((u32)pvd[156 + 5] << 24);
