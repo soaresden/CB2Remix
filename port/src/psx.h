@@ -115,7 +115,7 @@ void gpu_hv_refresh(void);            /* avant de lire gpu_hvram : la refaire si
  * renvoie 0 : aucune image, sinon bit 0 : faite, bit 1 : boîte trouvée, bit 2 : glissement fait (alpha < 1) */
 extern int gpu_record;               /* 1 : enregistrer la dernière image même sans interpolation */
 enum { RR_SNAP = 1, RR_PRECISE = 2, RR_NOPERSP = 4, RR_PERSP = 8, RR_NOSNOW = 16, RR_SNOW = 32 };
-enum { RR_WHAT_NONE, RR_WHAT_HDTEX, RR_WHAT_HD2D, RR_WHAT_CIEL, RR_WHAT_SNOW, RR_WHAT_3D, RR_WHAT_ARB };
+enum { RR_WHAT_NONE, RR_WHAT_HDTEX, RR_WHAT_HD2D, RR_WHAT_CIEL, RR_WHAT_SNOW, RR_WHAT_3D, RR_WHAT_ARB, RR_WHAT_TISSU };
 int  gpu_rerender(int S, int mode, int what, double alpha, int *dx, int *dy, int box[4]);
 void gte_vsrc(int reg, u32 addr);   /* lwc2 : adresse d'où vient un sommet du GTE */
 extern u32 gte_rtp_known, gte_rtp_total;
