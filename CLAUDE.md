@@ -1,10 +1,19 @@
 # Cool Boarders 2 Remix — notes pour Claude
 
-Ce dépôt (`soaresden/cb2-decomp`) est la décompilation de Cool Boarders 2 (PAL, SCES-00992, PlayStation) et
-l'atelier du **Remix**, un ensemble de mods livré sous forme de patch. Le site (`soaresden/CB2Remix`, GitHub Pages
-https://soaresden.github.io/Cb2Remix/) applique le même patch dans le navigateur. Version actuelle : `remix/VERSION`
-(87). Historique détaillé, version par version, avec adresses et découvertes : **`docs/modular.md`** (à lire avant de
-toucher un mod ; ajouter une entrée « vNN : » à la fin à chaque version).
+Un seul dépôt GitHub, `soaresden/Cb2Remix` (ex-`cb2-decomp` ; l'ancien dépôt du site a été fusionné dedans le
+5 décembre 2026) :
+
+- branche **`main`** : la décompilation de Cool Boarders 2 (PAL, SCES-00992, PlayStation), les notes (`docs/`), le
+  portage natif Windows (`port/`) et l'accueil du site (`site/index.html`) ;
+- branche **`remix`** : `main` + le **Remix**, un ensemble de mods livré sous forme de patch (`remix/`, `batocera/`,
+  `make_remix.py`, `skins/`, `tools/dev/` complet, `docs/modular.md`) et le patcheur du site (`site/remix/`).
+  Travailler le Remix sur `remix` (worktree conseillé : `git worktree add ../cb2-remix remix`) ; faire passer `main`
+  dans `remix` par `git merge main` (le retrait des fichiers du Remix sur `main` est déjà marqué comme fusionné).
+
+Site (GitHub Pages, `.github/workflows/pages.yml`, à chaque push de `site/**` sur l'une des deux branches) :
+https://soaresden.github.io/Cb2Remix/ = `site/` de `main` ; https://soaresden.github.io/Cb2Remix/remix/ = `site/remix/`
+de `remix` (le patcheur). Version du Remix : `remix/VERSION` (87) sur `remix`. Historique détaillé, version par
+version : **`docs/modular.md`** (branche `remix` ; à lire avant de toucher un mod ; ajouter une entrée « vNN : »).
 
 ## Règles du propriétaire (toujours en vigueur)
 
@@ -15,27 +24,27 @@ toucher un mod ; ajouter une entrée « vNN : » à la fin à chaque version).
   `crewmenu`, `crewtex`, `recolor`…). Les polices ajoutées sont libres (OFL/GPL, voir `remix/fonts/LICENSE.txt`).
 - Pas d'identifiant de modèle dans les commits. Trailer des commits :
   `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` (+ la ligne `Claude-Session:` fournie par la session).
-- Pousser sur `main` des deux dépôts (c'est la convention suivie jusqu'ici).
+- Pousser sur `main` (décomp, portage, accueil du site) et sur `remix` (mods, patcheur) du dépôt unique.
 - « Continue jusqu'à ce que je te dise d'arrêter » : enchaîner les demandes, tester dans l'émulateur, publier.
 - Le propriétaire teste sur Batocera (TV, manette) et sur PC. Il écoute les sons quand on lui envoie une page HTML
   (Claude ne peut pas écouter : décoder, mesurer, comparer par corrélation, et lui faire confirmer à l'oreille).
 
-## Routine de publication (après chaque changement)
+## Routine de publication du Remix (branche `remix`, après chaque changement)
 
-1. Modifier `remix/<mod>.py` (et `remix/modular.py` / `CB2Remix/disc.js` si une nouvelle sorte d'op est nécessaire :
+1. Modifier `remix/<mod>.py` (et `remix/modular.py` / `site/remix/disc.js` si une nouvelle sorte d'op est nécessaire :
    **les deux moteurs doivent rester identiques**).
 2. `CB2_CHD=/chemin/pal.chd python3 tools/dev/build_package.py` → `remix/cb2remix_mods.json.gz`
    (rejoue les `ops()` / `merge()` de chaque module ; idempotent).
 3. Tester dans l'émulateur (`tools/dev/mkcfg.py` + `tools/dev/lr.py`, voir plus bas).
 4. Monter `remix/VERSION`, puis embarquer le paquet dans le site :
-   `CB2Remix/patches.js` → regex `window.REMIX_MODS={version:'NN',pkg:'<base64 du .json.gz>'}`.
+   `site/remix/patches.js` → regex `window.REMIX_MODS={version:'NN',pkg:'<base64 du .json.gz>'}`.
 5. Vérifier JS = Python : `node tools/dev/jsmods.js > js.out; python3 tools/dev/pymd5.py > py.out; diff js.out py.out`
-   (doit être identique ; env `CB2_SITE`, `CB2_CHD`).
+   (doit être identique ; env `CB2_SITE` = `site/remix`, `CB2_CHD`).
 6. `python3 batocera/mkpygame.py` → `build/CB2_Remix_Patcher.pygame` (Batocera) et `build/CB2_Remix_Patcher_PC.zip`
    (PC : même programme + `LANCER.bat` + `LISEZMOI.txt`). Les envoyer au propriétaire.
 7. Doc : entrée vNN dans `docs/modular.md` (et `docs/competition.md` etc. si besoin) ; textes FR/EN du site dans
-   `CB2Remix/i18n.js` (et `index.html`, `progress.js`, `screens/` si l'écran change).
-8. Commit + push des deux dépôts.
+   `site/remix/i18n.js` (et `index.html`, `progress.js`, `screens/` si l'écran change).
+8. Commit + push de la branche `remix` (le site se met à jour tout seul).
 
 ## Architecture
 
@@ -44,7 +53,7 @@ toucher un mod ; ajouter une entrée « vNN : » à la fin à chaque version).
   `CB2-XXXX-XXXX`, ops). Ops : `w` (mot, avec ancien mot vérifié), `b`, `bs` (octets, segments), `append`, `padto`,
   `rec` (enregistrement de répertoire), `sec` (secteur entier : segments copiés du disque ou octets), `crewmenu`,
   `crewtex`, `cgpmd`, `cgfbd`, `icons`, `face`, `fcopy`. Partie embarquable copiée dans le patcheur pygame.
-- `CB2Remix/disc.js` : le même moteur en JavaScript (site).
+- `site/remix/disc.js` : le même moteur en JavaScript (site).
 - `remix/*.py` : un module par mod / correctif (crew, options, toggles, boost, radar, bpletters, bossout, endvoice,
   bamjump, titlesign, wearprev, skipq, voices, snowtod, …). Chacun a un en-tête qui explique le mécanisme.
 - `remix/asm.py` : mini-assembleur MIPS (vérifie les immédiats 16 bits depuis v78). Le code des mods va dans des

@@ -1,0 +1,34 @@
+# Site GitHub Pages : l'accueil (site/ de main) + le patcheur du Remix (site/remix/ de la branche remix) sous /remix/.
+name: Site
+on:
+  push:
+    branches: [main, remix]
+    paths: ['site/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.d.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: main, path: main, sparse-checkout: site }
+      - uses: actions/checkout@v4
+        with: { ref: remix, path: remix, sparse-checkout: site/remix }
+      - run: |
+          mkdir _site
+          cp -r main/site/. _site/
+          rm -rf _site/remix && cp -r remix/site/remix _site/remix
+          touch _site/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: _site }
+      - id: d
+        uses: actions/deploy-pages@v4
