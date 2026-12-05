@@ -4,6 +4,9 @@
     python3 make_remix.py "Cool Boarders 2 (Europe).chd"            -> build/Cool Boarders 2 Remix (Europe).chd
     python3 make_remix.py original.chd -o my_remix.chd --release     -> also the delta patch, the Batocera patcher
     python3 make_remix.py original.chd --us-music "Cool Boarders 2 (USA).chd"   -> with the music of the USA version
+    python3 make_remix.py "Cool Boarders 2 (USA).chd"                  -> the Remix of the USA version (docs/remix_usa.md)
+    python3 make_remix.py "Cool Boarders 2 (USA).chd" --pal-music "Cool Boarders 2 (Europe).chd"
+                                                                        -> with the music of the European version
     python3 make_remix.py original.chd --config CB2-05G0-0008-KG       -> only the mods of a configuration code (site)
                                                                         and patches.js for the web site
 
@@ -49,17 +52,47 @@ def changed_sectors(a_path, b_path, n):
             if x[16:24 + 2048] != y[16:24 + 2048]: mods[lba] = (y[16:24], y[24:24 + 2048])
     return mods
 
+def main_usa(a, disc, t0):
+    """USA disc: the US Remix (remix/cb2remix_usa.delta.gz, like the patchers; see docs/remix_usa.md), optionally with
+    the music of the European disc (cb2disc.compose_soundtrack the other way, mapping CB2_PAL_MUSIC)"""
+    import gzip
+    if a.us_music or a.config or a.release: sys.exit('--us-music, --config et --release sont pour le disque européen.')
+    ext = '.chd' if disc.kind == 'chd' else '.bin'
+    out = a.output or os.path.join(ROOT, 'build', 'Cool Boarders 2 Remix (USA)' + ext)
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    log('1/2 Patch du Remix américain (remix/cb2remix_usa.delta.gz) ...')
+    delta = gzip.decompress(open(os.path.join(ROOT, 'remix', 'cb2remix_usa.delta.gz'), 'rb').read())
+    try: mods = cb2disc.apply_delta(disc, delta)
+    except cb2disc.SourceError as e: sys.exit("Ce disque n'est pas Cool Boarders 2 (USA) d'origine : %s" % e)
+    log('   %d secteurs modifiés' % len(mods))
+    log('2/2 Écriture de %s ...' % out)
+    tmp = out + '.part'
+    if a.pal_music:
+        if disc.kind != 'chd': sys.exit('Les musiques européennes demandent un jeu américain en .chd.')
+        eu = cb2disc.Disc(a.pal_music)
+        if '/SCES_009.92' not in eu.files: sys.exit("%s n'est pas Cool Boarders 2 (Europe) (SCES-00992)." % a.pal_music)
+        cb2disc.compose_soundtrack(disc, eu, mods, tmp, mapping=cb2disc.CB2_PAL_MUSIC, log=lambda m: log('   ' + m))
+    else:
+        cb2disc.write_patched(disc, mods, tmp, log=lambda m: log('   ' + m))
+    os.replace(tmp, out)
+    if ext == '.bin':
+        open(os.path.splitext(out)[0] + '.cue', 'w').write('FILE "%s" BINARY\n  TRACK 01 MODE2/2352\n    INDEX 01 00:00:00\n' % os.path.basename(out))
+    log('Terminé en %.0f s : %s' % (time.time() - t0, out))
+
 def main():
     ap = argparse.ArgumentParser(description='Construit Cool Boarders 2 Remix à partir de ton disque d\'origine.')
-    ap.add_argument('source', help='CHD ou BIN de Cool Boarders 2 (Europe) [SCES-00992], non modifié')
+    ap.add_argument('source', help='CHD ou BIN de Cool Boarders 2 (Europe) [SCES-00992] ou (USA) [SCUS-94358], non modifié')
     ap.add_argument('-o', '--output', help='fichier de sortie (.chd si la source est un CHD, sinon .bin)')
     ap.add_argument('--release', action='store_true', help='produit aussi le patch delta, le patcheur Batocera et patches.js')
     ap.add_argument('--keep', action='store_true', help='garde work/ (fichiers extraits) pour une prochaine fois')
     ap.add_argument('--config', metavar='CODE', help='code de configuration du site (CB2-…) : seulement les mods choisis')
     ap.add_argument('--us-music', metavar='USA.chd', help='met les musiques de ta version américaine (CHD de Cool Boarders 2 USA)')
+    ap.add_argument('--pal-music', metavar='EUROPE.chd', help='disque américain : met les musiques de ta version européenne (CHD)')
     a = ap.parse_args()
     t0 = time.time()
     disc = cb2disc.Disc(a.source)
+    if '/SCUS_943.58' in disc.files: return main_usa(a, disc, t0)
+    if a.pal_music: sys.exit('--pal-music est pour le disque américain (pour le disque européen : --us-music).')
     exe = disc.read_file('/SCES_009.92')
     if zlib.crc32(exe) != ORIG_EXE_CRC:
         sys.exit("Ce disque n'est pas Cool Boarders 2 (PAL) d'origine (exécutable différent : déjà patché ?).")

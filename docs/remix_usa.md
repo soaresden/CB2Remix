@@ -66,6 +66,35 @@ Sur les 874 mots modifiés par le Remix européen :
   attention, une partie de la physique européenne est recalée au 50 Hz (voir `pal_vs_usa.md`) : les constantes de
   temps du Remix (délais en images) sont à revoir pour le 60 Hz.
 
+## Musiques de la version européenne (`--pal-music`)
+
+L'équivalent de `--us-music` pour le disque américain : le Remix américain avec les pistes audio du disque européen
+du joueur.
+
+```
+python3 make_remix.py "Cool Boarders 2 (USA).chd"                    -> build/Cool Boarders 2 Remix (USA).chd
+python3 make_remix.py "Cool Boarders 2 (USA).chd" --pal-music "Cool Boarders 2 (Europe).chd"
+```
+
+- `make_remix.py` reconnaît le disque américain (`/SCUS_943.58`) : il applique `remix/cb2remix_usa.delta.gz` (comme
+  les patcheurs), puis écrit le disque, avec `--pal-music` par `cb2disc.compose_soundtrack(us, eu, mods, dst,
+  mapping=CB2_PAL_MUSIC)`.
+- `CB2_PAL_MUSIC` : plages américaines 2 à 13 = mêmes numéros européens, 14..21 = 13..20 (inverse de `CB2_US_MUSIC`,
+  tirée des appels de musique des deux versions ; la 13 américaine n'a pas d'équivalent ni d'appel à numéro fixe, elle
+  prend la 13 européenne). Le jeu américain trouve ses musiques par les enregistrements `/CDDA/BGMx.DA`, repointés.
+- `compose_soundtrack` marche maintenant dans les deux sens : la piste de données américaine (65 799 secteurs) est plus
+  longue que l'européenne (65 795) ; les blocs audio européens sont copiés tels quels (toujours compressés), décalés
+  d'un bloc du CHD (8 secteurs), la piste de données passe à 65 803 secteurs (secteurs vides) et le bloc qui mêle la fin
+  des données et le début de l'audio est refait. Dans l'autre sens (disque européen, musiques américaines), le fichier
+  écrit est identique octet pour octet à celui d'avant.
+- Vérifié (portage natif) : le Remix américain avec les musiques européennes démarre, menus et descente du Big Air ;
+  la musique du menu est bien la plage européenne (corrélation 0,97 avec le disque) ; secteurs de données = disque
+  américain, audio = disque européen (500 secteurs tirés au hasard).
+- Pas fait : le niveau. Les plages sont copiées compressées, sans les retoucher : les musiques européennes, plus
+  faibles, restent plus faibles que les américaines dans le jeu américain (de même que les musiques américaines,
+  plus fortes, dans le Remix européen avec `--us-music`). Le portage natif, lui, égalise (option « Musiques » de
+  l'onglet SON). Pas encore proposé par le site ni par le patcheur Batocera (paquet, VERSION et site non touchés).
+
 ## Tester
 
 L'émulateur de test est Beetle PSX (paquet `libretro-beetle-psx`) piloté par un petit frontal Python ; il ne lit pas les

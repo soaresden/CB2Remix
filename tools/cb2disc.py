@@ -566,11 +566,16 @@ def cht2(data):
 # Cool Boarders 2: which track of the USA disc plays where the European game expects BGMx (from the play calls of
 # both versions: menus 2 and 3 identical, 13/16/17/18 in Europe = 14/17/18/19 in the USA, the race tracks 4..12 in order)
 CB2_US_MUSIC = {k: (k if k <= 12 else k + 1) for k in range(2, 21)}
+# the other way (USA game, European music): USA 2..13 -> same number (USA BGML, track 13, has no European counterpart
+# and no fixed play call: it takes the European 13), USA 14..21 -> 13..20
+CB2_PAL_MUSIC = {k: (k if k <= 13 else k - 1) for k in range(2, 22)}
 
 def compose_soundtrack(eu, us, mods, dst, mapping=CB2_US_MUSIC, log=lambda m: None, progress=lambda f: None):
     """New CHD = data track of `eu` (with the user-data sectors `mods` replaced, e.g. the Remix) + all audio tracks of
     `us`, copied as they are (still compressed). The /CDDA/BGMx.DA records of `eu` are pointed at the `us` tracks given
-    by `mapping` (European BGM number -> USA track number, BGMA = 2). Both must be CHD (Disc objects)."""
+    by `mapping` (European BGM number -> USA track number, BGMA = 2). Both must be CHD (Disc objects).
+    Works both ways: eu = USA disc, us = European disc, mapping = CB2_PAL_MUSIC (the USA game finds its music through
+    the /CDDA records too)."""
     A, B = eu.img, us.img
     if A.kind != 'chd' or B.kind != 'chd': raise ValueError('les deux disques doivent être des CHD')
     if A.hunkbytes != B.hunkbytes: raise ValueError('CHD de géométries différentes')
@@ -578,65 +583,75 @@ def compose_soundtrack(eu, us, mods, dst, mapping=CB2_US_MUSIC, log=lambda m: No
     ma, mb = read_meta(A), read_meta(B)
     ta = [(t, f, cht2(d)) for t, f, d in ma if t in (b'CHT2', b'CHTR')]; tb = [(t, f, cht2(d)) for t, f, d in mb if t in (b'CHT2', b'CHTR')]
     a1 = int(ta[0][2]['FRAMES']); b1 = int(tb[0][2]['FRAMES'])
-    start = b1 + (-b1) % 4                                   # first CHD frame of the USA audio
+    start = b1 + (-b1) % 4                                   # first CHD frame of the audio of `us`
     fph = A.fph
-    if start % fph or a1 > b1: raise ValueError('disposition des pistes inattendue (piste de données US %d secteurs)' % b1)
-    H0 = start // fph                                        # first audio hunk
-    # ---- /CDDA records of the European disc -> USA tracks
+    if start % 4: raise ValueError('disposition des pistes inattendue (piste de données %d secteurs)' % b1)
+    # The audio hunks of `us` are copied as stored: they keep their place in the hunk grid, moved down by k whole
+    # hunks when the data track of `eu` is longer than the one of `us` (USA disc + European music: 65799 > 65795
+    # sectors, k = 1). The data track is grown to b1 + k * fph sectors (empty mode 2 sectors), so that the audio
+    # starts sh = k * fph frames later than on `us`. A hunk holding both data and audio frames is rebuilt.
+    k = max(0, -(-(a1 - b1) // fph)); sh = k * fph
+    nb1, nstart = b1 + sh, start + sh                        # new data track length, first audio frame
+    HA, HB = nstart // fph, -(-nstart // fph)                # hunks before / from the audio (HA < HB: mixed hunk)
+    # ---- /CDDA records of `eu` -> tracks of `us`
     us_rec = {p.split('/')[-1]: (l, s) for p, (l, s, d) in us.files.items() if p.startswith('/CDDA/')}
     mods = dict(mods)
     def user(l):
         m = mods.get(l)
         return bytearray(m[1] if isinstance(m, tuple) else m) if m is not None else bytearray(eu.user(l))
     dlba = eu.files['/CDDA'][0]; dsec = -(-eu.files['/CDDA'][1] // 2048)
-    for k in range(dsec):
-        d = user(dlba + k); i = 0
+    for kk in range(dsec):
+        d = user(dlba + kk); i = 0
         while i < 2048 and d[i]:
             L = d[i]; nl = d[i + 32]; name = d[i + 33:i + 33 + nl].decode('latin1').split(';')[0]
             if name.startswith('BGM') and name.endswith('.DA'):
                 n = ord(name[3]) - ord('A') + 2; m = mapping.get(n)
                 src = 'BGM%s.DA' % chr(ord('A') + m - 2) if m else None
                 if src in us_rec:
-                    l, s = us_rec[src]
+                    l, s = us_rec[src]; l += sh
                     d[i + 2:i + 10] = struct.pack('<I', l) + struct.pack('>I', l); d[i + 10:i + 18] = struct.pack('<I', s) + struct.pack('>I', s)
-                    log('%s -> piste US %s' % (name, src))
+                    log('%s -> piste %s de l\'autre disque' % (name, src))
             i += L
-        old = mods.get(dlba + k)
-        mods[dlba + k] = (old[0], bytes(d)) if isinstance(old, tuple) else bytes(d)
-    # ---- data hunks of the European disc: changed ones rebuilt (uncompressed), the rest copied as stored
+        old = mods.get(dlba + kk)
+        mods[dlba + kk] = (old[0], bytes(d)) if isinstance(old, tuple) else bytes(d)
+    # ---- data hunks of `eu`: changed ones rebuilt (uncompressed), the rest copied as stored
     empty = bytearray(SEC)
     new = {}                                                 # hunk -> raw bytes
     for l in sorted(mods):
         hi, f = divmod(l, fph)
         if hi not in new: new[hi] = A.raw_hunk(hi)
         h = new[hi]; h[f * FRAME:f * FRAME + SEC] = _patch_sector(h[f * FRAME:f * FRAME + SEC], mods[l])
-    for hi in range(a1 // fph, H0):                          # hunks where the data track grows to the USA length
+    for hi in range(a1 // fph, HB):                          # hunks where the data track grows (and the mixed one)
         h = new.get(hi) or A.raw_hunk(hi); new[hi] = h
         for f in range(fph):
             fr = hi * fph + f
             if fr < a1: continue
-            if fr < b1:                                       # empty mode 2 form 1 sector
+            if fr >= nstart:                                  # first audio frames of `us`, with their subcode
+                bh = B.raw_hunk((fr - sh) // fph); g = (fr - sh) % fph
+                h[f * FRAME:(f + 1) * FRAME] = bh[g * FRAME:(g + 1) * FRAME]; continue
+            if fr < nb1:                                      # empty mode 2 form 1 sector
                 s = bytearray(SEC); s[0:12] = SYNC; a = fr + 150
                 s[12:16] = bytes([(a // 4500) // 10 * 16 + (a // 4500) % 10, ((a // 75) % 60) // 10 * 16 + (a // 75) % 60 % 10, (a % 75) // 10 * 16 + a % 75 % 10, 2])
                 fix_sector(s); h[f * FRAME:f * FRAME + SEC] = s
             else: h[f * FRAME:f * FRAME + SEC] = empty
             h[f * FRAME + SEC:(f + 1) * FRAME] = bytes(FRAME - SEC)
-    # ---- the map: hunks 0..H0-1 from A, H0.. from B
-    N = B.M['n']; typ = [0] * N; ln = [0] * N; off = [0] * N; crc = [0] * N; parts = []
+    # ---- the map: hunks 0..HB-1 from A, HB.. from B (B hunk j = new hunk j + k)
+    N = B.M['n'] + k; typ = [0] * N; ln = [0] * N; off = [0] * N; crc = [0] * N; parts = []
     hdr = bytearray(A.head); first = len(hdr); cur = first
     def root(M, t):
-        k = 0
-        while M['typ'][t] == 5 and k < 64: t = M['off'][t]; k += 1
+        n_ = 0
+        while M['typ'][t] == 5 and n_ < 64: t = M['off'][t]; n_ += 1
         return t
     for i in range(N):
         if i in new:
             d = bytes(new[i]); typ[i] = 4; ln[i] = A.hunkbytes; off[i] = cur; crc[i] = crc16(d); parts.append(d); cur += len(d); continue
-        img, M, lo, hi_ = (A, A.M, 0, H0) if i < H0 else (B, B.M, H0, N)
-        t = M['typ'][i]; r = i
+        img, M, lo, hi_, dk = (A, A.M, 0, HB, 0) if i < HB else (B, B.M, HB - k, B.M['n'], k)
+        j = i - dk                                           # index of the hunk in its source CHD
+        t = M['typ'][j]; r = j
         if t == 5:
-            r = root(M, M['off'][i])
-            if lo <= r < hi_ and r not in new and M['off'][i] < i and lo <= M['off'][i] < hi_:
-                typ[i] = 5; off[i] = M['off'][i]; continue
+            r = root(M, M['off'][j])
+            if lo <= r < hi_ and r + dk not in new and M['off'][j] < j and lo <= M['off'][j] < hi_:
+                typ[i] = 5; off[i] = M['off'][j] + dk; continue
             t = M['typ'][r]
         typ[i] = t; ln[i] = M['ln'][r]; crc[i] = M['crc'][r]; off[i] = cur
         parts.append((img, M['off'][r], M['off'][r] + M['ln'][r])); cur += M['ln'][r]
@@ -647,7 +662,7 @@ def compose_soundtrack(eu, us, mods, dst, mapping=CB2_US_MUSIC, log=lambda m: No
         if tag in (b'CHT2', b'CHTR'): continue
         meta.append((tag, flags, data))
     d1 = [d for tg, fl, d in ma if tg in (b'CHT2', b'CHTR')][0].split(b'\0')[0].decode('latin1')
-    d1 = re.sub(r'FRAMES:\d+', 'FRAMES:%d' % b1, d1).encode('latin1') + b'\0'
+    d1 = re.sub(r'FRAMES:\d+', 'FRAMES:%d' % nb1, d1).encode('latin1') + b'\0'
     meta.append((t, f, d1))
     meta += [(tg, fl, d) for tg, fl, d in mb if tg in (b'CHT2', b'CHTR')][1:]
     metablob = bytearray(); metaoff = cur
@@ -683,4 +698,4 @@ def compose_soundtrack(eu, us, mods, dst, mapping=CB2_US_MUSIC, log=lambda m: No
             else: out.write(p); done += len(p)
             progress(done / total)
         out.write(metablob); out.write(mhdr); out.write(bits)
-    log('%d blocs : %d du disque européen, %d du disque américain' % (N, H0, N - H0))
+    log('%d blocs : %d du disque de base, %d de l\'autre disque' % (N, HB, N - HB))
