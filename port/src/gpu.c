@@ -379,7 +379,7 @@ static int rep_find(const RState *s, int u0, int v0, int w, int h) {
  * du triangle). Cache par rectangle de texture (négatifs compris, revérifiés de temps en temps). */
 int gpu_arbres = 0;
 typedef struct { u32 key[3]; u32 used, chk; u64 raw; short rec, ru0, rv0; } ArbE;
-#define ARB_N 4096
+#define ARB_N 16384
 static ArbE arb_c[ARB_N];
 static struct { u32 k0, k1; short ou, ov, rec; } arb_pl[32]; static int arb_npl;   /* emplacements d'arbres déjà reconnus (page, palette, origine) */
 static int arb_try(const RState *s, int cx, int cy, int rec, int ou, int ov) {
@@ -394,7 +394,7 @@ static int arb_try(const RState *s, int cx, int cy, int rec, int ou, int ov) {
 }
 static int arb_find(const RState *s, int u0, int v0, int u1, int v1, int *ru0, int *rv0) {
     int w = u1 - u0 + 1, h = v1 - v0 + 1;
-    if (s->pg_depth != 0 || w < 6 || h < 12 || u1 > 255 || v1 > 255) return -1;   /* arbres : textures 4 bits, pas minuscules */
+    if (s->pg_depth != 0 || w < 14 || h < 14 || u1 > 255 || v1 > 255) return -1;   /* arbres : textures 4 bits, pas minuscules (un seizième au moins) */
     int cx = s->clut_x, cy = s->clut_y;
     u32 k0 = (u32)s->pg_x | (u32)s->pg_y << 10 | 1u << 31, k1 = (u32)cx | (u32)cy << 10, k2 = (u32)u0 | (u32)v0 << 8 | (u32)w << 16 | (u32)h << 24;
     u32 hh = ((k0 * 2654435761u) ^ (k1 * 2246822519u) ^ (k2 * 3266489917u)) % ARB_N;
@@ -402,45 +402,44 @@ static int arb_find(const RState *s, int u0, int v0, int u1, int v1, int *ru0, i
     for (int j = 0; j < 16; j++) {
         ArbE *q = &arb_c[(hh + j) % ARB_N];
         if (q->key[0] == k0 && q->key[1] == k1 && q->key[2] == k2) { e = q; break; }
-        if (!q->key[0] || q->used + 256 < hd_pass) { if (!e) e = q; if (!q->key[0]) break; }
+        if (!q->key[0] || q->used + 64 < hd_pass) { if (!e) e = q; if (!q->key[0]) break; }
     }
     if (!e) return -1;
     int same = e->key[0] == k0 && e->key[1] == k1 && e->key[2] == k2;
     if (same && e->used == hd_pass) { *ru0 = e->ru0; *rv0 = e->rv0; return e->rec; }
-    /* revérification des texels : à chaque lot pour un arbre reconnu, tous les 16 lots pour un négatif */
-    if (same && e->rec < 0 && hd_pass - e->chk < 16) { e->used = hd_pass; return -1; }
-    u64 raw = rep_raw(s->pg_x, s->pg_y, s->pg_depth, cx, cy, u0, v0, w, h);
-    if (!same || e->raw != raw) {
-        int rec = -1, ou = 0, ov = 0;
-        /* d'abord les emplacements déjà reconnus (les morceaux d'un arbre proche, découpés n'importe comment) */
-        for (int i = 0; i < arb_npl && rec < 0; i++) {
-            const ArbreRecette *r = &arbres_recettes[arb_pl[i].rec];
-            if (arb_pl[i].k0 != k0 || arb_pl[i].k1 != k1 || arb_pl[i].ou > u0 || arb_pl[i].ov > v0 || arb_pl[i].ou + r->w - 1 < u1 || arb_pl[i].ov + r->h - 1 < v1) continue;
-            if (arb_try(s, cx, cy, arb_pl[i].rec, arb_pl[i].ou, arb_pl[i].ov)) { rec = arb_pl[i].rec; ou = arb_pl[i].ou; ov = arb_pl[i].ov; }
-        }
-        for (int i = 0; i < arbres_nrecettes && rec < 0; i++) {
-            const ArbreRecette *r = &arbres_recettes[i];
-            if (w > r->w + 1 || h > r->h + 1) continue;
-            int cu[6], cv[6], nu = 0, nv = 0;
-            for (int k = 0; k < 4; k++) { cu[nu++] = u0 - k * r->w / 4; cv[nv++] = v0 - k * r->h / 4; }
-            cu[nu++] = u1 - r->w + 1; cv[nv++] = v1 - r->h + 1;
-            for (int a = 0; a < nu && rec < 0; a++) for (int b = 0; b < nv && rec < 0; b++) {
-                for (int da = -1; da <= 1 && rec < 0; da++) for (int db = -1; db <= 1 && rec < 0; db++) {   /* sous-quads décalés d'un texel */
-                    int tu = cu[a] + da, tv = cv[b] + db;
-                    if (tu > u0 || tv > v0 || tu + r->w - 1 < u1 || tv + r->h - 1 < v1) continue;
-                    if (arb_try(s, cx, cy, i, tu, tv)) { rec = i; ou = tu; ov = tv; }
-                }
+    /* un négatif n'est recherché à nouveau que tous les 64 lots (nouveau parcours chargé) ; un arbre reconnu est
+     * revérifié à chaque lot sur l'empreinte brute de ses texels (pas chère : quelques rectangles) */
+    if (same && e->rec < 0 && hd_pass - e->chk < 64) { e->used = hd_pass; return -1; }
+    if (same && e->rec >= 0 && e->raw == rep_raw(s->pg_x, s->pg_y, s->pg_depth, cx, cy, u0, v0, w, h)) { e->used = hd_pass; *ru0 = e->ru0; *rv0 = e->rv0; return e->rec; }
+    int rec = -1, ou = 0, ov = 0;
+    /* d'abord les emplacements déjà reconnus (les morceaux d'un arbre proche, découpés n'importe comment) */
+    for (int i = 0; i < arb_npl && rec < 0; i++) {
+        const ArbreRecette *r = &arbres_recettes[arb_pl[i].rec];
+        if (arb_pl[i].k0 == k0 && arb_pl[i].k1 == k1 && arb_pl[i].ou <= u0 && arb_pl[i].ov <= v0 && arb_pl[i].ou + r->w - 1 >= u1 && arb_pl[i].ov + r->h - 1 >= v1
+            && arb_try(s, cx, cy, arb_pl[i].rec, arb_pl[i].ou, arb_pl[i].ov)) { rec = arb_pl[i].rec; ou = arb_pl[i].ou; ov = arb_pl[i].ov; }
+    }
+    /* sinon, pour un rectangle d'au moins un quart de recette (arbre entier ou quartiers d'un arbre proche) : le
+     * rectangle de la recette aligné sur ces fractions qui le contient (les seizièmes passent par les emplacements) */
+    for (int i = 0; i < arbres_nrecettes && rec < 0; i++) {
+        const ArbreRecette *r = &arbres_recettes[i];
+        if (w > r->w + 1 || h > r->h + 1 || w < r->w / 2 - 1 || h < r->h / 2 - 1) continue;
+        int cu[4] = { u0, u0 - r->w / 2, u0 - r->w / 4, u1 - r->w + 1 }, cv[4] = { v0, v0 - r->h / 2, v0 - r->h / 4, v1 - r->h + 1 };
+        for (int a = 0; a < 4 && rec < 0; a++) for (int b = 0; b < 4 && rec < 0; b++)
+            for (int da = -1; da <= 1 && rec < 0; da++) for (int db = -1; db <= 1 && rec < 0; db++) {   /* quartiers décalés d'un texel */
+                int tu = cu[a] + da, tv = cv[b] + db;
+                if (tu > u0 || tv > v0 || tu + r->w - 1 < u1 || tv + r->h - 1 < v1) continue;
+                if (arb_try(s, cx, cy, i, tu, tv)) { rec = i; ou = tu; ov = tv; }
             }
-        }
-        e->key[0] = k0; e->key[1] = k1; e->key[2] = k2; e->raw = raw; e->rec = (short)rec; e->ru0 = (short)ou; e->rv0 = (short)ov;
-        if (rec >= 0) {
-            int i = 0; while (i < arb_npl && !(arb_pl[i].k0 == k0 && arb_pl[i].k1 == k1 && arb_pl[i].ou == ou && arb_pl[i].ov == ov)) i++;
-            if (i == arb_npl) { if (arb_npl == 32) { memmove(arb_pl, arb_pl + 1, sizeof arb_pl - sizeof *arb_pl); arb_npl--; } arb_pl[arb_npl].k0 = k0; arb_pl[arb_npl].k1 = k1; arb_pl[arb_npl].ou = (short)ou; arb_pl[arb_npl].ov = (short)ov; arb_pl[arb_npl].rec = (short)rec; arb_npl++; }
-        }
+    }
+    e->key[0] = k0; e->key[1] = k1; e->key[2] = k2; e->rec = (short)rec; e->ru0 = (short)ou; e->rv0 = (short)ov;
+    e->raw = rec >= 0 ? rep_raw(s->pg_x, s->pg_y, s->pg_depth, cx, cy, u0, v0, w, h) : 0;
+    if (rec >= 0) {
+        int i = 0; while (i < arb_npl && !(arb_pl[i].k0 == k0 && arb_pl[i].k1 == k1 && arb_pl[i].ou == ou && arb_pl[i].ov == ov)) i++;
+        if (i == arb_npl) { if (arb_npl == 32) { memmove(arb_pl, arb_pl + 1, sizeof arb_pl - sizeof *arb_pl); arb_npl--; } arb_pl[arb_npl].k0 = k0; arb_pl[arb_npl].k1 = k1; arb_pl[arb_npl].ou = (short)ou; arb_pl[arb_npl].ov = (short)ov; arb_pl[arb_npl].rec = (short)rec; arb_npl++; }
     }
     e->used = hd_pass; e->chk = hd_pass;
-    *ru0 = e->ru0; *rv0 = e->rv0;
-    return e->rec;
+    *ru0 = ou; *rv0 = ov;
+    return rec;
 }
 /* l'image de l'arbre, à la finesse qui va à sa taille à l'écran (faite à la première rencontre depuis les texels) */
 static const u16 *arb_image(const RState *s, int rec, int ru0, int rv0, int F) {
