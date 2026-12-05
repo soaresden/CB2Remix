@@ -92,6 +92,7 @@ h2.sec{font:400 1.4rem var(--display);margin:34px 0 14px;letter-spacing:.02em} h
         <p class="lead" data-t="lead">Cool Boarders 2 lu instruction par instruction et réécrit en C. Avec ça, le jeu tourne nativement sous Windows en haute résolution et en 16:9, avec des images fluides. Le Remix ajoute nos mods par-dessus.</p>
         <div class="btns">
           <a class="btn main" href="remix/" data-t="b_remix">Installer le Remix</a>
+          <a class="btn main" href="https://github.com/soaresden/Cb2Remix/releases/latest/download/CoolBoarders2_PC.zip" data-t="b_pc">Télécharger le portage PC</a>
           <a class="btn" href="https://github.com/soaresden/Cb2Remix" data-t="b_src">Code source</a>
           <a class="btn" href="https://github.com/soaresden/Cb2Remix/tree/remix" data-t="b_mods">Branche des mods</a>
         </div>
@@ -164,6 +165,7 @@ h2.sec{font:400 1.4rem var(--display);margin:34px 0 14px;letter-spacing:.02em} h
           <li data-t="p_3">Textes et titres redessinés en vectoriel (polices libres)</li>
           <li data-t="p_4">Menu intégré (F1) : options du Remix en direct, affichage, son</li>
           <li data-t="p_5">F2 : bascule entre graphismes d'origine et nouveaux, en pleine partie</li></ul>
+      <p style="margin-top:12px"><a href="https://github.com/soaresden/Cb2Remix/releases/latest/download/CoolBoarders2_PC.zip" data-t="p_go">Télécharger le kit PC (zip, 7 Mo) →</a></p>
     </section>
     <section class="card">
       <h2 data-t="r_t">Le Remix</h2>
@@ -198,7 +200,7 @@ h2.sec{font:400 1.4rem var(--display);margin:34px 0 14px;letter-spacing:.02em} h
   <div class="how">
     <div class="step"><b data-t="h1_t">Ton disque</b><span data-t="h1_p">Cool Boarders 2 européen ou américain, en .chd, .bin/.cue, .bin ou .iso, copié depuis ton propre CD.</span></div>
     <div class="step"><b data-t="h2_t">Le Remix</b><span data-t="h2_p">Le <a href="remix/">patcheur</a> crée ton disque modifié dans le navigateur, sur Batocera ou sur PC. Rien n'est envoyé.</span></div>
-    <div class="step"><b data-t="h3_t">Le portage natif</b><span data-t="h3_p">À compiler depuis le <a href="https://github.com/soaresden/Cb2Remix/tree/main/port">code</a> ; glisse ton .chd sur cb2native.exe, avec le BIOS PAL à côté.</span></div>
+    <div class="step"><b data-t="h3_t">Le portage natif</b><span data-t="h3_p"><a href="https://github.com/soaresden/Cb2Remix/releases/latest/download/CoolBoarders2_PC.zip">Télécharge le kit PC</a>, décompresse-le, mets ton disque (d'origine ou remixé) et ton BIOS à côté, puis double-clic sur RUNME.bat. Aucune donnée du jeu dans le kit.</span></div>
   </div>
   <p class="note" data-t="note">Aucune donnée du jeu n'est publiée : le dépôt ne contient que du code et des recettes. Tout est lu ou calculé depuis le disque du joueur (Cool Boarders 2 Europe, CHD ou BIN/CUE).</p>
 </main>
@@ -220,10 +222,10 @@ w5_t:'Real PlayStation buttons',w5_p:'Blue cross, pink square, green triangle, r
 w6_t:'Screens rebuilt in 16:9',w6_p:'Menus and still screens redrawn to the full width; videos stay 4:3.',
 h_h:'How to <span>play</span>',h1_t:'Your disc',h1_p:'European or US Cool Boarders 2, as .chd, .bin/.cue, .bin or .iso, ripped from your own CD.',
 h2_t:'The Remix',h2_p:'The <a href="remix/">patcher</a> builds your modded disc in the browser, on Batocera or on PC. Nothing is uploaded.',
-h3_t:'The native port',h3_p:'Build it from the <a href="https://github.com/soaresden/Cb2Remix/tree/main/port">code</a>; drop your .chd on cb2native.exe, with the PAL BIOS next to it.',
+h3_t:'The native port',h3_p:'<a href="https://github.com/soaresden/Cb2Remix/releases/latest/download/CoolBoarders2_PC.zip">Download the PC kit</a>, unzip it, put your disc (original or remixed) and your BIOS next to it, then double-click RUNME.bat. No game data in the kit.',
 h1:'The game, <span>decompiled</span> and ported to PC',
 lead:'Cool Boarders 2 read instruction by instruction and rewritten in C. With that, the game runs natively on Windows in high resolution and 16:9, with smooth frames. The Remix adds our mods on top.',
-b_remix:'Install the Remix',b_src:'Source code',b_mods:'Mods branch',
+b_remix:'Install the Remix',b_pc:'Download the PC port',p_go:'Download the PC kit (zip, 7 MB) →',b_src:'Source code',b_mods:'Mods branch',
 d_t:'Decompilation',d_p:'binaries (executable and 14 overlays) rebuilt byte for byte from the assembly.',
 d_1:'1,618 readable C functions, checked call by call against the original code',d_2:'Names for the game\'s functions, variables and structures',d_3:'Notes: rider physics, Competition, progression, PAL vs USA',
 p_t:'Native PC port',p_p:'cb2native.exe, no emulator, reads your own .chd.',p_1:'Internal resolution x2 to x4, sub-pixel vertices, perspective-correct textures',
