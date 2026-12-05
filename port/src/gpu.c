@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdio.h>
 #include "hd2d.h"
+#include "ciel.h"
 
 static u16 vram_buf[1024 * 512];
 u16 *gpu_vram = vram_buf;
@@ -171,6 +172,7 @@ typedef struct {
     int w, h, flipx, flipy, col;      /* rectangle : v[0] = coin, couleur, UV ; remplissage : col */
     int hd, htu0, htv0, hntu, hntv;   /* textures HD : hd_ptr[hd - 1 ...] = tuiles agrandies (0 : aucune) */
     const u16 *rep; int ru0, rv0, rw, rh;   /* élément redessiné (textes) : image HF fois plus fine de l'élément */
+    int ciel;                         /* panorama du ciel redessiné (ciel.c) */
 } Prim;
 
 /* ------------------------------------------------------------------ textures HD (contours « vectorisés »)
@@ -418,7 +420,7 @@ static inline s64 cdiv(s64 a, s64 b) { return -fdiv(-a, b); }
 static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N) {
     const RState *s = &p->st;
     const Vtx *p0 = &p->v[0], *p1 = &p->v[1], *p2 = &p->v[2];
-    int K = 2 * S, gouraud = p->gouraud, textured = p->textured, raw = p->raw, semi = p->semi, dth = p->dth && !(S > 1 && gpu_hdtex);   /* tramage : grille visible une fois agrandi */
+    int K = 2 * S, gouraud = p->gouraud, textured = p->textured, raw = p->raw, semi = p->semi, dth = p->dth && !(S > 1 && (gpu_hdtex || p->ciel));   /* tramage : grille visible une fois agrandi */
     s64 x0 = (s64)p0->fx * K, y0 = (s64)p0->fy * K, x1 = (s64)p1->fx * K, y1 = (s64)p1->fy * K, x2 = (s64)p2->fx * K, y2 = (s64)p2->fy * K;
     int X1 = p->minx * S - S, X2 = p->maxx * S + S, Y1 = p->miny * S - S, Y2 = p->maxy * S + S;
     int cx1 = s->cx1 * S, cy1 = s->cy1 * S, cx2 = s->cx2 * S + S - 1, cy2 = s->cy2 * S + S - 1;
@@ -454,7 +456,7 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
         double a0 = k ? p0->v : p0->u, a1 = k ? p1->v : p1->u, a2 = k ? p2->v : p2->u;
         at[na][0] = (w[0] * a0 + w[1] * a1 + w[2] * a2) * inv + 0.0001; at[na][1] = (A[0] * a0 + A[1] * a1 + A[2] * a2) * inv; at[na][2] = (B[0] * a0 + B[1] * a1 + B[2] * a2) * inv; na++;
     }
-    int fr = p0->r, fg = p0->g, fb = p0->b, hd = S > 1 && (p->hd || p->rep);
+    int fr = p0->r, fg = p0->g, fb = p0->b, hd = S > 1 && (p->hd || p->rep || p->ciel);
     if (hd) { umax += 0.999; vmax += 0.999; }
     for (int Y = Y1; Y <= Y2; Y++) {
         if (OWN(Y)) {
@@ -477,8 +479,8 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
                         double iq = 1.0 / val[ia_u], fu = val[ia_u + 1] * iq + 0.0001, fv = val[ia_u + 2] * iq + 0.0001;
                         fu = fu < umin ? umin : fu > umax ? umax : fu; fv = fv < vmin ? vmin : fv > vmax ? vmax : fv;
                         u = (int)fu; v = (int)fv;
-                        if (hd) got = hd_tex(p, fu, fv, &tx);
-                    } else if (textured) { u = (int)val[ia_u]; v = (int)val[ia_u + 1]; if (hd) got = hd_tex(p, val[ia_u], val[ia_u + 1], &tx); }
+                        if (hd) got = p->ciel ? ciel_tex(s->pg_x, fu, fv, X, Y, &tx) : hd_tex(p, fu, fv, &tx);
+                    } else if (textured) { u = (int)val[ia_u]; v = (int)val[ia_u + 1]; if (hd) got = p->ciel ? ciel_tex(s->pg_x, val[ia_u], val[ia_u + 1], X, Y, &tx) : hd_tex(p, val[ia_u], val[ia_u + 1], &tx); }
                     if (textured && !got) tx = texel(s, u, v);
                     u16 c; int sm;
                     if (shade_t(s, nx, ny, r, g, b, tx, textured, raw, semi, dth, &c, &sm)) plot(s, d, c, sm);
@@ -600,6 +602,11 @@ static void render_list(Prim *list, int n, u16 *buf) {
     if (!n || !buf) return;
     if ((gpu_hdtex || gpu_hd2d) && gpu_scale > 1) { hd_prepass(list, n); if (hd_nb) run_job(hd_build_part); }
     else for (int i = 0; i < n; i++) { list[i].hd = 0; list[i].rep = 0; }
+    /* fond des courses redessiné (ciel.c) : les quadrilatères du dôme qui lisent le panorama */
+    int nc = 0;
+    for (int i = 0; i < n; i++) { Prim *p = &list[i]; const RState *s = &p->st;
+        p->ciel = gpu_scale > 1 && ciel_on && p->kind == 0 && p->textured && ciel_reconnait(s->pg_x, s->pg_y, s->pg_depth, s->clut_x, s->clut_y); nc += p->ciel; }
+    if (nc && !ciel_prepare(tex_src)) for (int i = 0; i < n; i++) list[i].ciel = 0;
     run_list = list; run_n = n; run_buf = buf;
     run_job(run_part);
 }
