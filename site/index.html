@@ -50,7 +50,7 @@ footer{color:var(--mut);font-size:.85rem;padding:20px 0 40px;text-align:center}
 .dots button{width:9px;height:9px;padding:0;border-radius:50%;border:0;background:var(--line2);cursor:pointer}
 .dots button.on{background:var(--acc)}
 h2.sec{font:400 1.4rem var(--display);margin:34px 0 14px;letter-spacing:.02em} h2.sec span{color:var(--acc)}
-.keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.keys{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
 .key{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px;color:#c9daec}
 .key kbd{display:inline-block;min-width:34px;text-align:center;font:800 .85rem var(--body);color:var(--snow);background:#24406a;border:1px solid var(--line2);border-bottom-width:3px;border-radius:7px;padding:3px 7px;margin:0 4px 6px 0}
 .key b{display:block;color:var(--snow);margin-bottom:2px}
@@ -130,13 +130,14 @@ h2.sec{font:400 1.4rem var(--display);margin:34px 0 14px;letter-spacing:.02em} h
     <div class="key"><kbd>F1</kbd><kbd>Échap</kbd><b data-t="k1_t">Menu intégré</b><span data-t="k1_p">Mods du Remix, résolution, 16:9, son. À la manette : L3 + R3.</span></div>
     <div class="key"><kbd>F2</kbd><b data-t="k2_t">Ancien / nouveau</b><span data-t="k2_p">Graphismes d'origine ou redessinés, en pleine course. À la manette : clic du stick droit seul.</span></div>
     <div class="key"><kbd>Alt</kbd><kbd>Entrée</kbd><b data-t="k3_t">Plein écran</b><span data-t="k3_p">Ou F11. La fenêtre garde le format choisi (4:3 ou 16:9).</span></div>
+    <div class="key"><kbd>F5</kbd><kbd>F9</kbd><b data-t="k5_t">Sauvegarde rapide</b><span data-t="k5_p">Sauver, recharger, n'importe où. À la manette : stick droit enfoncé + LB / RB.</span></div>
     <div class="key"><kbd>Tab</kbd><b data-t="k4_t">Accéléré</b><span data-t="k4_p">Maintenu, pour passer les chargements et les attentes.</span></div>
   </div>
   <h2 class="sec" data-t="r_h">En <span>chantier</span></h2>
   <div class="road">
     <div class="step"><span class="tag go" data-t="t_go">en cours</span><b data-t="w1_t">Deux disques, deux bandes-son</b><span data-t="w1_p">Le portage et le Remix pour le disque américain aussi, et les musiques de l'un dans l'autre, dans les deux sens.</span></div>
     <div class="step"><span class="tag go" data-t="t_go2">en cours</span><b data-t="w2_t">Neige poudreuse et lumière</b><span data-t="w2_p">Poudreuse soulevée par la planche, éclairage plus naturel ; coupable dans le menu, comme tout le reste.</span></div>
-    <div class="step"><span class="tag go" data-t="t_go3">en cours</span><b data-t="w3_t">Confort</b><span data-t="w3_p">Sauvegarde rapide, jauge de charge des figures, intro passable.</span></div>
+    <div class="step"><span class="tag ok" data-t="t_go3">fait</span><b data-t="w3_t">Confort</b><span data-t="w3_p">Sauvegarde rapide (F5, F9), jauge de charge des figures, intro passable : onglet CONFORT du menu.</span></div>
     <div class="step"><span class="tag ok" data-t="t_ok">fait</span><b data-t="w4_t">Textes et HUD redessinés</b><span data-t="w4_p">Titres, chronos, places, points du Big Air : mêmes couleurs et dégradés, en polices libres, nets en x4.</span></div>
     <div class="step"><span class="tag ok" data-t="t_ok2">fait</span><b data-t="w5_t">Vraies touches PlayStation</b><span data-t="w5_p">Croix bleue, carré rose, triangle vert, rond rouge, jusque sur l'écran titre (Remix v90).</span></div>
     <div class="step"><span class="tag go" data-t="t_go4">ensuite</span><b data-t="w6_t">Écrans recomposés en 16:9</b><span data-t="w6_p">Menus et écrans fixes redessinés à la largeur de l'écran ; les vidéos restent en 4:3.</span></div>
@@ -155,11 +156,11 @@ const T={en:{kicker:'PlayStation · PAL SCES-00992 · US SCUS-94358 in progress'
 s1:'Air control in a race',s2:'Jicchi, Nick and Kelly, finally playable',s3:'SSX style boost',s4:'16:9 widescreen',s5:'Boss, Gray and Snowman in the championship',s6:'Your Remix, set in the game',
 k_h:'The PC port, <span>hands on</span>',k1_t:'Built-in menu',k1_p:'Remix mods, resolution, 16:9, sound. On a pad: L3 + R3.',
 k2_t:'Old / new',k2_p:'Original or redrawn graphics, mid-race. On a pad: click the right stick alone.',
-k3_t:'Fullscreen',k3_p:'Or F11. The window keeps the chosen shape (4:3 or 16:9).',k4_t:'Fast forward',k4_p:'Hold it to skip loads and waits.',
-r_h:'Work in <span>progress</span>',t_go:'in progress',t_go2:'in progress',t_go3:'in progress',t_go4:'next',t_ok:'done',t_ok2:'done',
+k3_t:'Fullscreen',k3_p:'Or F11. The window keeps the chosen shape (4:3 or 16:9).',k5_t:'Quick save',k5_p:'Save and reload anywhere. On a pad: right stick pressed + LB / RB.',k4_t:'Fast forward',k4_p:'Hold it to skip loads and waits.',
+r_h:'Work in <span>progress</span>',t_go:'in progress',t_go2:'in progress',t_go3:'done',t_go4:'next',t_ok:'done',t_ok2:'done',
 w1_t:'Two discs, two soundtracks',w1_p:'The port and the Remix for the US disc too, and each disc\'s music in the other, both ways.',
 w2_t:'Powder snow and light',w2_p:'Powder kicked up by the board, more natural lighting; can be switched off in the menu, like everything else.',
-w3_t:'Comfort',w3_p:'Quick save, trick charge meter, skippable intro.',
+w3_t:'Comfort',w3_p:'Quick save (F5, F9), trick charge meter, skippable intro: CONFORT tab of the menu.',
 w4_t:'Redrawn texts and HUD',w4_p:'Titles, timers, places, Big Air points: same colours and gradients, in free fonts, sharp at x4.',
 w5_t:'Real PlayStation buttons',w5_p:'Blue cross, pink square, green triangle, red circle, right up to the title screen (Remix v90).',
 w6_t:'Screens rebuilt in 16:9',w6_p:'Menus and still screens redrawn to the full width; videos stay 4:3.',
