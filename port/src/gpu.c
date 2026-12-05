@@ -10,6 +10,7 @@
 #include "hd2d.h"
 #include "ciel.h"
 #include "fx.h"
+#include "costumes.h"
 
 static u16 vram_buf[1024 * 512];
 u16 *gpu_vram = vram_buf;
@@ -397,6 +398,13 @@ static void hd_prepass(Prim *list, int n) {
             if (r >= 0 && (p->rep = hd2d_image(r, HF))) { p->ru0 = u0; p->rv0 = v0; p->rw = u1 - u0 + 1; p->rh = v1 - v0 + 1; continue; }
         }
     tiles:
+        /* textures 3D redessinées (costumes.c : vêtements des riders) : image fine de la zone de texture reconnue,
+         * lue comme un élément redessiné (p->rep) ; sinon les tuiles lissées ci-dessous */
+        if (p->kind == 0 && costumes_on) {
+            int ru0, rv0, rw, rh;
+            costumes_trace(tex_src, s->pg_x, s->pg_y, s->pg_depth, s->clut_x, s->clut_y, u0, v0, u1, v1);
+            if ((p->rep = costumes_find(tex_src, s->pg_x, s->pg_y, s->pg_depth, s->clut_x, s->clut_y, HF, &ru0, &rv0, &rw, &rh))) { p->ru0 = ru0; p->rv0 = rv0; p->rw = rw; p->rh = rh; continue; }
+        }
         if (!gpu_hdtex) continue;
         int tu0 = u0 >> 5, tu1 = u1 >> 5, tv0 = v0 >> 5, tv1 = v1 >> 5, nt = (tu1 - tu0 + 1) * (tv1 - tv0 + 1);
         if (hd_np + nt > hd_cap) {
@@ -422,7 +430,7 @@ static inline s64 cdiv(s64 a, s64 b) { return -fdiv(-a, b); }
 static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N) {
     const RState *s = &p->st;
     const Vtx *p0 = &p->v[0], *p1 = &p->v[1], *p2 = &p->v[2];
-    int K = 2 * S, gouraud = p->gouraud, textured = p->textured, raw = p->raw, semi = p->semi, dth = p->dth && !(S > 1 && (gpu_hdtex || p->ciel));   /* tramage : grille visible une fois agrandi */
+    int K = 2 * S, gouraud = p->gouraud, textured = p->textured, raw = p->raw, semi = p->semi, dth = p->dth && !(S > 1 && (gpu_hdtex || p->ciel || p->rep));   /* tramage : grille visible une fois agrandi */
     s64 x0 = (s64)p0->fx * K, y0 = (s64)p0->fy * K, x1 = (s64)p1->fx * K, y1 = (s64)p1->fy * K, x2 = (s64)p2->fx * K, y2 = (s64)p2->fy * K;
     int X1 = p->minx * S - S, X2 = p->maxx * S + S, Y1 = p->miny * S - S, Y2 = p->maxy * S + S;
     int cx1 = s->cx1 * S, cy1 = s->cy1 * S, cx2 = s->cx2 * S + S - 1, cy2 = s->cy2 * S + S - 1;
@@ -611,7 +619,7 @@ static void run_job(void (*f)(int, int)) {
 /* dessine la liste dans une mémoire à l'échelle gpu_scale (le processeur émulé attend : aucune course) */
 static void render_list(Prim *list, int n, u16 *buf) {
     if (!n || !buf) return;
-    if ((gpu_hdtex || gpu_hd2d) && gpu_scale > 1) { hd_prepass(list, n); if (hd_nb) run_job(hd_build_part); }
+    if ((gpu_hdtex || gpu_hd2d || costumes_on) && gpu_scale > 1) { costumes_pass(); hd_prepass(list, n); if (hd_nb) run_job(hd_build_part); if (costumes_pending()) run_job(costumes_build_part); }
     else for (int i = 0; i < n; i++) { list[i].hd = 0; list[i].rep = 0; }
     /* fond des courses redessiné (ciel.c) : les quadrilatères du dôme qui lisent le panorama */
     int nc = 0;

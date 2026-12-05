@@ -28,6 +28,7 @@
  *   --no-textes          textes du jeu d'origine (sinon redessinés en vectoriel en x2..x4)
  *   --no-ciel            fond des courses d'origine (sinon panorama redessiné en x2..x4, ciel.c)
  *   --dump-2d F:fichier  outil : éléments 2D texturés de l'image F et mémoire vidéo (pour tools/hd2d.py)
+ *   --costumes / --no-costumes   matières des costumes des riders en x2..x4 (costumes.c ; sinon cb2native.ini)
  *   --no-subpixel        sommets entiers comme la console (sinon positions exactes du GTE)
  *   --poke F:ADR:VAL     écrit le mot de 16 bits VAL (hexadécimal) à l'adresse ADR de la RAM à l'image F (essais :
  *                        parcours débloqués…)
@@ -51,6 +52,7 @@
 #include "menu.h"
 #include "ciel.h"
 #include "fx.h"
+#include "costumes.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -634,6 +636,7 @@ static void win_poll(void) {                  /* messages, manette, réglages du
     gpu_subpixel = cfg.subpix && !classic; gpu_perspective = cfg.persp && !classic; gpu_interp = cfg.interp;
     gpu_hdtex = cfg.hdtex && !classic; gpu_hd2d = cfg.hd2d && !classic; ciel_on = ciel_cfg && !classic;
     fx_snow = cfg.snow && !classic; fx_light = cfg.light && !classic;
+    costumes_on = cfg.costumes && !classic;
     if (want_wide() != win_wide) apply_window();   /* option 16:9 changée (menu ou écran REMIX du jeu) : la fenêtre suit */
     /* images fluides : l'émulation garde sa cadence (50 VBlank par seconde), l'affichage suit l'écran
      * (60 Hz ou plus) et redessine la dernière image du jeu à l'instant voulu, sommets interpolés */
@@ -914,7 +917,7 @@ static void hl_vblank(void) {
 int main(int argc, char **argv) {
     P = &machine;
     const char *collectf = 0, *gendir = 0, *proff = 0, *coverf = 0;
-    const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, fx_on = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0;
+    const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, fx_on = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0, costumes_opt = 0;
     int skip_opt = 0, jauge_opt = 0; (void)jauge_opt;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bios") && i + 1 < argc) bios = argv[++i];
@@ -949,6 +952,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--no-hdtex")) nohd = 1;
         else if (!strcmp(argv[i], "--hdtex")) cfg.hdtex = 1;
         else if (!strcmp(argv[i], "--no-textes")) nohd2d = 1;
+        else if (!strcmp(argv[i], "--costumes")) costumes_opt = 1;
+        else if (!strcmp(argv[i], "--no-costumes")) costumes_opt = -1;
         else if (!strcmp(argv[i], "--no-ciel")) ciel_sync = -1;
         else if (!strcmp(argv[i], "--poke") && i + 1 < argc && npoke < 32) {
             char *e; pokes[npoke].f = (int)strtol(argv[++i], &e, 10);
@@ -1078,6 +1083,8 @@ int main(int argc, char **argv) {
     gpu_hdtex = cfg.hdtex;
     if (nohd2d) cfg.hd2d = 0;
     gpu_hd2d = cfg.hd2d;
+    if (costumes_opt) cfg.costumes = costumes_opt > 0;
+    costumes_on = cfg.costumes;
     if (headless >= 0) { cfg.snow = fx_on & 1; cfg.light = fx_on >> 1 & 1; }
     fx_snow = cfg.snow; fx_light = cfg.light;
     if (headless >= 0) cfg.interp = interp_opt;

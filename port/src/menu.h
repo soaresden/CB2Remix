@@ -3,7 +3,7 @@
 #include "psx.h"
 #include <stdio.h>
 
-typedef struct { int fullscreen, aspect, smooth, volume, scale, res, subpix, persp, interp, hdtex, hd2d, skip_intro, jauge, music, snow, light, remix_menu; } Settings;   /* aspect : 0 auto, 1 4:3, 2 16:9 ; scale 0..3 = fenêtre ; res 0..3 = rendu x1..x4 ; subpix : sommets précis ; persp : perspective des textures ; interp : images interpolées ; hdtex : textures lissées ; hd2d : textes redessinés ; skip_intro : démarrage à l'écran titre ; jauge : jauge de charge des figures ; music : musiques de l'autre version ; snow : neige poudreuse ; light : éclairage réaliste ; remix_menu : entrée REMIX du menu du jeu visible (0 : cachée, le menu F1 la remplace) */
+typedef struct { int fullscreen, aspect, smooth, volume, scale, res, subpix, persp, interp, hdtex, hd2d, skip_intro, jauge, music, snow, light, remix_menu, costumes; } Settings;   /* aspect : 0 auto, 1 4:3, 2 16:9 ; scale 0..3 = fenêtre ; res 0..3 = rendu x1..x4 ; subpix : sommets précis ; persp : perspective des textures ; interp : images interpolées ; hdtex : textures lissées ; hd2d : textes redessinés ; skip_intro : démarrage à l'écran titre ; jauge : jauge de charge des figures ; music : musiques de l'autre version ; snow : neige poudreuse ; light : éclairage réaliste ; remix_menu : entrée REMIX du menu du jeu visible (0 : cachée, le menu F1 la remplace) ; costumes : matières des costumes des riders (costumes.c) */
 extern Settings cfg;
 extern char cfg_music_path[700];      /* disque des musiques de l'autre version (musiques_de= dans le .ini) */
 extern int menu_open, menu_tab, menu_cursor;
