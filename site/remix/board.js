@@ -64,6 +64,22 @@
     if (h[4] !== 0x82) throw new Error("en-tête de sauvegarde introuvable dans l'exécutable");
     return h;
   }
+  // without the player's disc: our own save header (no byte of the game): title "ＣＯＯＬ ＢＯＡＲＤＥＲＳ ２ ＢＯＡＲＤ"
+  // in Shift-JIS full-width letters, and a 16x16 icon drawn here (a snowboard). Only the console's memory card manager
+  // shows it: the game's load (SCES_009.92, 0x8001B2B8) seeks past the 0x200 header, reads the board and checks only
+  // "ORGBOARD" and the checksum (0x8001B3A8).
+  function ownHeader() {
+    const h = new Uint8Array(0x200); h[0] = 0x53; h[1] = 0x43; h[2] = 0x11; h[3] = 0x02;
+    let o = 4; for (const ch of 'COOL BOARDERS 2 BOARD') { const v = ch === ' ' ? 0x8140 : ch >= '0' && ch <= '9' ? 0x824f + ch.charCodeAt(0) - 48 : 0x8260 + ch.charCodeAt(0) - 65; h[o++] = v >> 8; h[o++] = v & 0xff; }
+    const pal = [0, 0x7fff, 0x0d7f, 0x021f, 0x5000, 0x2108];   // transparent, white, orange, dark orange, blue, dark grey (15-bit BGR)
+    pal.forEach((c, k) => { h[0x60 + 2 * k] = c & 0xff; h[0x61 + 2 * k] = c >> 8; });
+    const px = (x, y, c) => { const i = 0x80 + y * 8 + (x >> 1); h[i] = x & 1 ? (h[i] & 0x0f) | (c << 4) : (h[i] & 0xf0) | c; };
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {   // a board on a diagonal, white edge, bindings
+      const d = Math.abs(x + y - 15) / Math.SQRT2, a = Math.abs(x - y) / Math.SQRT2;
+      if (d <= 2.6 && a <= 7.2) px(x, y, d > 1.8 || a > 6.4 ? 1 : (x === 5 && y === 10) || (x === 10 && y === 5) ? 5 : x + y === 15 ? 3 : 2);
+    }
+    return h;
+  }
   function quant(px, n) { // median cut + k-means (shared with the skins)
     let boxes = [px];
     while (boxes.length < n) {
@@ -101,6 +117,6 @@
     }
     return out.length === 21 ? out : [];
   }
-  const api = { originals, W, H, NAME, NAMES, STYLES, newCard, cardOK, readFile, writeFile, decode, encode, header, checksum, quant };
+  const api = { originals, W, H, NAME, NAMES, STYLES, newCard, cardOK, readFile, writeFile, decode, encode, header, ownHeader, checksum, quant };
   if (typeof module !== 'undefined') module.exports = api; else root.Board = api;
 })(this);
