@@ -965,3 +965,28 @@ paquet, seuls les paramètres de l'op `crewmenu` d'ED_CHR71 changent (vérifié 
 lettres rendues par police près). Vérifié dans Beetle PSX (tous les mods) : WEAR, la tête suit le corps sous tous les
 angles (face avec les bras croisés, profil, dos), plus de verres cyan ; BOARDER après validation de la tenue, idem ;
 Boss tatoué inchangé (modèle du jeu). Les courses ne sont pas concernées (BOSS1.FBD, modèle de course du jeu).
+
+v93 : **Boss en tenue noire : la tête du Boss tatoué du menu** (mod `crew`, `crew.BOSS_MENU`, `modular.head_merge`). Sur
+BOARDER et WEAR, le Boss noir gardait « double lunette » et une tête « pas propre » à x4 : la tête du modèle de fin
+ED_CHR71 est un autre maillage (138 sommets, 218 triangles, contre 79 / 148 pour la tête du menu) qui reprend la même
+zone de visage de la texture (u 0..63, v 48..111) avec ses propres coordonnées : la bande des lunettes peintes
+(verres jaune-vert, monture rouge, branche noire, v 48..55) est reprise par plusieurs groupes de facettes (visage,
+tempes, arrière du crâne), d'où deux paires un peu décalées ; crâne et nuque, eux, venaient de la texture de fin
+(autre palette), plus grossiers et tachés.
+Maintenant le Boss noir est **le modèle de menu du Boss du jeu** (TITLE/CHR.DAT, entrée 38 : 13 parties, celui du Boss
+tatoué, même animation, chauve, une seule paire de lunettes peinte sur le visage) avec la texture de son modèle de fin
+(ENDING.FBD x 704, y 256 : même disposition que la texture du menu, combinaison squelette noire sur le corps), sauf
+les texels de la tête (u 0..63 v 48..111 et u 96..127 v 32..47, vérifié : aucun texel du corps dedans, aucun de la tête
+dehors) repris de la texture du menu (MAIN_SEL.FBD x 640, y 256, palette 768,484). Une seule palette de 256 pour la
+colonne : `head_merge` garde les indices utilisés hors de la tête (138), donne à une couleur de la tête déjà présente
+son indice, et aux autres (132) les 118 indices libres ; les 14 en trop, les plus proches d'une couleur du corps (écart
+d'une unité sur un canal 5 bits), prennent cette couleur. Tête identique au Boss tatoué à 95,5 % des texels, le reste
+à une unité près ; texture du corps identique à la v92 au texel près
+(le corps prend le maillage du menu, à la même disposition).
+Moteurs : l'op `crewmenu` prend deux paramètres de plus, `entry` (entrée de l'archive où lire le TMD, 0 par défaut) et
+`head` ([fichier, x, y, x palette, y palette, rectangles]) ; même code dans `modular.py` et `disc.js` (JS = Python
+vérifié). Aucun code du jeu changé, aucun nouveau type d'op ; dans le paquet, seule l'op `crewmenu` du Boss change
+(paramètre `drop` de la v92 retiré) ; sur le disque, seuls ses 21 secteurs changent.
+Vérifié dans Beetle PSX (tous les mods) et dans le portage à x4 : WEAR (dos, face, profil), BOARDER après validation de
+la tenue, Big Air de la Compétition en noir (modèle de course BOSS1 : images du portage identiques à la v92) ; Boss
+tatoué identique à la v92 (images du portage identiques).

@@ -606,7 +606,7 @@ def ops(disc):
 # the menu with the hands apart and the board; texture in ENDING/ENDING.FBD). menu_chunk() turns one into a menu
 # model (hands joined to the forearms, board left out, 3040 lower, texture moved to the base rider's column),
 # already "mapped" (absolute pointers) for MENU_BUF where the game code loads it when the rider is selected.
-ENDING_MODELS = ['/ENDING/S_CHR/ED_CHR41.DAT', '/ENDING/S_CHR/ED_CHR51.DAT', '/ENDING/S_CHR/ED_CHR61.DAT', '/ENDING/S_CHR/ED_CHR71.DAT', '/ENDING/S_CHR/ED_CHRCG.DAT']
+ENDING_MODELS = ['/ENDING/S_CHR/ED_CHR41.DAT', '/ENDING/S_CHR/ED_CHR51.DAT', '/ENDING/S_CHR/ED_CHR61.DAT', '/TITLE/CHR.DAT', '/ENDING/S_CHR/ED_CHRCG.DAT']   # v93: Boss's own menu model (BOSS_MENU)
 ENDING_FBD = '/ENDING/ENDING.FBD'
 MENU_BUF = 0x801C2000; MENU_SAVE = 0x801D2000          # free RAM in the menu (left-over copy of MAIN_SEL.FBD)
 M_CLUT = 0x7600; M_IMG = 0x7A00   # palette row(s) 0x7600 (and 0x7800: 2 rows)
@@ -686,17 +686,19 @@ def menu_chunk(archive, fbd, k, dest=MENU_BUF):
     return modular.crew_menu_chunk(archive, fbd, menu_params(k, dest))
 
 
-# Boss's ending head has hair (60 primitives textured in a square, u 96..127, v 0..31, that is white in ENDING.FBD: the
-# player's Boss is bald) and a second pair of sunglasses (6 triangles 212..217, white frame and cyan lenses, u 64..95,
-# v 112..143) standing out of the back of the skull: both left out (v92; his face keeps the red glasses painted on
-# it, as on his portrait). v57..v91 also turned the head half a turn ('flip'): wrong, the ending model faces +z like
-# the menu's (face, sternum of the suit and crossed arms on the same side, as Jicchi / Nick / Kelly): the face was on
-# the back and the cyan lenses in front, seen as two strange eyes beside the head when the model turns.
+# Boss in black (v93): the game's own menu model of Boss (TITLE/CHR.DAT entry 38: 13 parts, the tattooed Boss of
+# the BOARDER screen, his head and his one pair of glasses painted on the face) with the texture of his ending model
+# (ENDING.FBD x 704: same layout as the menu's, the black skeleton suit on the body) except the head's texels, u 0..63
+# v 48..111 and u 96..127 v 32..47, taken from the menu texture (MAIN_SEL.FBD x 640, y 256, palette 768,484):
+# modular.head_merge gives them room in the palette. v57..v92 used the ending model ED_CHR71 itself: its head has
+# hair (60 primitives in a white square, dropped), a second pair of sunglasses (6 triangles, dropped in v92) and its
+# own face and scalp, coarser and seen with two pairs of glasses at x4 (painted ones on the face and the frame of
+# the face polygons, slightly apart); v57..v91 also turned that head half a turn ('flip', wrong).
 # Cindy's unused ending outfit (ED_CHRCG: no board, 15 parts, Cindy's texture at x 384 in ENDING.FBD, both her palette
 # rows: hips and legs on the second one, as her ending model ED_CHR21), shown in Cindy's menu column and rows 480 / 481
 CINDY_MENU = {'pal2': [2, 9, 10, 11, 12, 13, 14], 'copy': [32, 80, 96, 0, 32, 32]}   # + her fringe: the white square (u 96, v 0) gets hair (u 32, v 80)
-BOSS_MENU = {'drop': [[0, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 204, 205, 206, 207, 208, 209, 210, 211,
-                                          212, 213, 214, 215, 216, 217]]]}
+BOSS_TMD = 38
+BOSS_MENU = {'entry': BOSS_TMD, 'yshift': 0, 'parts': [[i] for i in range(13)], 'head': ['/TITLE/MAIN_SEL.FBD', 640, 256, 768, 484, [[0, 48, 64, 64], [96, 32, 32, 16]]]}
 MENU_MAGIC = 0x4D575243   # 'CRWM' (+ 1..3)
 END_TEX = [((512, 256), (768, 485)), ((576, 256), (768, 486)), ((640, 256), (768, 487)), ((704, 256), (768, 484)), ((384, 0), (768, 480))]   # Jicchi, Nick, Kelly, Boss, Cindy in ENDING.FBD
 
