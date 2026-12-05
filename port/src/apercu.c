@@ -26,7 +26,8 @@ static char etiq[2][24], note[160];
 static double derniere_ms;
 
 /* ce dont dépend l'aperçu : refait quand ça change */
-typedef struct { int ligne, flips, scale, hdtex, hd2d, ciel, snow, light, subpix, persp, interp, smooth, wide, course; u32 frames; } Cle;
+extern int gpu_arbres;                     /* arbres redessinés (gpu.c / arbres.c) */
+typedef struct { int ligne, flips, scale, hdtex, hd2d, arbres, ciel, snow, light, subpix, persp, interp, smooth, wide, course; u32 frames; } Cle;
 static Cle cle = { -1 };
 static int relance_n; static double relance_t;      /* panorama du ciel en calcul (fenêtre : en arrière-plan) : on refait l'aperçu un peu plus tard */
 
@@ -110,7 +111,7 @@ static void boite_cadre(const int box[4], double zmin, double zmax, double marge
 }
 
 void apercu_maj(int ligne, int wide, int en_course) {
-    Cle k = { ligne, (int)gpu_flips, gpu_scale, gpu_hdtex, gpu_hd2d, ciel_on, fx_snow, fx_light, gpu_subpixel, gpu_perspective, cfg.interp, cfg.smooth, wide, en_course, P->frames };
+    Cle k = { ligne, (int)gpu_flips, gpu_scale, gpu_hdtex, gpu_hd2d, gpu_arbres, ciel_on, fx_snow, fx_light, gpu_subpixel, gpu_perspective, cfg.interp, cfg.smooth, wide, en_course, P->frames };
     if (!memcmp(&k, &cle, sizeof k)) {
         if (relance_n && maintenant() - relance_t > 700) relance_n--; else return;   /* le fond HD se calculait : on réessaie */
     } else relance_n = 0;
@@ -123,7 +124,7 @@ void apercu_maj(int ligne, int wide, int en_course) {
     int box[4]; double cx = 0.5, cy = 0.6, z = 0.3; int r0 = 0, r1 = 0;
     switch (ligne) {
     case 0: sans_images = 1; snprintf(note, sizeof note, "Pas d'aperçu : la même image, sur tout l'écran."); break;
-    case 12: sans_images = 1; snprintf(note, sizeof note, "Pas d'aperçu : la même image, dans une fenêtre plus grande."); break;
+    case 13: sans_images = 1; snprintf(note, sizeof note, "Pas d'aperçu : la même image, dans une fenêtre plus grande."); break;
     case 1:                                        /* format : la même image en 4:3 et en 16:9 */
         disposition = 1; snprintf(etiq[0], sizeof etiq[0], "4:3"); snprintf(etiq[1], sizeof etiq[1], "16:9");
         r0 = r1 = rendre(S, -1, -1, -1, -1, -1, 0, 0, 1, 0); if (r0) { recadrer(&cote[0], 0.5, 0.5, 1); copier(&cote[1], &cote[0]); }
@@ -186,7 +187,18 @@ void apercu_maj(int ligne, int wide, int en_course) {
             if (relance_n) relance_t = maintenant();
         } else { relance_n = 0; snprintf(note, sizeof note, S == 1 ? "Aperçu en x2 : sans effet en résolution x1." : "Montagnes et ciel du fond redessinés en haute définition."); }
         break;
-    case 9:                                        /* neige poudreuse */
+    case 9: {                                      /* arbres redessinés */
+        int s_arb = gpu_arbres;
+        gpu_arbres = 1; r1 = rendre(S2, -1, -1, -1, -1, -1, 0, RR_WHAT_ARB, 1, box);
+        if (r1 & 2) boite_cadre(box, 0.25, 0.4, 1.2, &cx, &cy, &z); else { cx = 0.5; cy = 0.4; z = 0.35; }
+        if (r1) recadrer(&cote[1], cx, cy, z);
+        gpu_arbres = 0; r0 = rendre(S2, -1, -1, -1, -1, -1, 0, 0, 1, 0); if (r0) recadrer(&cote[0], cx, cy, z);
+        gpu_arbres = s_arb;
+        etiq_actuel = s_arb ? 1 : 0;
+        if (!(r1 & 2)) snprintf(note, sizeof note, "Pas d'arbre dans cette image (visible en course).");
+        else snprintf(note, sizeof note, S == 1 ? "Aperçu en x2 : sans effet en résolution x1." : "Détail agrandi : sapins et haies redessinés (aiguilles, neige), mêmes couleurs.");
+        break; }
+    case 10:                                        /* neige poudreuse */
         r1 = rendre(S2, -1, -1, -1, 1, -1, RR_SNOW, RR_WHAT_SNOW, 1, box);
         if (r1 & 2) { boite_cadre(box, 0.35, 0.35, 1, &cx, &cy, &z); if (cy < 0.5) cy = 0.5; if (cy > 0.7) cy = 0.7; } else { cx = 0.5; cy = 0.65; z = 0.35; }
         if (r1) recadrer(&cote[1], cx, cy, z);
@@ -195,7 +207,7 @@ void apercu_maj(int ligne, int wide, int en_course) {
         if (!(r1 & 2)) snprintf(note, sizeof note, "Pas de neige dans cette image (visible en course).");
         else snprintf(note, sizeof note, S == 1 ? "Aperçu en x2 : sans effet en résolution x1." : "Détail agrandi : relief et paillettes de la neige (effet dans l'image, le jeu ne change pas).");
         break;
-    case 10:                                       /* éclairage réaliste */
+    case 11:                                       /* éclairage réaliste */
         r1 = rendre(S2, -1, -1, -1, -1, 1, 0, RR_WHAT_3D, 1, box);
         if (r1) recadrer(&cote[1], 0.5, 0.5, 0.7);
         r0 = rendre(S2, -1, -1, -1, -1, 0, 0, 0, 1, 0); if (r0) recadrer(&cote[0], 0.5, 0.5, 0.7);
@@ -203,7 +215,7 @@ void apercu_maj(int ligne, int wide, int en_course) {
         if (!(r1 & 2)) snprintf(note, sizeof note, "Pas de décor en 3D dans cette image (visible en course).");
         else snprintf(note, sizeof note, S == 1 ? "Aperçu en x2 : sans effet en résolution x1." : "Occlusion ambiante (creux assombris) et brume au loin.");
         break;
-    case 11:                                       /* images fluides : image du jeu, puis image intermédiaire */
+    case 12:                                       /* images fluides : image du jeu, puis image intermédiaire */
         snprintf(etiq[0], sizeof etiq[0], "image du jeu"); snprintf(etiq[1], sizeof etiq[1], "intermédiaire");
         r0 = rendre(S, -1, -1, -1, -1, -1, 0, 0, 1, 0); if (r0) recadrer(&cote[0], 0.5, 0.6, 0.45);
         r1 = rendre(S, -1, -1, -1, -1, -1, 0, 0, 0.5, 0); if (r1) recadrer(&cote[1], 0.5, 0.6, 0.45);

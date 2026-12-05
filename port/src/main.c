@@ -25,9 +25,11 @@
  *                        capture ce que montrerait la fenêtre r VBlank avant la fin de l'image F
  *   --no-perspective     textures plaquées sans perspective, comme la console
  *   --hdtex / --no-hdtex textures lissées en x2..x4 (essai) / d'origine
+ *   --arbres / --no-arbres arbres redessinés en x2..x4 (sapins, haies ; en test : coupés sauf --arbres)
  *   --no-textes          textes du jeu d'origine (sinon redessinés en vectoriel en x2..x4)
  *   --no-ciel            fond des courses d'origine (sinon panorama redessiné en x2..x4, ciel.c)
  *   --dump-2d F:fichier  outil : éléments 2D texturés de l'image F et mémoire vidéo (pour tools/hd2d.py)
+ *   --dump-3d F:fichier  outil : pareil, triangles du décor 3D compris (kind 3 ; pour tools/arbres.py)
  *   --no-subpixel        sommets entiers comme la console (sinon positions exactes du GTE)
  *   --poke F:ADR:VAL     écrit le mot de 16 bits VAL (hexadécimal) à l'adresse ADR de la RAM à l'image F (essais :
  *                        parcours débloqués…)
@@ -582,9 +584,11 @@ static void draw_menu(HDC dc, int cw, int ch) {
     }
     y = py + lh * 3 + lh / 3;
     int ytop = y;
-    for (int i = 0; i < n; i++, y += lh) {
+    int ybas = py + ph - lh / 3 - fh * 2 - fh / 2 - lh / 3 - (menu_auto_status[0] ? fh * 2 : 0);   /* haut du pied du menu */
+    int ls = n > 0 && (ybas - ytop) / n < lh ? (ybas - ytop) / n : lh;    /* interligne : les lignes tiennent toujours au-dessus du pied */
+    for (int i = 0; i < n; i++, y += ls) {
         int sel = i == menu_cursor;
-        if (sel) { RECT r = { px + lh / 2, y - 2, vx + lh / 2, y + lh - 4 }; HBRUSH b = CreateSolidBrush(RGB(50, 56, 90)); FillRect(dc, &r, b); DeleteObject(b); }
+        if (sel) { RECT r = { px + lh / 2, y - 2, vx + lh / 2, y + ls - 4 }; HBRUSH b = CreateSolidBrush(RGB(50, 56, 90)); FillRect(dc, &r, b); DeleteObject(b); }
         SetTextColor(dc, sel ? RGB(255, 255, 255) : RGB(200, 205, 220));
         txt(dc, px + lh, y, L[i].label);
         int on = !strcmp(L[i].value, "ON");
@@ -782,6 +786,7 @@ static void win_poll(void) {                  /* messages, manette, réglages du
     gpu_subpixel = cfg.subpix && !classic; gpu_perspective = cfg.persp && !classic; gpu_interp = interp;
     gpu_hdtex = cfg.hdtex && !classic; gpu_hd2d = cfg.hd2d && !classic; ciel_on = ciel_cfg && !classic;
     fx_snow = cfg.snow && !classic && !(aq_mask & AQ_SNOW); fx_light = cfg.light && !classic && !(aq_mask & AQ_LIGHT);
+    { extern int gpu_arbres; gpu_arbres = cfg.arbres && !classic; }
     if (want_wide() != win_wide) apply_window();   /* option 16:9 changée (menu ou écran REMIX du jeu) : la fenêtre suit */
     /* images fluides : l'émulation garde sa cadence (50 VBlank par seconde), l'affichage suit l'écran
      * (60 Hz ou plus) et redessine la dernière image du jeu à l'instant voulu, sommets interpolés */
@@ -1078,7 +1083,7 @@ static void hl_vblank(void) {
 int main(int argc, char **argv) {
     P = &machine;
     const char *collectf = 0, *gendir = 0, *proff = 0, *coverf = 0;
-    const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, fx_on = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0;
+    const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, fx_on = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0, arbres_opt = 0;
     int skip_opt = 0, jauge_opt = 0, format_opt = -1; (void)jauge_opt;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bios") && i + 1 < argc) bios = argv[++i];
@@ -1119,6 +1124,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--no-perspective")) nopersp = 1;
         else if (!strcmp(argv[i], "--no-hdtex")) nohd = 1;
         else if (!strcmp(argv[i], "--hdtex")) cfg.hdtex = 1;
+        else if (!strcmp(argv[i], "--arbres")) arbres_opt = 1;
+        else if (!strcmp(argv[i], "--no-arbres")) arbres_opt = -1;
         else if (!strcmp(argv[i], "--no-textes")) nohd2d = 1;
         else if (!strcmp(argv[i], "--no-ciel")) ciel_sync = -1;
         else if (!strcmp(argv[i], "--poke") && i + 1 < argc && npoke < 32) {
@@ -1148,9 +1155,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc && nshots < 256) {
             char *s = argv[++i], *c = strchr(s, ':'); if (!c) continue;
             shots[nshots].frame = atoi(s); snprintf(shots[nshots].path, 260, "%s", c + 1); nshots++;
-        } else if (!strcmp(argv[i], "--dump-2d") && i + 1 < argc && nd2 < 64) {      /* outil : éléments 2D texturés + mémoire vidéo */
+        } else if ((!strcmp(argv[i], "--dump-2d") || !strcmp(argv[i], "--dump-3d")) && i + 1 < argc && nd2 < 64) {      /* outil : éléments 2D texturés (+ 3D) + mémoire vidéo */
             char *s = argv[++i], *c = strchr(s, ':'); if (!c) continue;
-            extern int gpu_d2on; gpu_d2on = 1; d2f[nd2].frame = atoi(s); snprintf(d2f[nd2].path, 260, "%s", c + 1); nd2++;
+            extern int gpu_d2on; if (gpu_d2on < 1 + (argv[i - 1][7] == '3')) gpu_d2on = 1 + (argv[i - 1][7] == '3'); d2f[nd2].frame = atoi(s); snprintf(d2f[nd2].path, 260, "%s", c + 1); nd2++;
         } else if (!strcmp(argv[i], "--hasard") && i + 1 < argc) {
             char *s = argv[++i], *c = strchr(s, ':'), *d = strchr(s, '-');
             hz_from = atoi(s); hz_to = d ? atoi(d + 1) : hz_from; if (c) hz_seed = (u32)strtoul(c + 1, 0, 10);
@@ -1249,6 +1256,9 @@ int main(int argc, char **argv) {
     gpu_hdtex = cfg.hdtex;
     if (nohd2d) cfg.hd2d = 0;
     gpu_hd2d = cfg.hd2d;
+    if (headless >= 0) cfg.arbres = 0;
+    if (arbres_opt) cfg.arbres = arbres_opt > 0;
+    { extern int gpu_arbres; gpu_arbres = cfg.arbres; }
     if (headless >= 0) { cfg.snow = fx_on & 1; cfg.light = fx_on >> 1 & 1; }
     fx_snow = cfg.snow; fx_light = cfg.light;
     if (headless >= 0) cfg.interp = interp_opt;
