@@ -5,13 +5,14 @@
  * (`tap` du Remix à chaque chargement d'overlay). */
 #include "menu.h"
 #include "ciel.h"
+#include "costumes.h"
 #include "large.h"
 #include "custom.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
-Settings cfg = { 0, 0, 0, 10, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0 };
+Settings cfg = { 0, 0, 0, 10, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0, 1 };
 int menu_open, menu_tab, menu_cursor, menu_action;
 char menu_auto_status[120];
 char cfg_music_path[700];
@@ -129,6 +130,7 @@ int menu_lines(MenuLine *out) {
         snprintf(out[n].label, 64, "Taille de la fenêtre"); snprintf(out[n++].value, 40, "%s", SCALE[cfg.scale]);
         snprintf(out[n].label, 64, "Sensation de vitesse (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.speed ? "oui (neige au visage)" : "non");
         snprintf(out[n].label, 64, "Écrans 2D en 16:9 (menus, résultats)"); snprintf(out[n++].value, 40, "%s", large_on ? "recomposés" : "bandes noires");
+        snprintf(out[n].label, 64, "Tissus HD des costumes (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.tissus ? "oui (mailles, fils visibles)" : "non (aplats d'origine)");
     } else if (menu_tab == NREMIX + 1) {
         snprintf(out[n].label, 64, "Volume"); snprintf(out[n++].value, 40, "%d %%", cfg.volume * 10);
         if (cb2_version != CB2_AUTRE) { snprintf(out[n].label, 64, "Musiques"); snprintf(out[n++].value, 40, "%s", version_music_label()); }
@@ -149,7 +151,7 @@ int menu_lines(MenuLine *out) {
 }
 
 int menu_input(int k) {           /* renvoie 1 si un réglage d'affichage a changé */
-    MenuLine tmp[16]; int n = menu_lines(tmp), changed = 0;
+    MenuLine tmp[MENU_NL]; int n = menu_lines(tmp), changed = 0;
     switch (k) {
     case MK_UP: if (n) menu_cursor = (menu_cursor + n - 1) % n; break;
     case MK_DOWN: if (n) menu_cursor = (menu_cursor + 1) % n; break;
@@ -177,6 +179,7 @@ int menu_input(int k) {           /* renvoie 1 si un réglage d'affichage a chan
             case 13: cfg.scale = (cfg.scale + 4 + d) % 4; break;
             case 14: cfg.speed ^= 1; break;
             case 15: large_on ^= 1; break;
+            case 16: cfg.tissus ^= 1; break;
             }
             changed = 1;
         } else if (menu_tab == NREMIX + 1) {
@@ -233,6 +236,7 @@ void settings_load(const char *dir) {
         else if (!strcmp(k, "qualite_auto")) cfg.autoq = !!v;
         else if (!strcmp(k, "arbres")) cfg.arbres = !!v;
         else if (!strcmp(k, "ecrans_2d_16_9")) large_on = !!v;
+        else if (!strcmp(k, "tissus_hd")) cfg.tissus = !!v;
     }
     fclose(f);
 }
@@ -248,6 +252,7 @@ void settings_save(void) {
     fprintf(f, "musique_menus_continue=%d\nqualite_auto=%d\n", cfg.menu_cont, cfg.autoq);
     fprintf(f, "arbres=%d\n", cfg.arbres);
     fprintf(f, "sensation_vitesse=%d\n", cfg.speed);
+    fprintf(f, "tissus_hd=%d\n", cfg.tissus);
     regions_ini_save(f);
     custom_ini_save(f);
     fclose(f);

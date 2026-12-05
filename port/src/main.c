@@ -30,6 +30,7 @@
  *   --no-ciel            fond des courses d'origine (sinon panorama redessiné en x2..x4, ciel.c)
  *   --dump-2d F:fichier  outil : éléments 2D texturés de l'image F et mémoire vidéo (pour tools/hd2d.py)
  *   --dump-3d F:fichier  outil : pareil, triangles du décor 3D compris (kind 3 ; pour tools/arbres.py)
+ *   --tissus-hd / --no-tissus-hd tissus HD des costumes des riders en x2..x4 (costumes.c ; en test : coupés sauf --tissus-hd)
  *   --no-subpixel        sommets entiers comme la console (sinon positions exactes du GTE)
  *   --poke F:ADR:VAL     écrit le mot de 16 bits VAL (hexadécimal) à l'adresse ADR de la RAM à l'image F (essais :
  *                        parcours débloqués…)
@@ -68,6 +69,7 @@
 #include "menu.h"
 #include "ciel.h"
 #include "fx.h"
+#include "costumes.h"
 #include "large.h"
 #include "apercu.h"
 #include "record.h"
@@ -599,7 +601,7 @@ static void draw_menu(HDC dc, int cw, int ch) {
         txt(dc, x, y, n);
         x += sz.cx + lh;
     }
-    MenuLine L[16]; int n = menu_lines(L);
+    MenuLine L[MENU_NL]; int n = menu_lines(L);
     int fh = lh * 3 / 5;                                /* police du pied */
     /* onglet AFFICHAGE : aperçu « sans / avec » de la ligne choisie (apercu.c), dans la place laissée à droite des lignes */
     int perso = menu_tab == menu_tab_perso();      /* onglet PERSO : aperçu de la planche ou de la tenue (custom.c) */
@@ -819,6 +821,7 @@ static void win_poll(void) {                  /* messages, manette, réglages du
     fx_snow = cfg.snow && !classic && !(aq_mask & AQ_SNOW); fx_light = cfg.light && !classic && !(aq_mask & AQ_LIGHT);
     { extern int gpu_arbres; gpu_arbres = cfg.arbres && !classic; }
     fx_speed = cfg.speed && !classic; vit_gte_on = fx_speed && gpu_scale > 1;
+    costumes_on = cfg.tissus && !classic;   /* tissus HD des costumes (costumes.c) */
     if (want_wide() != win_wide) apply_window();   /* option 16:9 changée (menu ou écran REMIX du jeu) : la fenêtre suit */
     /* images fluides : l'émulation garde sa cadence (50 VBlank par seconde), l'affichage suit l'écran
      * (60 Hz ou plus) et redessine la dernière image du jeu à l'instant voulu, sommets interpolés */
@@ -1119,7 +1122,7 @@ static void hl_vblank(void) {
 int main(int argc, char **argv) {
     P = &machine;
     const char *collectf = 0, *gendir = 0, *proff = 0, *coverf = 0;
-    const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, fx_on = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0, arbres_opt = 0;
+    const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, fx_on = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0, arbres_opt = 0, tissus_opt = 0;
     int skip_opt = 0, jauge_opt = 0, format_opt = -1, wide_opt = 0; (void)jauge_opt;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bios") && i + 1 < argc) bios = argv[++i];
@@ -1168,6 +1171,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--arbres")) arbres_opt = 1;
         else if (!strcmp(argv[i], "--no-arbres")) arbres_opt = -1;
         else if (!strcmp(argv[i], "--no-textes")) nohd2d = 1;
+        else if (!strcmp(argv[i], "--tissus-hd")) tissus_opt = 1;
+        else if (!strcmp(argv[i], "--no-tissus-hd")) tissus_opt = -1;
         else if (!strcmp(argv[i], "--no-ciel")) ciel_sync = -1;
         else if (!strcmp(argv[i], "--poke") && i + 1 < argc && npoke < 32) {
             char *e; pokes[npoke].f = (int)strtol(argv[++i], &e, 10);
@@ -1305,6 +1310,9 @@ int main(int argc, char **argv) {
     { extern int gpu_arbres; gpu_arbres = cfg.arbres; }
     if (headless >= 0) { cfg.snow = fx_on & 1; cfg.light = fx_on >> 1 & 1; cfg.speed = fx_on >> 2 & 1; }
     else if (fx_on & 4) cfg.speed = 1;
+    if (headless >= 0) cfg.tissus = 0;
+    if (tissus_opt) cfg.tissus = tissus_opt > 0;
+    costumes_on = cfg.tissus;
     fx_snow = cfg.snow; fx_light = cfg.light;
     fx_speed = cfg.speed; vit_gte_on = fx_speed && gpu_scale > 1;
     if (headless >= 0) cfg.interp = interp_opt;

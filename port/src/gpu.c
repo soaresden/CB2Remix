@@ -11,6 +11,7 @@
 #include "arbres.h"
 #include "ciel.h"
 #include "fx.h"
+#include "costumes.h"
 
 static u16 vram_buf[1024 * 512];
 u16 *gpu_vram = vram_buf;
@@ -156,6 +157,7 @@ static inline int shade(const RState *s, int dx, int dy, int r, int g, int b, in
 /* ------------------------------------------------------------------ primitives (triangles et rectangles) */
 int gpu_subpixel = 1, gpu_perspective = 1;
 u32 gpu_flips;                    /* changements de l'image affichée (images réellement dessinées par le jeu) */
+
 
 /* ------------------------------------------------------------------ textures HD (contours « vectorisés »)
  * Dans la mémoire agrandie (x2 à x4), les textures sont lues dans une version HF fois plus fine, calculée ici depuis
@@ -462,7 +464,7 @@ static void hd_prepass(Prim *list, int n) {
     }
     hd_pass++; hd_np = 0; hd_nb = 0;
     for (int i = 0; i < n; i++) {
-        Prim *p = &list[i]; p->hd = 0; p->rep = 0;
+        Prim *p = &list[i]; p->hd = 0; p->rep = 0; p->tissu = 0;
         if (!p->textured || p->kind > 1) continue;
         const RState *s = &p->st;
         if (s->twmx || s->twmy) continue;
@@ -492,6 +494,15 @@ static void hd_prepass(Prim *list, int n) {
             if (r >= 0 && (p->rep = hd2d_image(r, HF))) { p->ru0 = u0; p->rv0 = v0; p->rw = u1 - u0 + 1; p->rh = v1 - v0 + 1; p->rf = HF; continue; }
         }
     tiles:
+        /* tissus HD (costumes.c : vêtements des riders) : image HF fois plus fine de la zone de texture reconnue,
+         * lue comme un élément redessiné (p->rep) ; sinon les tuiles lissées ci-dessous */
+        if (p->kind == 0 && costumes_on) {
+            int ru0, rv0, rw, rh, sw = p->maxx - p->minx, sh = p->maxy - p->miny, tw = u1 - u0 + 1, th = v1 - v0 + 1;
+            int ratio = ((sw > sh ? sw : sh) * gpu_scale * 2 + 1) / (tw > th ? tw : th);   /* points d'écran par texel, x2 */
+            int F = ratio >= 5 ? 4 : ratio >= 2 ? 2 : 0;   /* de loin : texture d'origine (pas de scintillement) */
+            costumes_trace(tex_src, s->pg_x, s->pg_y, s->pg_depth, s->clut_x, s->clut_y, u0, v0, u1, v1);
+            if (F && (p->rep = costumes_find(tex_src, s->pg_x, s->pg_y, s->pg_depth, s->clut_x, s->clut_y, u0, v0, u1, v1, F, &ru0, &rv0, &rw, &rh))) { p->ru0 = ru0; p->rv0 = rv0; p->rw = rw; p->rh = rh; p->rf = F; p->tissu = 1; continue; }
+        }
         if (!gpu_hdtex) continue;
         int tu0 = u0 >> 5, tu1 = u1 >> 5, tv0 = v0 >> 5, tv1 = v1 >> 5, nt = (tu1 - tu0 + 1) * (tv1 - tv0 + 1);
         if (hd_np + nt > hd_cap) {
@@ -517,7 +528,7 @@ static inline s64 cdiv(s64 a, s64 b) { return -fdiv(-a, b); }
 static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N) {
     const RState *s = &p->st;
     const Vtx *p0 = &p->v[0], *p1 = &p->v[1], *p2 = &p->v[2];
-    int K = 2 * S, gouraud = p->gouraud, textured = p->textured, raw = p->raw, semi = p->semi, dth = p->dth && !(S > 1 && (gpu_hdtex || p->ciel));   /* tramage : grille visible une fois agrandi */
+    int K = 2 * S, gouraud = p->gouraud, textured = p->textured, raw = p->raw, semi = p->semi, dth = p->dth && !(S > 1 && (gpu_hdtex || p->ciel || p->rep));   /* tramage : grille visible une fois agrandi */
     s64 x0 = (s64)p0->fx * K, y0 = (s64)p0->fy * K, x1 = (s64)p1->fx * K, y1 = (s64)p1->fy * K, x2 = (s64)p2->fx * K, y2 = (s64)p2->fy * K;
     int X1 = p->minx * S - S, X2 = p->maxx * S + S, Y1 = p->miny * S - S, Y2 = p->maxy * S + S;
     int cx1 = s->cx1 * S, cy1 = s->cy1 * S, cx2 = s->cx2 * S + S - 1, cy2 = s->cy2 * S + S - 1;
@@ -743,7 +754,7 @@ static double gp_now(void) { return 0; }
 static void render_list(Prim *list, int n, u16 *buf) {
     if (!n || !buf) return;
     double t0 = gpu_perf_on ? gp_now() : 0; int k = buf == gpu_hvram ? 0 : 4;
-    if ((gpu_hdtex || gpu_hd2d || gpu_arbres) && gpu_scale > 1) { hd_prepass(list, n); if (hd_nb) run_job(hd_build_part); }
+    if ((gpu_hdtex || gpu_hd2d || gpu_arbres || costumes_on) && gpu_scale > 1) { costumes_pass(); hd_prepass(list, n); if (hd_nb) run_job(hd_build_part); if (costumes_pending()) run_job(costumes_build_part); }   /* costumes_* : tissus HD (costumes.c) */
     else for (int i = 0; i < n; i++) { list[i].hd = 0; list[i].rep = 0; }
     if (gpu_perf_on) { double t1 = gp_now(); gpu_perf[k] += t1 - t0; t0 = t1; }
     /* fond des courses redessiné (ciel.c) : les quadrilatères du dôme qui lisent le panorama */
@@ -1112,8 +1123,8 @@ int gpu_rerender(int S, int mode, int what, double alpha, int *dx, int *dy, int 
     int x0 = 1 << 20, y0 = 1 << 20, x1 = -1, y1 = -1;
     for (int i = 0; what && i < ilist_n; i++) {
         const Prim *p = &ilist[i];
-        int arb = p->rep && p->kind == 0 && p->v[0].z > 0;   /* image redessinée posée sur le décor 3D : un arbre (arbres.c) */
-        int hit = what == RR_WHAT_HDTEX ? p->hd != 0 : what == RR_WHAT_HD2D ? (p->rep && !arb) : what == RR_WHAT_ARB ? arb : what == RR_WHAT_CIEL ? p->ciel
+        int arb = p->rep && p->kind == 0 && p->v[0].z > 0 && !p->tissu;   /* image redessinée posée sur le décor 3D : un arbre (arbres.c) */
+        int hit = what == RR_WHAT_HDTEX ? p->hd != 0 : what == RR_WHAT_HD2D ? (p->rep && !arb && !p->tissu) : what == RR_WHAT_ARB ? arb : what == RR_WHAT_TISSU ? p->tissu : what == RR_WHAT_CIEL ? p->ciel
                 : what == RR_WHAT_SNOW ? p->mat == 1 : what == RR_WHAT_3D ? (p->kind == 0 && p->v[0].z > 0) : 0;
         if (!hit) continue;
         int ax, ay, bx, by;
