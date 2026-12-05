@@ -9,7 +9,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-Settings cfg = { 0, 0, 0, 10, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0 };
+Settings cfg = { 0, 0, 0, 10, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1 };
 int menu_open, menu_tab, menu_cursor, menu_action;
 char cfg_music_path[700];
 static int remix;
@@ -118,6 +118,7 @@ int menu_lines(MenuLine *out) {
         snprintf(out[n].label, 64, "Textes redessinés (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.hd2d ? "oui (vectoriels)" : "non (pixels)");
         snprintf(out[n].label, 64, "Textures (en x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.hdtex ? "lissées (essai)" : "d'origine (pixels)");
         snprintf(out[n].label, 64, "Fonds des courses (x2 à x4)"); snprintf(out[n++].value, 40, "%s", ciel_cfg ? "réalistes" : "d'origine (pixels)");
+        snprintf(out[n].label, 64, "Arbres redessinés (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.arbres ? "oui (sapins, haies)" : "non (pixels)");
         snprintf(out[n].label, 64, "Neige poudreuse (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.snow ? "oui" : "non (texture d'origine)");
         snprintf(out[n].label, 64, "Éclairage réaliste (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.light ? "oui (occlusion, brume)" : "non");
         snprintf(out[n].label, 64, "Images par seconde"); snprintf(out[n++].value, 40, "%s", cfg.interp ? "fluides (interpolées)" : "d'origine (25 en course)");
@@ -159,10 +160,11 @@ int menu_input(int k) {           /* renvoie 1 si un réglage d'affichage a chan
             case 6: cfg.hd2d ^= 1; break;
             case 7: cfg.hdtex ^= 1; break;
             case 8: ciel_cfg ^= 1; break;
-            case 9: cfg.snow ^= 1; break;
-            case 10: cfg.light ^= 1; break;
-            case 11: cfg.interp ^= 1; break;
-            case 12: cfg.scale = (cfg.scale + 4 + d) % 4; break;
+            case 9: cfg.arbres ^= 1; break;
+            case 10: cfg.snow ^= 1; break;
+            case 11: cfg.light ^= 1; break;
+            case 12: cfg.interp ^= 1; break;
+            case 13: cfg.scale = (cfg.scale + 4 + d) % 4; break;
             }
             changed = 1;
         } else if (menu_tab == NREMIX + 1) {
@@ -210,6 +212,7 @@ void settings_load(const char *dir) {
         else if (!strcmp(k, "jauge_figures")) cfg.jauge = !!v;
         else if (!strcmp(k, "fonds_realistes")) ciel_cfg = !!v;
         else if (!strcmp(k, "entree_remix_jeu")) cfg.remix_menu = !!v;
+        else if (!strcmp(k, "arbres")) cfg.arbres = !!v;
     }
     fclose(f);
 }

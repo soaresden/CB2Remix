@@ -8,6 +8,7 @@
 #include <math.h>
 #include <stdio.h>
 #include "hd2d.h"
+#include "arbres.h"
 #include "ciel.h"
 #include "fx.h"
 
@@ -172,7 +173,7 @@ typedef struct {
     int minx, miny, maxx, maxy;
     int w, h, flipx, flipy, col;      /* rectangle : v[0] = coin, couleur, UV ; remplissage : col */
     int hd, htu0, htv0, hntu, hntv;   /* textures HD : hd_ptr[hd - 1 ...] = tuiles agrandies (0 : aucune) */
-    const u16 *rep; int ru0, rv0, rw, rh;   /* élément redessiné (textes) : image HF fois plus fine de l'élément */
+    const u16 *rep; int ru0, rv0, rw, rh, rf;   /* élément redessiné (textes, arbres) : image rf fois plus fine du rectangle de texture (ru0, rv0, rw x rh) */
     int ciel;                         /* panorama du ciel redessiné (ciel.c) */
     int mat;                          /* matière pour les effets (fx.c) : 1 neige */
 } Prim;
@@ -209,14 +210,16 @@ static float hd_g[HF][3], hd_o[HF];       /* poids gaussiens des voisins -1, 0, 
 
 static inline int hd_tex(const Prim *p, double fu, double fv, u16 *t) {
     int U = (int)(fu + 1024.0) - 1024, V = (int)(fv + 1024.0) - 1024;
-    int su = (int)((fu - U) * HF), sv = (int)((fv - V) * HF);
-    if (su > HF - 1) su = HF - 1; if (sv > HF - 1) sv = HF - 1;
     if (p->rep) {
-        unsigned x = (unsigned)(U - p->ru0), y = (unsigned)(V - p->rv0);
+        int rf = p->rf, su = (int)((fu - U) * rf), sv = (int)((fv - V) * rf);
+        if (su > rf - 1) su = rf - 1; if (sv > rf - 1) sv = rf - 1;
+        unsigned x = (unsigned)((U & 255) - p->ru0), y = (unsigned)((V & 255) - p->rv0);
         if (x >= (unsigned)p->rw || y >= (unsigned)p->rh) return 0;
-        *t = p->rep[((size_t)y * HF + sv) * p->rw * HF + x * HF + su];
+        *t = p->rep[((size_t)y * rf + sv) * p->rw * rf + x * rf + su];
         return 1;
     }
+    int su = (int)((fu - U) * HF), sv = (int)((fv - V) * HF);
+    if (su > HF - 1) su = HF - 1; if (sv > HF - 1) sv = HF - 1;
     if (!p->hd) return 0;
     U &= 255; V &= 255;
     unsigned tx = (unsigned)((U >> 5) - p->htu0), ty = (unsigned)((V >> 5) - p->htv0);
@@ -370,6 +373,86 @@ static int rep_find(const RState *s, int u0, int v0, int w, int h) {
     return e->rec;
 }
 
+/* ---- arbres redessinés (arbres.c) : triangles du décor 3D dont le rectangle de texture est dans celui d'une texture
+ * d'arbre reconnue à l'empreinte de ses texels (le jeu dessine un arbre en un quadrilatère entier, ou en quarts et en
+ * seizièmes quand il est proche : on cherche le rectangle de la recette, aligné sur ces fractions, qui contient celui
+ * du triangle). Cache par rectangle de texture (négatifs compris, revérifiés de temps en temps). */
+int gpu_arbres = 0;
+typedef struct { u32 key[3]; u32 used, chk; u64 raw; short rec, ru0, rv0; } ArbE;
+#define ARB_N 4096
+static ArbE arb_c[ARB_N];
+static struct { u32 k0, k1; short ou, ov, rec; } arb_pl[32]; static int arb_npl;   /* emplacements d'arbres déjà reconnus (page, palette, origine) */
+static int arb_try(const RState *s, int cx, int cy, int rec, int ou, int ov) {
+    const ArbreRecette *r = &arbres_recettes[rec];
+    if (ou < 0 || ov < 0 || ou + r->w > 256 || ov + r->h > 256) return 0;
+    /* tri rapide : coins du haut transparents (ciel), centre opaque */
+    if (hd_texel(s->pg_x, s->pg_y, s->pg_depth, cx, cy, ou, ov) || hd_texel(s->pg_x, s->pg_y, s->pg_depth, cx, cy, ou + r->w - 1, ov)
+        || !hd_texel(s->pg_x, s->pg_y, s->pg_depth, cx, cy, ou + r->w / 2, ov + r->h / 2)) return 0;
+    u32 f = 2166136261u;
+    for (int j = 0; j < r->h; j++) for (int i = 0; i < r->w; i++) f = (f ^ hd_texel(s->pg_x, s->pg_y, s->pg_depth, cx, cy, ou + i, ov + j)) * 16777619u;
+    return f == r->sum;
+}
+static int arb_find(const RState *s, int u0, int v0, int u1, int v1, int *ru0, int *rv0) {
+    int w = u1 - u0 + 1, h = v1 - v0 + 1;
+    if (s->pg_depth != 0 || w < 6 || h < 12 || u1 > 255 || v1 > 255) return -1;   /* arbres : textures 4 bits, pas minuscules */
+    int cx = s->clut_x, cy = s->clut_y;
+    u32 k0 = (u32)s->pg_x | (u32)s->pg_y << 10 | 1u << 31, k1 = (u32)cx | (u32)cy << 10, k2 = (u32)u0 | (u32)v0 << 8 | (u32)w << 16 | (u32)h << 24;
+    u32 hh = ((k0 * 2654435761u) ^ (k1 * 2246822519u) ^ (k2 * 3266489917u)) % ARB_N;
+    ArbE *e = 0;
+    for (int j = 0; j < 16; j++) {
+        ArbE *q = &arb_c[(hh + j) % ARB_N];
+        if (q->key[0] == k0 && q->key[1] == k1 && q->key[2] == k2) { e = q; break; }
+        if (!q->key[0] || q->used + 256 < hd_pass) { if (!e) e = q; if (!q->key[0]) break; }
+    }
+    if (!e) return -1;
+    int same = e->key[0] == k0 && e->key[1] == k1 && e->key[2] == k2;
+    if (same && e->used == hd_pass) { *ru0 = e->ru0; *rv0 = e->rv0; return e->rec; }
+    /* revérification des texels : à chaque lot pour un arbre reconnu, tous les 16 lots pour un négatif */
+    if (same && e->rec < 0 && hd_pass - e->chk < 16) { e->used = hd_pass; return -1; }
+    u64 raw = rep_raw(s->pg_x, s->pg_y, s->pg_depth, cx, cy, u0, v0, w, h);
+    if (!same || e->raw != raw) {
+        int rec = -1, ou = 0, ov = 0;
+        /* d'abord les emplacements déjà reconnus (les morceaux d'un arbre proche, découpés n'importe comment) */
+        for (int i = 0; i < arb_npl && rec < 0; i++) {
+            const ArbreRecette *r = &arbres_recettes[arb_pl[i].rec];
+            if (arb_pl[i].k0 != k0 || arb_pl[i].k1 != k1 || arb_pl[i].ou > u0 || arb_pl[i].ov > v0 || arb_pl[i].ou + r->w - 1 < u1 || arb_pl[i].ov + r->h - 1 < v1) continue;
+            if (arb_try(s, cx, cy, arb_pl[i].rec, arb_pl[i].ou, arb_pl[i].ov)) { rec = arb_pl[i].rec; ou = arb_pl[i].ou; ov = arb_pl[i].ov; }
+        }
+        for (int i = 0; i < arbres_nrecettes && rec < 0; i++) {
+            const ArbreRecette *r = &arbres_recettes[i];
+            if (w > r->w + 1 || h > r->h + 1) continue;
+            int cu[6], cv[6], nu = 0, nv = 0;
+            for (int k = 0; k < 4; k++) { cu[nu++] = u0 - k * r->w / 4; cv[nv++] = v0 - k * r->h / 4; }
+            cu[nu++] = u1 - r->w + 1; cv[nv++] = v1 - r->h + 1;
+            for (int a = 0; a < nu && rec < 0; a++) for (int b = 0; b < nv && rec < 0; b++) {
+                for (int da = -1; da <= 1 && rec < 0; da++) for (int db = -1; db <= 1 && rec < 0; db++) {   /* sous-quads décalés d'un texel */
+                    int tu = cu[a] + da, tv = cv[b] + db;
+                    if (tu > u0 || tv > v0 || tu + r->w - 1 < u1 || tv + r->h - 1 < v1) continue;
+                    if (arb_try(s, cx, cy, i, tu, tv)) { rec = i; ou = tu; ov = tv; }
+                }
+            }
+        }
+        e->key[0] = k0; e->key[1] = k1; e->key[2] = k2; e->raw = raw; e->rec = (short)rec; e->ru0 = (short)ou; e->rv0 = (short)ov;
+        if (rec >= 0) {
+            int i = 0; while (i < arb_npl && !(arb_pl[i].k0 == k0 && arb_pl[i].k1 == k1 && arb_pl[i].ou == ou && arb_pl[i].ov == ov)) i++;
+            if (i == arb_npl) { if (arb_npl == 32) { memmove(arb_pl, arb_pl + 1, sizeof arb_pl - sizeof *arb_pl); arb_npl--; } arb_pl[arb_npl].k0 = k0; arb_pl[arb_npl].k1 = k1; arb_pl[arb_npl].ou = (short)ou; arb_pl[arb_npl].ov = (short)ov; arb_pl[arb_npl].rec = (short)rec; arb_npl++; }
+        }
+    }
+    e->used = hd_pass; e->chk = hd_pass;
+    *ru0 = e->ru0; *rv0 = e->rv0;
+    return e->rec;
+}
+/* l'image de l'arbre, à la finesse qui va à sa taille à l'écran (faite à la première rencontre depuis les texels) */
+static const u16 *arb_image(const RState *s, int rec, int ru0, int rv0, int F) {
+    if (!arbres_cached(rec, F)) {
+        const ArbreRecette *r = &arbres_recettes[rec];
+        u16 *tex = malloc((size_t)r->w * r->h * 2); if (!tex) return 0;
+        for (int j = 0; j < r->h; j++) for (int i = 0; i < r->w; i++) tex[j * r->w + i] = hd_texel(s->pg_x, s->pg_y, s->pg_depth, s->clut_x, s->clut_y, ru0 + i, rv0 + j);
+        const u16 *img = arbres_image(rec, F, tex); free(tex); return img;
+    }
+    return arbres_image(rec, F, 0);
+}
+
 /* avant chaque lot : tuiles de chaque primitive texturée (calculées ou refaites si besoin) */
 static void hd_prepass(Prim *list, int n) {
     if (!hd_g[0][1]) for (int a = 0; a < HF; a++) {
@@ -386,7 +469,18 @@ static void hd_prepass(Prim *list, int n) {
         if (p->kind == 0) {
             u0 = u1 = p->v[0].u; v0 = v1 = p->v[0].v;
             for (int k = 1; k < 3; k++) { if (p->v[k].u < u0) u0 = p->v[k].u; if (p->v[k].u > u1) u1 = p->v[k].u; if (p->v[k].v < v0) v0 = p->v[k].v; if (p->v[k].v > v1) v1 = p->v[k].v; }
-            if (p->v[0].z > 0) goto tiles;           /* décor 3D : pas un élément 2D */
+            if (p->v[0].z > 0 || p->v[1].z > 0 || p->v[2].z > 0) {   /* décor 3D : pas un élément 2D ; arbres redessinés */
+                if (gpu_arbres && arbres_nrecettes) {
+                    int ru0, rv0, r = arb_find(s, u0, v0, u1, v1, &ru0, &rv0);
+                    if (r >= 0) {
+                        int sw = p->maxx - p->minx, sh = p->maxy - p->miny, tw = u1 - u0 + 1, th = v1 - v0 + 1;
+                        int ratio = ((sw > sh ? sw : sh) * gpu_scale * 2 + 1) / (tw > th ? tw : th);   /* points d'écran par texel, x2 */
+                        int F = ratio >= 6 ? 4 : ratio >= 3 ? 2 : 1;
+                        if ((p->rep = arb_image(s, r, ru0, rv0, F))) { p->ru0 = ru0; p->rv0 = rv0; p->rw = arbres_recettes[r].w; p->rh = arbres_recettes[r].h; p->rf = F; continue; }
+                    }
+                }
+                goto tiles;
+            }
         } else {
             u0 = p->flipx ? p->v[0].u - (p->w - 1) : p->v[0].u; u1 = u0 + p->w - 1;
             v0 = p->flipy ? p->v[0].v - (p->h - 1) : p->v[0].v; v1 = v0 + p->h - 1;
@@ -394,7 +488,7 @@ static void hd_prepass(Prim *list, int n) {
         }
         if (gpu_hd2d && hd2d_nrecettes) {
             int r = rep_find(s, u0, v0, u1 - u0 + 1, v1 - v0 + 1);
-            if (r >= 0 && (p->rep = hd2d_image(r, HF))) { p->ru0 = u0; p->rv0 = v0; p->rw = u1 - u0 + 1; p->rh = v1 - v0 + 1; continue; }
+            if (r >= 0 && (p->rep = hd2d_image(r, HF))) { p->ru0 = u0; p->rv0 = v0; p->rw = u1 - u0 + 1; p->rh = v1 - v0 + 1; p->rf = HF; continue; }
         }
     tiles:
         if (!gpu_hdtex) continue;
@@ -611,7 +705,7 @@ static void run_job(void (*f)(int, int)) {
 /* dessine la liste dans une mémoire à l'échelle gpu_scale (le processeur émulé attend : aucune course) */
 static void render_list(Prim *list, int n, u16 *buf) {
     if (!n || !buf) return;
-    if ((gpu_hdtex || gpu_hd2d) && gpu_scale > 1) { hd_prepass(list, n); if (hd_nb) run_job(hd_build_part); }
+    if ((gpu_hdtex || gpu_hd2d || gpu_arbres) && gpu_scale > 1) { hd_prepass(list, n); if (hd_nb) run_job(hd_build_part); }
     else for (int i = 0; i < n; i++) { list[i].hd = 0; list[i].rep = 0; }
     /* fond des courses redessiné (ciel.c) : les quadrilatères du dôme qui lisent le panorama */
     int nc = 0;
@@ -880,14 +974,17 @@ int gpu_interp_render(double alpha, int *dx, int *dy) {
     return 1;
 }
 
-/* outil : liste des éléments 2D texturés de la dernière image (--dump-2d F:fichier) */
+/* outil : liste des éléments 2D texturés de la dernière image (--dump-2d F:fichier) ; avec --dump-3d (gpu_d2on = 2),
+ * les triangles du décor 3D aussi (kind 3 ; pour tools/arbres.py) */
 typedef struct { int x, y, w, h, px, py, dp, cx, cy, u0, v0, u1, v1, kind, semi, raw, r, g, b; } D2;
-static D2 d2[2][4096]; static int d2n[2], d2c; int gpu_d2on;
+#define D2_MAX 16384
+static D2 d2[2][D2_MAX]; static int d2n[2], d2c; int gpu_d2on;
 static void d2_add(const Prim *p) {
-    if (!p->textured || p->kind > 1 || d2n[d2c] >= 4096) return;
-    if (p->kind == 0 && (p->v[0].z > 0 || p->v[1].z > 0 || p->v[2].z > 0)) return;
+    if (!p->textured || p->kind > 1 || d2n[d2c] >= D2_MAX) return;
+    int d3 = p->kind == 0 && (p->v[0].z > 0 || p->v[1].z > 0 || p->v[2].z > 0);
+    if (d3 && gpu_d2on < 2) return;
     D2 *e = &d2[d2c][d2n[d2c]++]; const RState *s = &p->st;
-    e->px = s->pg_x; e->py = s->pg_y; e->dp = s->pg_depth; e->cx = s->clut_x; e->cy = s->clut_y; e->kind = p->kind; e->semi = p->semi; e->raw = p->raw;
+    e->px = s->pg_x; e->py = s->pg_y; e->dp = s->pg_depth; e->cx = s->clut_x; e->cy = s->clut_y; e->kind = d3 ? 3 : p->kind; e->semi = p->semi; e->raw = p->raw;
     e->r = p->v[0].r; e->g = p->v[0].g; e->b = p->v[0].b;
     if (p->kind == 1) { e->x = p->v[0].x; e->y = p->v[0].y; e->w = p->w; e->h = p->h; e->u0 = p->v[0].u; e->v0 = p->v[0].v; e->u1 = p->v[0].u + (p->flipx ? -1 : 1) * (p->w - 1); e->v1 = p->v[0].v + (p->flipy ? -1 : 1) * (p->h - 1); }
     else { e->x = p->minx; e->y = p->miny; e->w = p->maxx - p->minx; e->h = p->maxy - p->miny;
