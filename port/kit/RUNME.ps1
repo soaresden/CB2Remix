@@ -1,7 +1,7 @@
-# Cool Boarders 2 PC : lanceur du kit (LANCER.bat appelle ce script).
+# Cool Boarders 2 PC : lanceur du kit (RUNME.bat appelle ce script).
 # Trouve le disque du joueur (.chd, .cue, .iso, .bin) et son BIOS PlayStation, aide à les choisir s'il le faut,
 # puis lance cb2native.exe. Rien n'est envoyé nulle part ; le choix du disque est retenu dans disque.txt.
-# Usage : double-clic sur LANCER.bat, ou glisser un disque sur LANCER.bat.
+# Usage : double-clic sur RUNME.bat, ou glisser un disque sur RUNME.bat.
 
 param([string]$Disque = '', [switch]$Essai)   # -Essai : affiche ce qui serait fait, sans fenêtre ni lancement (tests)
 $ErrorActionPreference = 'Stop'
@@ -50,7 +50,7 @@ function Choisir([string]$texte, [string[]]$elements) {
 
 try {
     if (-not (Test-Path $exe)) {
-        Dire "cb2native.exe est introuvable à côté de LANCER.bat.`nDécompresse tout le zip dans un même dossier, puis relance." 'Error'; exit 1
+        Dire "cb2native.exe est introuvable à côté de RUNME.bat.`nDécompresse tout le zip dans un même dossier, puis relance." 'Error'; exit 1
     }
 
     # 1. le disque

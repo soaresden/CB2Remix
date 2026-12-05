@@ -13,7 +13,7 @@ JOUER
   1. Décompresse le zip dans un dossier à toi (pas dans « Program Files » : le jeu écrit à côté de lui ses réglages,
      sa carte mémoire et ses sauvegardes rapides).
   2. Mets ton disque et ton BIOS dans ce dossier, ou laisse le lanceur te les demander.
-  3. Double-clic sur LANCER.bat. Tu peux aussi glisser un disque sur LANCER.bat.
+  3. Double-clic sur RUNME.bat. Tu peux aussi glisser un disque sur RUNME.bat.
      S'il y a plusieurs disques, le lanceur te demande lequel lancer. Il retient ton choix dans disque.txt.
 
   Windows peut afficher « Windows a protégé votre ordinateur », car le programme n'est pas signé :
@@ -53,7 +53,7 @@ PLAY
   1. Unzip into a folder of your own (not "Program Files": the game writes its settings, memory card and save states
      next to itself).
   2. Put your disc and your BIOS in that folder, or let the launcher ask for them.
-  3. Double-click LANCER.bat, or drop a disc onto LANCER.bat. With several discs, the launcher asks which one to start
+  3. Double-click RUNME.bat, or drop a disc onto RUNME.bat. With several discs, the launcher asks which one to start
      and remembers it in disque.txt.
   Windows may show "Windows protected your PC" because the program is not signed: click "More info", then
   "Run anyway".
