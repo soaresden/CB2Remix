@@ -100,11 +100,8 @@ int hd2d_find(unsigned sum, int w, int h) {
     return -1;
 }
 
-const unsigned short *hd2d_image(int i, int F) {
-    if (i < 0 || i >= hd2d_nrecettes) return 0;
-    if (!imgs) { imgs = calloc(hd2d_nrecettes, sizeof *imgs); img_f = calloc(hd2d_nrecettes, sizeof *img_f); if (!imgs || !img_f) return 0; }
-    if (imgs[i] && img_f[i] == F) return imgs[i];
-    const Hd2dRecette *r = &hd2d_recettes[i];
+/* une recette (un calque) -> image W F x H F, 0 = transparent */
+static unsigned short *render(const Hd2dRecette *r, int F) {
     int W = r->w * F, H = r->h * F;
     Edge *e; int n = edges(r, (float)F, &e);
     unsigned char *cov = malloc((size_t)W * H);
@@ -150,6 +147,36 @@ const unsigned short *hd2d_image(int i, int F) {
             dk[(size_t)yy * W + xx] = 1;
         }
     }
+    /* trous des lettres (boucles du 8, du 6, du A : vides que le remplissage entoure, sans passage vers le bord de
+     * l'image) : le contour n'y entre que de la moitié de son épaisseur ; l'anneau sombre reste, le centre reste
+     * transparent comme dans le jeu (sinon un petit trou se bouche en noir) */
+    if (R >= 2) {
+        unsigned char *out = malloc((size_t)W * H); int *st = malloc(sizeof(int) * (size_t)W * H);
+        if (out && st) {
+            int sp = 0;
+            memset(out, 0, (size_t)W * H);
+            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++)
+                if ((y == 0 || x == 0 || y == H - 1 || x == W - 1) && cov[(size_t)y * W + x] < 8 && !out[(size_t)y * W + x]) { out[(size_t)y * W + x] = 1; st[sp++] = y * W + x; }
+            while (sp) {                                  /* dehors : vide relié au bord */
+                int k = st[--sp], y = k / W, x = k % W;
+                int nb[4] = { y > 0 ? k - W : -1, y < H - 1 ? k + W : -1, x > 0 ? k - 1 : -1, x < W - 1 ? k + 1 : -1 };
+                for (int q = 0; q < 4; q++) if (nb[q] >= 0 && !out[nb[q]] && cov[nb[q]] < 8) { out[nb[q]] = 1; st[sp++] = nb[q]; }
+            }
+            int R2 = (R + 1) / 2;
+            for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+                size_t k = (size_t)y * W + x;
+                if (out[k] || cov[k] >= 8 || !dk[k]) continue;
+                int near = 0;                                 /* trou : contour seulement près du remplissage */
+                for (int j = -R2; j <= R2 && !near; j++) for (int i = -R2; i <= R2; i++) {
+                    if (j * j + i * i > R2 * R2 + R2) continue;
+                    int yy = y + j, xx = x + i;
+                    if (yy >= 0 && xx >= 0 && yy < H && xx < W && cov[(size_t)yy * W + xx] >= 8) { near = 1; break; }
+                }
+                if (!near) dk[k] = 0;
+            }
+        }
+        free(out); free(st);
+    }
     if (dx || dy) for (int y = H - 1; y >= 0; y--) for (int x = W - 1; x >= 0; x--) {
         int sx = x - dx, sy = y - dy;
         if (sx >= 0 && sy >= 0 && sx < W && sy < H && (dk[(size_t)sy * W + sx] & 1)) dk[(size_t)y * W + x] |= 2;
@@ -163,6 +190,25 @@ const unsigned short *hd2d_image(int i, int F) {
     }
     free(dk);
     free(cov);
+    return o;
+}
+
+/* Les recettes qui suivent avec la même empreinte sont des calques de la même image (morceaux de couleurs différentes :
+ * « /8 », « km/h »), posés dans l'ordre par-dessus. */
+const unsigned short *hd2d_image(int i, int F) {
+    if (i < 0 || i >= hd2d_nrecettes) return 0;
+    if (!imgs) { imgs = calloc(hd2d_nrecettes, sizeof *imgs); img_f = calloc(hd2d_nrecettes, sizeof *img_f); if (!imgs || !img_f) return 0; }
+    if (imgs[i] && img_f[i] == F) return imgs[i];
+    const Hd2dRecette *r = &hd2d_recettes[i];
+    unsigned short *o = render(r, F);
+    if (!o) return 0;
+    size_t N = (size_t)r->w * F * r->h * F;
+    for (int j = i + 1; j < hd2d_nrecettes && hd2d_recettes[j].sum == r->sum && hd2d_recettes[j].w == r->w && hd2d_recettes[j].h == r->h; j++) {
+        unsigned short *q = render(&hd2d_recettes[j], F);
+        if (!q) break;
+        for (size_t k = 0; k < N; k++) if (q[k]) o[k] = q[k];
+        free(q);
+    }
     free(imgs[i]); imgs[i] = o; img_f[i] = F;
     return o;
 }

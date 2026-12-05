@@ -16,7 +16,7 @@ from ttf import Font
 NL = chr(10)
 ICI = os.path.dirname(os.path.abspath(__file__))
 POL = os.path.join(ICI, '..', 'polices')
-FONTS = {'changa': 'ChangaOne-Italic.ttf', 'marker': 'PermanentMarker-Regular.ttf', 'tinos': 'Tinos-Bold.ttf', 'anton': 'Anton-Regular.ttf', 'kalam': 'Kalam-Bold.ttf'}
+FONTS = {'changa': 'ChangaOne-Italic.ttf', 'marker': 'PermanentMarker-Regular.ttf', 'tinos': 'Tinos-Bold.ttf', 'anton': 'Anton-Regular.ttf', 'caveat': 'CaveatBrush-Regular.ttf'}
 
 # (texte, police, endroit dans la mémoire vidéo : page x, page y, profondeur, palette x, palette y, u0, v0, largeur,
 #  hauteur ; empreinte attendue, ou None : toutes les variantes trouvées à cet endroit dont le texte s'ajuste)
@@ -139,11 +139,12 @@ CATALOGUE += [
 CATALOGUE += [(str(k), 'changa', (384, 256, 0, 800, 460, 128 + 12 * k, 176, 12, 16), ATLAS) for k in range(10)]
 # HUD des courses : chrono et vitesse (chiffres penchés 8 x 16), km/h, TIME, place (1st .. 8TH)
 CATALOGUE += [(str(k), 'changa', (384, 256, 0, 864, 461, 80 + 8 * k, 60, 8, 16), ATLAS) for k in range(10)]
-CATALOGUE += [('km/h', 'changa', (320, 256, 0, 784, 460, 168, 144, 24, 16), None),
+CATALOGUE += [('km|/|h', ('changa', 'changa', 'changa'), (320, 256, 0, 784, 460, 168, 144, 24, 16), None),
+              ('/|8', ('changa', 'caveat'), (320, 256, 0, 880, 460, 224, 144, 16, 16), None),
               ('TIME', 'changa', (384, 256, 0, 848, 460, 80, 48, 32, 12), None)]
-# place : gros chiffre au pinceau (Kalam Bold, OFL ; Permanent Marker trop gras) + petit suffixe penché (Changa One),
+# place : gros chiffre au pinceau (Caveat Brush, OFL : trait fin, boucles ouvertes ; Kalam croise le 8, Permanent Marker trop gras) + petit suffixe penché (Changa One),
 # ajustés chacun dans sa partie de la case
-CATALOGUE += [(t, ('kalam', 'changa'), (320, 256, 0, 864, 460, 24 * k, 232, 25, 24), ATLAS)
+CATALOGUE += [(t, ('caveat', 'changa'), (320, 256, 0, 864, 460, 24 * k, 232, 25, 24), ATLAS)
               for k, t in enumerate(['1|st', '2|nd', '3|rd', '4|TH', '5|TH', '6|TH', '7|TH', '8|TH'])]
 # étiquettes du chrono (24 x 8 texels, lettres étroites et grasses : Anton)
 CATALOGUE += [(t, 'anton', (384, 256, 0, 960, 460, u, v, 24, 8), None)
@@ -349,6 +350,7 @@ def fit(font, text, t):
     nb = (max(x0, m), max(y0, m), min(x1, W - m - sdx), min(y1, H - m - sdy))
     if nb != tuple(box) and nb[2] - nb[0] > 1 and nb[3] - nb[1] > 1:
         box = nb; P, C = place(font, text, skew, track, box)
+    C = contain(C, W, H, ro, sdx, sdy)
     shadow = tuple(int(round(v)) for v in np.median(c[dark], 0)) if dark.any() else (0, 0, 0)
     stp = (t & 0x8000) != 0
     stp_f = bool(stp[fill].mean() >= 0.5); stp_s = bool(stp[dark].mean() >= 0.5) if dark.any() else stp_f
@@ -381,6 +383,30 @@ def components(m):
     return sorted(out, key=lambda k: -k.sum())
 
 
+# découpe explicite des morceaux (texel x, y -> numéro du morceau) quand la règle « suffixe en bas à droite » ne va pas :
+# km/h (« km » à gauche, « /h » le long de la grande barre), /8 (barre, puis le petit 8 en haut à droite)
+def _kmh(x, y):
+    d = x + 0.5 + 0.5 * y                                   # distance le long des traits penchés à 1/2
+    return 0 if d < 19.25 else 1 if d < 22.25 else 2
+
+
+SPLITS = {'km|/|h': _kmh, '/|8': lambda x, y: 1 if x + 0.5 >= 11.0 - 0.5 * y else 0}
+# morceaux de couleurs différentes : un calque (une recette) par morceau, même empreinte ; le moteur les superpose
+LAYERED = {'/|8'}
+
+
+def contain(C, W, H, ro, sdx, sdy, m=0.15):
+    """rien de coupé : contours ramenés (homothétie, même centre) pour que remplissage + contour + ombre tiennent dans la
+    case W x H (le rendu ne dessine rien hors de l'élément)"""
+    pts = np.array([p for c in C for p in flatten(c)])
+    mx, my = pts.min(0); Mx, My = pts.max(0)
+    lo_x, lo_y, hi_x, hi_y = ro + m, ro + m, W - ro - sdx - m, H - ro - sdy - m
+    if mx >= lo_x and my >= lo_y and Mx <= hi_x and My <= hi_y: return C
+    sx = min(1.0, (hi_x - lo_x) / max(1e-6, Mx - mx)); sy = min(1.0, (hi_y - lo_y) / max(1e-6, My - my))
+    nx0 = min(max(mx, lo_x), hi_x - (Mx - mx) * sx); ny0 = min(max(my, lo_y), hi_y - (My - my) * sy)
+    return [[(nx0 + (x - mx) * sx, ny0 + (y - my) * sy, on) for x, y, on in c] for c in C]
+
+
 def fit_multi(font, text, t, c, alpha, fill):
     """texte en morceaux de tailles différentes (« 8|TH » : gros chiffre + petit suffixe) : le 1er morceau va dans la plus
     grande tache du remplissage, le reste dans les autres taches ; chacun est ajusté dans sa propre boîte"""
@@ -393,17 +419,22 @@ def fit_multi(font, text, t, c, alpha, fill):
     if len(comp) < 1: return None
     # coupe : à droite, les colonnes dont le haut du remplissage reste dans le bas de la case (zone du suffixe) ;
     # le gros morceau prend tout le reste
-    top = [np.nonzero(fill[:, x])[0].min() if fill[:, x].any() else H for x in range(W)]
-    zone = H - int(round(H * 0.42)); xc = W
-    while xc > 0 and top[xc - 1] >= zone: xc -= 1
-    suf = fill.copy(); suf[:, :xc] = False
-    if suf.sum() < 4 or (fill & ~suf).sum() < 4: return None
-    masks = [fill & ~suf, suf]
-    P = []; C = []
+    if text in SPLITS:
+        lab = np.array([[SPLITS[text](x, y) for x in range(W)] for y in range(H)])
+        masks = [fill & (lab == k) for k in range(len(segs))]
+        if any(m.sum() < 3 for m in masks): return None
+    else:
+        top = [np.nonzero(fill[:, x])[0].min() if fill[:, x].any() else H for x in range(W)]
+        zone = H - int(round(H * 0.42)); xc = W
+        while xc > 0 and top[xc - 1] >= zone: xc -= 1
+        suf = fill.copy(); suf[:, :xc] = False
+        if suf.sum() < 4 or (fill & ~suf).sum() < 4: return None
+        masks = [fill & ~suf, suf]
+    P = []; C = []; segs_pc = []
     for seg, f, m in zip(segs, fl, masks):
         ys, xs = np.nonzero(m); b0 = (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1); best = None
         tracks = (0,) if len(seg) == 1 else (-0.04, 0, 0.05)
-        for skew in (0, -0.06, -0.12, 0.06, -0.2):
+        for skew in (0, -0.06, -0.12, 0.06, -0.2, 0.2, 0.35, 0.5):
             for track in tracks:
                 for dx0 in (-0.5, 0, 0.5):
                     for dx1 in (-0.5, 0, 0.5):
@@ -412,26 +443,43 @@ def fit_multi(font, text, t, c, alpha, fill):
                             Pp, _ = place(f, seg, skew, track, box)
                             v = iou(raster(Pp, W, H) >= 0.5, m)
                             if not best or v > best[0]: best = (v, skew, track, box)
-        Pp, Cc = place(f, seg, best[1], best[2], best[3]); P += Pp; C += Cc
-    s = iou(raster(P, W, H) >= 0.5, fill); wg = 0
+        Pp, Cc = place(f, seg, best[1], best[2], best[3]); P += Pp; C += Cc; segs_pc.append((Pp, Cc))
+    if text in LAYERED:
+        lab = np.array([[SPLITS[text](x, y) for x in range(W)] for y in range(H)])
+        out = []
+        for k, (Pp, Cc) in enumerate(segs_pc):
+            R = finish(Pp, Cc, t, c, alpha & (lab == k), masks[k], masks[k])
+            if R: out.append(R)
+        if len(out) != len(segs_pc): return None
+        sc = iou(raster(P, W, H) >= 0.5, fill)
+        return dict(out[0], score=sc, ombre_score=min(r['ombre_score'] for r in out), layers=out)
+    return finish(P, C, t, c, alpha, fill, masks[0])
+
+
+def finish(P, C, t, c, alpha, fill, big):
+    """graisse, contour, ombre, couleurs d'un dessin déjà placé (contours C, polygones P)"""
+    H, W = t.shape
+    # graisse et contour choisis ensemble : remplissage + silhouette (trous compris : les boucles du 8 restent ouvertes)
     Q = [[(x * 4, y * 4) for x, y in p] for p in P]
     f4 = raster(Q, W * 4, H * 4, 2) >= 0.5
-    for g in (-0.25, -0.5, -0.75, -1.0):                    # traits plus fins (police plus grasse que le pinceau du jeu)
-        m = ~dilate(~f4, -g * 4)
-        v = iou(m.reshape(H, 4, W, 4).mean((1, 3)) >= 0.5, fill)
-        if v > s + 0.01: s, wg = v, g
-    dark = alpha & ~fill
-    bs = (iou(fill, alpha), 0, 0, 0)
-    if dark.sum() >= 3:
-        for ro in (0, 0.5, 1.0, 1.5):
-            for dx in range(0, 3):
-                for dy in range(0, 3):
-                    v = iou(effects(P, W, H, ro, dx, dy, wg), alpha)
-                    if v > bs[0] + 1e-9: bs = (v, ro, dx, dy)
+    dark = alpha & ~fill; best = None
+    for g in (0, -0.25, -0.5, -0.75):                       # traits plus fins (police plus grasse que le pinceau du jeu)
+        m = ~dilate(~f4, -g * 4) if g else f4
+        sf = iou(m.reshape(H, 4, W, 4).mean((1, 3)) >= 0.5, fill)
+        bs = (iou(fill, alpha), 0, 0, 0)
+        if dark.sum() >= 3:
+            for ro in (0, 0.5, 1.0, 1.5):
+                for dx in range(0, 3):
+                    for dy in range(0, 3):
+                        v = iou(effects(P, W, H, ro, dx, dy, g), alpha)
+                        if v > bs[0] + 1e-9: bs = (v, ro, dx, dy)
+        if not best or sf + bs[0] > best[0] + 0.005: best = (sf + bs[0], sf, g, bs)
+    _, s, wg, bs = best
+    C = contain(C, W, H, bs[1] + max(0, wg), bs[2], bs[3])
     shadow = tuple(int(round(v)) for v in np.median(c[dark], 0)) if dark.any() else (0, 0, 0)
     stp = (t & 0x8000) != 0
     stp_f = bool(stp[fill].mean() >= 0.5); stp_s = bool(stp[dark].mean() >= 0.5) if dark.any() else stp_f
-    big = masks[0]; rows = []
+    rows = []
     for j in range(H):                                       # couleur de la ligne : celle du gros morceau s'il y en a
         m = fill[j] & big[j] if (fill[j] & big[j]).any() else fill[j]
         rows.append(tuple(int(round(v)) for v in np.median(c[j][m], 0)) if m.any() else None)
@@ -473,10 +521,10 @@ def main():
             if not R or R['score'] < 0.45:
                 print('  rejeté %-14s %08x %s' % (text, h, R and round(R['score'], 2))); continue
             seen.add((h, r[7], r[8]))
-            R.update(text=text.replace('|', ''), font=str(fk), w=r[7], h=r[8], sum=h)
+            for L in R.get('layers', [R]): L.update(text=text.replace('|', ''), font=str(fk), w=r[7], h=r[8], sum=h)
             print('%-18s %08x  recouvrement %.2f  silhouette %.2f  penche %.2f  espace %.2f  contour %.1f  ombre (%d,%d)  graisse %+.2f' % (
                 text, h, R['score'], R['ombre_score'], R['skew'], R['track'], R['orad'], R['sdx'], R['sdy'], R['wg']))
-            recs.append(R)
+            recs += R.get('layers', [R])
         if not found: print('  absent  %-14s' % text)
     write_c(recs, os.path.join(ICI, '..', 'src', 'hd2d_recettes.c'))
 
