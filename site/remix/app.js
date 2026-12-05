@@ -13,6 +13,8 @@
     $('#log').textContent = '';
     try {
       const d = info.disc, f = info.file;
+      // what was painted before (on the mannequin, or on another disc) goes onto this disc's own outfits
+      const keep = Object.values(S.slots).filter((x) => x.dirty).map((x) => [x.r, x.s, x.over, x.meta]), was = S.cur ? [S.cur.r, S.cur.s] : [RIDERS[0], RIDERS[0].slots[0]];
       S.disc = d; S.file = f; S.info = info; if (window.CB2Music) CB2Music.setDisc(d, f.name); S.slots = {}; S.models = {}; S.cur = null; S.hist = []; S.patchedName = null;
       S.state = info.state || 'other'; S.cfgOnDisc = info.cfg || null; S.loc = info.loc || null;
       try { S.chr = await d.readFile('/TITLE/CHR.DAT'); S.menu = MenuSkin.scan(S.chr); } catch (e) { S.chr = null; }
@@ -20,8 +22,15 @@
       $('#discname').textContent = f.name; discState();
       $('#discline').style.display = 'flex';
       BD.init(); showTab();
-      buildList(); initGL(); await selectSlot(RIDERS[0], RIDERS[0].slots[0]);
+      buildList(); initGL();
+      for (const [r, s, over, meta] of keep) { const sl = await getSlot(r, s); sl.over.set(over); sl.meta = meta; sl.dirty = true; }
+      await selectSlot(...was);
     } catch (e) { log(t('error', e.message)); console.error(e); }
+  }
+  // no disc: the Costume Editor paints on our mannequin (blank texture of the outfit format) for the rider picked in the list
+  async function noDisc() {
+    if (S.disc || S.cur) return;
+    buildList(); initGL(); await selectSlot(RIDERS[0], RIDERS[0].slots[0]);
   }
   // the USA disc whose music goes on the European one (a .chd with its CD audio, base disc in .chd too), or null
   function setUS(info) { S.us = info ? info.disc : null; S.usFile = info ? info.file : null; patchState(); }
@@ -45,7 +54,7 @@
 
   // ---------- rider / slot list
   function buildList() {
-    const el = $('#riders'); el.innerHTML = '';
+    const el = $('#riders'); [...el.children].forEach((x) => x.id !== 'gCos' && x.remove());   // #gCos: the game folder's outfits (studio.js)
     for (const r of RIDERS) {
       const h = document.createElement('h3'); h.textContent = r.name; el.appendChild(h);
       for (const s of r.slots) {
@@ -57,13 +66,46 @@
   }
   function markList() {
     document.querySelectorAll('.slot').forEach((d) => { d.classList.toggle('on', S.cur && d.dataset.id === S.cur.s.id); d.classList.toggle('mod', !!(S.slots[d.dataset.id] && S.slots[d.dataset.id].dirty)); });
-    $('#btnBuild').disabled = !Object.values(S.slots).some((x) => x.dirty);
+    $('#btnBuild').disabled = !S.disc || !Object.values(S.slots).some((x) => x.dirty);
+  }
+  // ---------- the mannequin (no disc): our own figure (no game data), its UVs laid out in named areas of the 128 x 256
+  // outfit texture. The .cb2skin.json keeps the painted texels as they are: on the game's model they land where the
+  // game's own texture puts them (the 3D view shows it as soon as a disc is there).
+  const MAN_AREAS = [['head', 0, 0, 64, 40], ['hands', 64, 0, 32, 40], ['feet', 96, 0, 32, 40], ['torso', 0, 40, 128, 72], ['armL', 0, 112, 64, 36],
+    ['armR', 64, 112, 64, 36], ['hips', 0, 148, 128, 28], ['legL', 0, 176, 64, 80], ['legR', 64, 176, 64, 80]];
+  const MANNEQUIN = { mannequin: true, prims: [], pm: new Int8Array(TW * TH) };   // every texel paintable
+  const BLANK = new Uint8ClampedArray(TW * TH * 4).map((_, i) => ((i & 3) === 3 ? 255 : (i & 3) === 2 ? 232 : 226));
+  let manGeo = null;
+  function mannequinGeo() {
+    if (manGeo) return manGeo;
+    const pos = [], uv = [], col = [], V = (x, y, z) => new THREE.Vector3(x, y, z), L = V(-0.6, 0.75, 0.45).normalize();   // col: a light from the front, above
+    const add = (g, area, at, rz = 0, sc = V(1, 1, 1)) => {
+      g = g.toNonIndexed(); g.applyMatrix4(new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, rz)), sc));
+      g.applyMatrix4(new THREE.Matrix4().makeRotationY(-Math.PI / 2));   // front towards -x, like the game's models (« Face »)
+      const [, x, y, w, h] = MAN_AREAS.find((a) => a[0] === area), p = g.attributes.position.array, u = g.attributes.uv.array, cl = (v) => Math.min(1, Math.max(0, v));
+      for (let i = 0; i < p.length; i++) pos.push(p[i]);
+      const nr = g.attributes.normal.array; for (let i = 0; i < nr.length; i += 3) { const c = 0.58 + 0.42 * Math.max(0, nr[i] * L.x + nr[i + 1] * L.y + nr[i + 2] * L.z); col.push(c, c, c); }
+      for (let i = 0; i < u.length; i += 2) uv.push((x + 0.5 + cl(u[i]) * (w - 1)) / TW, (y + 0.5 + (1 - cl(u[i + 1])) * (h - 1)) / TH);
+    };
+    const cyl = (rt, rb, h, n = 18) => new THREE.CylinderGeometry(rt, rb, h, n, 4, false, Math.PI);   // seam at the back
+    const ball = (r) => new THREE.SphereGeometry(r, 18, 12, -Math.PI / 2);
+    add(ball(112), 'head', V(0, 1655, 0), 0, V(1, 1.08, 1));
+    add(cyl(185, 158, 540), 'torso', V(0, 1270, 0), 0, V(1, 1, 0.62));
+    add(cyl(160, 172, 200), 'hips', V(0, 905, 0), 0, V(1, 1, 0.66));
+    for (const s of [-1, 1]) {
+      add(cyl(78, 58, 800, 14), s < 0 ? 'legL' : 'legR', V(s * 92, 420, 0), s * 0.05);
+      add(new THREE.BoxGeometry(120, 90, 250), 'feet', V(s * 112, 45, 35));
+      add(cyl(62, 46, 620, 14), s < 0 ? 'armL' : 'armR', V(s * 262, 1215, 0), s * 0.16);
+      add(ball(56), 'hands', V(s * 312, 860, 0));
+    }
+    return (manGeo = { pos, uv, col });
   }
   async function getModel(path) {
     if (!S.models[path]) { const prims = CB2.readPMD(await S.disc.readFile(path)); S.models[path] = { prims, pm: CB2.palMap(prims) }; }
     return S.models[path];
   }
   async function getSlot(r, s) {
+    if (!S.slots[s.id] && !S.disc) S.slots[s.id] = { r, s, m: MANNEQUIN, f: null, orig: BLANK, over: new Uint8ClampedArray(TW * TH * 4), dirty: false, blank: true };
     if (!S.slots[s.id]) {
       const m = await getModel(r.model); const f = CB2.readFBD(await S.disc.readFile(s.file));
       S.slots[s.id] = { r, s, m, f, orig: CB2.toRGBA(f, m.pm), over: new Uint8ClampedArray(TW * TH * 4), dirty: false };
@@ -72,9 +114,10 @@
   }
   async function selectSlot(r, s) {
     S.cur = await getSlot(r, s); S.hist = [];
-    $('#title').textContent = r.name + ' — ' + slotLabel(s);
+    $('#title').textContent = slotTitle();
     setModel(S.cur.m); redraw(); markList();
   }
+  const slotTitle = (sl = S.cur) => sl.r.name + ' — ' + slotLabel(sl.s) + (sl.blank ? ' · ' + t('manTitle') : '');
 
   // ---------- texture composite & 2D editor
   const ZOOM = 3, tex = $('#tex'); tex.width = TW * ZOOM; tex.height = TH * ZOOM;
@@ -102,6 +145,8 @@
     tctx.imageSmoothingEnabled = false; tctx.clearRect(0, 0, tex.width, tex.height); tctx.drawImage(small, 0, 0, tex.width, tex.height);
     if ($('#uvs').checked) {
       tctx.strokeStyle = 'rgba(61,181,255,.55)'; tctx.lineWidth = 1;
+      if (S.cur.m.mannequin) { tctx.font = '11px system-ui,sans-serif'; tctx.fillStyle = 'rgba(61,181,255,.9)';
+        for (const [k, x, y, w, h] of MAN_AREAS) { tctx.strokeRect(x * ZOOM + 0.5, y * ZOOM + 0.5, w * ZOOM - 1, h * ZOOM - 1); tctx.fillText(t('manAreas')[k], x * ZOOM + 4, y * ZOOM + 13); } }
       for (const p of S.cur.m.prims) { if (!p.tex || (p.tp & 0xf) !== 9) continue; const u = p.nv === 4 ? [p.uv[0], p.uv[1], p.uv[3], p.uv[2]] : p.uv; tctx.beginPath(); u.forEach(([x, y], k) => (k ? tctx.lineTo : tctx.moveTo).call(tctx, x * ZOOM + 1.5, y * ZOOM + 1.5)); tctx.closePath(); tctx.stroke(); }
     }
     if (glTex) {
@@ -163,39 +208,51 @@
   // template export / PNG import (same size as the texture, or any multiple)
   $('#tpl').onclick = () => { const c = document.createElement('canvas'); c.width = TW; c.height = TH; c.getContext('2d').putImageData(new ImageData(composite(), TW, TH), 0, 0);
     c.toBlob((b) => dl(b, `${S.cur.s.id}_${t('templateSuffix')}.png`)); };
-  $('#imp').onchange = async (e) => {
-    const f = e.target.files[0]; if (!f) return; e.target.value = '';
+  $('#imp').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importTex(f); };
+  async function importTex(f) {
+    if (!S.cur) return;
     const img = await loadImg(URL.createObjectURL(f)); const c = document.createElement('canvas'); c.width = TW; c.height = TH;
     const x = c.getContext('2d'); x.imageSmoothingEnabled = false; x.drawImage(img, 0, 0, TW, TH); const p = x.getImageData(0, 0, TW, TH).data;
     pushHist(); const o = S.cur.orig, ov = S.cur.over;
     for (let i = 0; i < TW * TH; i++) { const a = i * 4; if (p[a + 3] < 128) continue; const same = Math.abs(p[a] - o[a]) + Math.abs(p[a + 1] - o[a + 1]) + Math.abs(p[a + 2] - o[a + 2]) < 6;
       if (same) ov[a + 3] = 0; else { ov[a] = p[a]; ov[a + 1] = p[a + 1]; ov[a + 2] = p[a + 2]; ov[a + 3] = 255; } }
     changed();
-  };
+  }
   const loadImg = (src) => new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = ko; i.src = src; });
   function dl(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
 
   // ---------- skin files: only the painted texels are stored (never the game's own pixels)
-  $('#skinPC').onclick = () => $('#saveSkin').click();   // the PC port reads the same .cb2skin.json (customcostumes/)
-  $('#saveSkin').onclick = async () => {
+  // where a finished file goes: downloaded here; studio.js writes it into the PC game's folder when it has one
+  S.out = async (blob, name) => { dl(blob, name); return { how: 'dl', name }; };
+  $('#skinPC').onclick = () => saveSkin(true);   // the PC port reads the same .cb2skin.json (customcostumes/)
+  $('#saveSkin').onclick = () => saveSkin(false);
+  async function saveSkin(pc) {
+    if (!S.cur) return;
     if (!S.cur.dirty) return say(t('noEdit'));
-    let prev = ''; try { prev = localStorage.getItem('cb2author') || ''; } catch (e) {}
+    const meta = S.cur.meta || {};
+    let prev = meta.author || ''; try { prev = prev || localStorage.getItem('cb2author') || ''; } catch (e) {}
     const form = document.createElement('div');
     form.innerHTML = '<p class="mut"></p><label></label><input type="text" id="dlgName" maxlength="60"><label></label><input type="text" id="dlgAuthor" maxlength="40">';
     form.children[0].textContent = t('replacesLbl') + ' : ' + S.cur.r.name + ' — ' + slotLabel(S.cur.s);
-    form.children[1].textContent = t('nameLbl'); form.children[2].value = t('skinDefault'); form.children[3].textContent = t('authorLbl'); form.children[4].value = prev;
+    form.children[1].textContent = t('nameLbl'); form.children[2].value = meta.name || t('skinDefault'); form.children[3].textContent = t('authorLbl'); form.children[4].value = prev;
     const res = await dialog(t('skinTitle'), form, [[t('cancel'), null], [t('save'), () => [form.children[2].value.trim(), form.children[4].value.trim()], true]]);
     if (!res || !res[0]) return; const [name, author] = res;
     try { localStorage.setItem('cb2author', author); } catch (e) {}
     const c = document.createElement('canvas'); c.width = TW; c.height = TH; c.getContext('2d').putImageData(new ImageData(S.cur.over.slice(), TW, TH), 0, 0);
     const j = { format: 'cb2skin', version: 1, name, author, rider: S.cur.r.id, slot: S.cur.s.id, replaces: S.cur.r.name + ' — ' + slotLabel(S.cur.s), png: c.toDataURL('image/png') };
-    dl(new Blob([JSON.stringify(j, null, 1)], { type: 'application/json' }), name.replace(/[^\w\- ]+/g, '_') + '.cb2skin.json');
-  };
-  async function applySkin(j) {
+    const file = meta.file && meta.name === name ? meta.file : name.replace(/[^\w\- ]+/g, '_') + '.cb2skin.json';   // reopened from the game's folder: same file
+    const blob = new Blob([JSON.stringify(j, null, 1)], { type: 'application/json' });
+    const r = pc ? await S.out(blob, file, 'customcostumes') : (dl(blob, file), { how: 'dl', name: file });
+    if (r.how !== 'cancel') S.cur.meta = { name, author, file };
+    if (pc) $('#skinWhere').textContent = r.how === 'game' ? t('gSaved', file, 'customcostumes') : r.how === 'dl' ? t('pcSkinWhere') + (r.err ? ' (' + r.err + ')' : '') : $('#skinWhere').textContent;
+  }
+  async function applySkin(j, meta) {
     if (j.format !== 'cb2skin') throw new Error(t('unknownSkin'));
     const r = RIDERS.find((x) => x.id === j.rider), s = r && r.slots.find((x) => x.id === j.slot);
     if (!s) throw new Error(t('unknownSlot', j.slot));
+    if (j.recipe && !S.disc) throw new Error(t('recipeNeedDisc'));   // a recolouring of the game's own texture
     await selectSlot(r, s);
+    S.cur.meta = { name: j.name || '', author: j.author || '', ...(meta || {}) };
     if (j.recipe) { pushHist(); recolor(S.cur.orig, S.cur.over, j.recipe); changed(); return; }
     const img = await loadImg(j.png); const c = document.createElement('canvas'); c.width = TW; c.height = TH; const x = c.getContext('2d'); x.drawImage(img, 0, 0);
     pushHist(); S.cur.over.set(x.getImageData(0, 0, TW, TH).data); changed();
@@ -235,7 +292,8 @@
         b.lastChild.textContent = t('replacesLbl') + ' : ' + (s ? r.name + ' — ' + slotLabel(s) : (I18N.lang === 'en' && k.replaces_en) || k.replaces); b.onclick = () => { pick = k; $('#dlgActs').firstChild.click(); }; box.appendChild(b); });
       await dialog(t('galleryTitle'), box, [[t('close'), null]]);
       if (!pick) return;
-      await applySkin(await (await fetch('skins/' + pick.file)).json());
+      const j = await (await fetch('skins/' + pick.file)).json();
+      try { await applySkin(j); } catch (e) { say(e.message); }
     } catch (e) { say(t('galleryNA', e.message)); }
   };
 
@@ -276,9 +334,10 @@
     if (mesh) { scene.remove(mesh); mesh.geometry.dispose(); }
     if (extra) { scene.remove(extra); extra.geometry.dispose(); extra = null; }
     const ms = S.view === 'menu' && menuSlot(S.cur);
-    if (S.view === 'menu' && !ms) $('#title').textContent = S.cur.r.name + ' — ' + slotLabel(S.cur.s) + ' · ' + t('menuNA');
+    if (S.view === 'menu' && !ms) $('#title').textContent = slotTitle() + ' · ' + t('menuNA');
     if (ms) return setMenuModel(ms.r);
-    const pos = [], uv = [], col = [];
+    let pos = [], uv = [], col = [];
+    if (m.mannequin) { const g = mannequinGeo(); pos = g.pos; uv = g.uv; col = g.col; }
     const push = (p, k, textured) => { const v = p.v[k]; pos.push(v[0], -v[1], v[2]); if (textured) uv.push((p.uv[k][0] + 0.5) / TW, (p.uv[k][1] + 0.5) / TH); else uv.push(0, 0); const c = textured ? 1 : 0.55; col.push(c, c, c); };
     const gpos = [];
     for (const p of m.prims) {
@@ -319,11 +378,12 @@
     mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: glTex, vertexColors: true, side: THREE.DoubleSide, alphaTest: 0.5 })); scene.add(mesh);
   }
   S.view = 'race';
-  const setView = (v) => { S.view = v; $('#vRace').classList.toggle('on', v === 'race'); $('#vMenu').classList.toggle('on', v === 'menu'); if (S.cur) { $('#title').textContent = S.cur.r.name + ' — ' + slotLabel(S.cur.s); setModel(S.cur.m); redraw(); } };
+  const setView = (v) => { S.view = v; $('#vRace').classList.toggle('on', v === 'race'); $('#vMenu').classList.toggle('on', v === 'menu'); if (S.cur) { $('#title').textContent = slotTitle(); setModel(S.cur.m); redraw(); } };
   $('#vRace').onclick = () => setView('race'); $('#vMenu').onclick = () => setView('menu');
 
   // ---------- build the modified game
   $('#btnBuild').onclick = () => {
+    if (!S.disc) return;
     const mods = Object.values(S.slots).filter((x) => x.dirty);
     $('#buildInfo').innerHTML = t('buildInfo', mods.length, mods.map((x) => '• ' + x.r.name + ' — ' + slotLabel(x.s)).join('<br>'), S.disc.kind.toUpperCase(), S.disc.kind === 'bin');
     $('#buildLog').textContent = ''; $('#buildGo').disabled = false; $('#build').style.display = 'flex'; $('#withRemixRow').hidden = S.state !== 'original';
@@ -350,7 +410,7 @@
     // Each face has its own canvas, stretched to the board's proportions (PX = width of a texel in display units).
     const W = Board.W, H = Board.H, FH = 32, PX = (540 / 78) / (W / FH), FW = W * PX;
     const faces = [...document.querySelectorAll('#boards .face')].map((el) => { const cv = el.querySelector('canvas'); return { el, wrap: el.querySelector('.fwrap'), cv, cx: cv.getContext('2d'), k: +el.dataset.face }; });
-    let region = 'eu', img = new Uint8ClampedArray(W * H * 4), card = null, cardName = 'carte.srm', tool = 'brush', hist = [], header = null, ready = false;
+    let region = 'eu', img = new Uint8ClampedArray(W * H * 4), card = null, cardName = 'carte.srm', tool = 'brush', hist = [], header = null, cardHeader = null, src = null, ready = false;
     let P = null; // image being placed: {face, im, ux, uy, s0, z, a, flip}  (ux, uy, scale in display units)
     const fillAll = (c) => { for (let i = 0; i < W * H; i++) img.set([...c, 255], i * 4); };
     fillAll([245, 245, 245]);
@@ -369,7 +429,8 @@
     }
     function init() {   // called for every opened disc: the save name and header follow its version
       ready = true;
-      S.disc.bootExe().then((p) => { region = p === '/SCUS_943.58' ? 'us' : 'eu'; return S.disc.readFile(p); }).then((exe) => { header = Board.header(exe); $('#bSave').disabled = !card; if (card) setCard(card, cardName); }).catch((e) => ($('#mcInfo').textContent = t('error', e.message)));
+      header = null; regUI();
+      S.disc.bootExe().then((p) => { region = p === '/SCUS_943.58' ? 'us' : 'eu'; regUI(); return S.disc.readFile(p); }).then((exe) => { header = Board.header(exe); if (card) setCard(card, cardName, true); }).catch((e) => ($('#mcInfo').textContent = t('error', e.message)));
       S.disc.readFile('/DATA/CHR/BOARD.DAT').then((dat) => { origs = Board.originals(dat); showOrig(); }).catch(() => { origs = []; showOrig(); });
       draw();
     }
@@ -393,16 +454,28 @@
         }
       }
     }
-    function setCard(c, name) {
+    // the version decides the save's name: the disc's, or without a disc the one chosen here (or the card's own board)
+    function regUI() { $('#bRegRow').hidden = !!S.disc; $('#bReg').value = region; }
+    $('#bReg').onchange = (e) => { region = e.target.value; if (card) setCard(card, cardName, true); };
+    function setCard(c, name, keep) {   // keep: the picture being drawn stays (only the card changes)
       card = c; cardName = name;
+      if (!S.disc && !Board.readFile(c, Board.NAMES[region]) && Board.readFile(c, Board.NAMES[region === 'us' ? 'eu' : 'us'])) { region = region === 'us' ? 'eu' : 'us'; regUI(); }
       const other = region === 'us' ? 'eu' : 'us'; let f = Board.readFile(c, Board.NAMES[region]), conv = false;
       if (!f) { f = Board.readFile(c, Board.NAMES[other]); conv = !!f; }   // board of the other version: converted on save
-      if (f) { try { const d = Board.decode(f); img = d.rgba; $('#bStyle').value = d.style; $('#bType').value = d.type; $('#mcInfo').textContent = conv ? t('boardConv', name, t(other === 'us' ? 'verUS' : 'verEU'), t(region === 'us' ? 'verUS' : 'verEU')) : t('boardFound', name); } catch (e) { $('#mcInfo').textContent = t('boardBad', name); } }
+      cardHeader = f && f[0] === 0x53 && f[1] === 0x43 && f[4] === 0x82 ? f.slice(0, 0x200) : null;   // the player's own save header, used when there is no disc
+      if (f) { try { const d = Board.decode(f); if (!keep) { endPlace(false); hist.push(img.slice()); img = d.rgba; $('#bStyle').value = d.style; $('#bType').value = d.type; src = null; } if (!keep || conv) $('#mcInfo').textContent = conv ? t('boardConv', name, t(other === 'us' ? 'verUS' : 'verEU'), t(region === 'us' ? 'verUS' : 'verEU')) : t('boardFound', name); } catch (e) { $('#mcInfo').textContent = t('boardBad', name); } }
       else $('#mcInfo').textContent = t('boardNone', name);
-      $('#bSave').disabled = !header; draw();
+      draw();
+    }
+    // a board from a file: { rgba 128x64, style, type, name, file } (game folder's customboards/, .cb2board.png, card, raw save)
+    function load(b) {
+      endPlace(false); hist.push(img.slice()); if (hist.length > 40) hist.shift();
+      img = new Uint8ClampedArray(b.rgba); $('#bStyle').value = b.style || 0; $('#bType').value = b.type || 0;
+      if (b.name != null) $('#bName').value = b.name; src = b.file ? { file: b.file, name: b.name || '' } : null; draw();
+      $('#mcInfo').textContent = t('gBoardLoaded', b.file || b.name || '');
     }
     $('#mcFile').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; const c = new Uint8Array(await f.arrayBuffer()); if (!Board.cardOK(c)) return S.dialog('Cool Boarders 2 Remix', t('notCard'), [[t('ok'), true, true]]); setCard(c, f.name); };
-    $('#mcNew').onclick = () => setCard(Board.newCard(), 'carte.srm');
+    $('#mcNew').onclick = () => setCard(Board.newCard(), 'carte' + $('#bFmt').value, true);
     document.querySelectorAll('#btools .bt').forEach((b) => (b.onclick = () => { document.querySelectorAll('#btools .bt').forEach((x) => x.classList.remove('on')); b.classList.add('on'); tool = b.dataset.tool; }));
     const col = () => hex2($('#bColor').value);
     // ---- painting (brush / fill / picker), on either face
@@ -444,7 +517,7 @@
       input.onchange = (e) => { const file = e.target.files[0]; e.target.value = ''; importImage(file, f.k); };
       f.wrap.ondragover = (e) => { e.preventDefault(); f.wrap.classList.add('hov'); };
       f.wrap.ondragleave = () => f.wrap.classList.remove('hov');
-      f.wrap.ondrop = (e) => { e.preventDefault(); f.wrap.classList.remove('hov'); importImage(e.dataTransfer.files[0], f.k); };
+      f.wrap.ondrop = (e) => { e.preventDefault(); e.stopPropagation(); f.wrap.classList.remove('hov'); importImage(e.dataTransfer.files[0], f.k); };
     }
     function fit(cover) { const m = cover ? Math.max : Math.min; P.s0 = m(FW / P.im.width, FH / P.im.height); P.z = 0; P.a = 0; P.ux = FW / 2; P.uy = FH / 2; syncSliders(); draw(); }
     async function importImage(file, k) {
@@ -507,19 +580,27 @@
     $('#bPC').onclick = async () => {
       endPlace(true);
       const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(new ImageData(img.slice(), W, H), 0, 0);
-      const name = $('#bName').value.trim() || t('bNameDef'), style = Board.STYLES[+$('#bStyle').value] || Board.STYLES[0];
+      const name = $('#bName').value.trim() || t('bNameDef'), style = Board.STYLES[+$('#bStyle').value] || Board.STYLES[0], type = 'Type-' + (+$('#bType').value + 1);
       const png = new Uint8Array(await (await new Promise((r) => c.toBlob(r, 'image/png'))).arrayBuffer());
-      const file = name.replace(/[^\w\- ]+/g, '_') + '.cb2board.png';
-      dl(new Blob([pngText(png, { cb2name: name, cb2style: style })], { type: 'image/png' }), file); $('#bPCInfo').textContent = t('pcBoardSaved', file);
+      const file = src && src.name === name && /\.png$/i.test(src.file) ? src.file : name.replace(/[^\w\- ]+/g, '_') + '.cb2board.png';   // reopened from the folder: same file
+      const r = await S.out(new Blob([pngText(png, { cb2name: name, cb2style: style, cb2type: type })], { type: 'image/png' }), file, 'customboards');
+      if (r.how === 'cancel') return;
+      src = { file, name };
+      $('#bPCInfo').textContent = r.how === 'game' ? t('gSaved', file, 'customboards') : t('pcBoardSaved', file) + (r.err ? ' (' + r.err + ')' : '');
     };
     $('#bExport').onclick = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; c.getContext('2d').putImageData(new ImageData(img, W, H), 0, 0); c.toBlob((b) => dl(b, 'planche.png')); };
+    // PlayStation: the board written into a memory card (the one opened, or a blank one), downloaded; never into the game's folder
     $('#bSave').onclick = () => {
       endPlace(true);
-      try { const f = Board.encode(img, +$('#bStyle').value, +$('#bType').value, header); const c = Board.writeFile(card, Board.NAMES[region], f); setCard(c, cardName);
-        dl(new Blob([c]), cardName); $('#mcInfo').textContent = t('boardWritten', cardName); }
+      try {
+        if (!card) { card = Board.newCard(); cardName = 'cb2_' + t('board').toLowerCase() + $('#bFmt').value; }
+        const own = !header && !cardHeader, f = Board.encode(img, +$('#bStyle').value, +$('#bType').value, header || cardHeader || Board.ownHeader()); const c = Board.writeFile(card, Board.NAMES[region], f); setCard(c, cardName);
+        dl(new Blob([c]), cardName); $('#mcInfo').textContent = t('boardWritten', cardName) + (own ? ' ' + t('bOwnHeader') : ''); }
       catch (e) { S.dialog('Cool Boarders 2 Remix', e.message, [[t('ok'), true, true]]); }
     };
-    return { init, redraw: draw, lang: showOrig };
+    $('#bFmt').onchange = (e) => { if (card && /^cb2_|^carte\./.test(cardName)) cardName = cardName.replace(/\.(srm|mcd)$/i, e.target.value); };
+    regUI(); draw();
+    return { init, redraw: draw, lang: showOrig, setCard, load, importImage, png: pngText };
   })();
 
   // ---------- patch panel (Remix)
@@ -662,10 +743,10 @@
   document.querySelectorAll('[data-lang]').forEach((b) => (b.onclick = () => I18N.set(b.dataset.lang)));
   I18N.onChange(() => {
     renderMods(); discState(); patchState();
-    if (!S.disc) return;
-    document.querySelectorAll('.slot').forEach((d) => { const r = RIDERS.find((x) => x.slots.some((y) => y.id === d.dataset.id)); const sl = r.slots.find((y) => y.id === d.dataset.id); d.lastChild.textContent = slotLabel(sl); });
-    if (S.cur) $('#title').textContent = S.cur.r.name + ' — ' + slotLabel(S.cur.s);
     BD.redraw(); BD.lang();
+    if (!S.cur) return;
+    document.querySelectorAll('.slot').forEach((d) => { const r = RIDERS.find((x) => x.slots.some((y) => y.id === d.dataset.id)); const sl = r.slots.find((y) => y.id === d.dataset.id); d.lastChild.textContent = slotLabel(sl); });
+    $('#title').textContent = slotTitle(); redraw();
   });
   I18N.apply();
 
@@ -679,5 +760,5 @@
   }
   document.querySelectorAll('.tabs .tab').forEach((b) => (b.onclick = () => { S.tab = S.tab === b.dataset.tab ? null : b.dataset.tab; showTab(); }));
   showTab();
-  window.CB2App = { S, useDisc, setUS, renderMods, patchState, discState, cfgChanged, MODS };
+  window.CB2App = { S, useDisc, setUS, renderMods, patchState, discState, cfgChanged, MODS, BD, applySkin, importTex, noDisc, dl, configuredSectors };
 })();

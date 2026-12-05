@@ -51,6 +51,7 @@
     $$('.hb[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === W.mode));
     $('#aboutBtn').classList.toggle('on', W.mode === 'about');
     $$('#aboutMenu [data-go]').forEach((b) => b.classList.toggle('on', W.mode === 'about' && b.dataset.go === c));
+    $$('#aboutMenu [data-studio]').forEach((b) => b.classList.toggle('on', W.mode === 'studio' && b.dataset.studio === c));
   }
   async function go(step, mode = W.mode) {
     const f0 = seq(), c0 = cur(); W.mode = mode;
@@ -59,6 +60,7 @@
     App.S.target = mode === 'studio' ? 'all' : W.target;
     if (mode === 'wizard' && ['mods', 'costumes', 'boards', 'result'].includes(step) && W.base && !onBato()) await prepare();
     if (mode === 'studio' && W.base && App.S.info !== W.base) await App.useDisc(W.base);
+    if (mode === 'studio' && !App.S.disc) await App.noDisc();   // no disc: mannequin and blank board
     for (const p of $$('.pane')) { const on = p.dataset.step === step; p.hidden = !on; p.classList.remove('in-r', 'in-l'); if (on) { void p.offsetWidth; p.classList.add(dir); } }
     render(); nav();
     if (mode === 'wizard') history.replaceState(null, '', location.pathname + location.search + (step === 'want' ? '' : '#' + Seed.encode(App.S.cfg)));
@@ -82,7 +84,7 @@
   mbtn.onclick = (e) => { e.stopPropagation(); menuShow(menu.hidden); };
   document.addEventListener('click', (e) => { if (!menu.hidden && !e.target.closest('.menu')) menuShow(false); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !menu.hidden) { menuShow(false); mbtn.focus(); } });
-  menu.addEventListener('click', (e) => { const b = e.target.closest('[data-go], [data-open], a'); if (!b) return; menuShow(false); if (b.dataset.go) go(b.dataset.go, 'about'); });
+  menu.addEventListener('click', (e) => { const b = e.target.closest('[data-go], [data-open], [data-studio], a'); if (!b) return; menuShow(false); if (b.dataset.go) go(b.dataset.go, 'about'); if (b.dataset.studio) go(b.dataset.studio, 'studio'); });
   function route(h) {   // -> true if the anchor names a screen
     h = (h || '').replace(/^#/, '');
     if (ABOUT.includes(h)) { go(h, 'about'); return true; }
@@ -113,8 +115,9 @@
   drop.ondragleave = () => drop.classList.remove('hov');
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('hov'); addFiles([...e.dataTransfer.files]); };
   $('#file').onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; addFiles(fs); };
-  async function addFiles(list) {
+  async function addFiles(list, prefer) {   // prefer: names of the discs to use first (the editors' drop zone, the game's folder)
     if (!list.length) return;
+    if (prefer) { W.prefer = prefer; W.base = null; }
     for (const f of list) W.entries.push({ name: f.name, size: f.size, file: f, text: Id.ext(f.name) === 'cue' && f.size < 1e6 ? await f.text() : null });
     await regroup();
   }
@@ -131,18 +134,20 @@
     }
     W.busy = false;
     const list = usable();
-    if (!list.includes(W.base)) W.base = list[0] || null;
+    if (!list.includes(W.base)) W.base = (W.prefer || []).map((n) => list.find((r) => r.item.main.name === n || (r.item.cue && r.item.cue.name === n))).find(Boolean) || list[0] || null;
     if (W.base && App.S.info !== W.base) await App.useDisc(W.base);
     renderDiscs(); if (W.mode === 'studio') render(); nav();
+    document.dispatchEvent(new CustomEvent('cb2:discs'));
   }
+  // the PC game's folder (studio.js): its discs replace the ones dropped before, chosen like RUNME.bat does
+  async function setDiscs(list, prefer) { W.entries = []; W.base = null; W.prefer = prefer; if (list.length) await addFiles(list); else await regroup(); }
   function removeInfo(r) {
     const gone = new Set([r.item.main, r.item.cue].filter(Boolean));
     if (r.item.cue) { const names = new Set(Id.parseCue(r.item.cue.text || '').map((f) => f.name.toLowerCase())); W.entries.forEach((e) => names.has(e.name.toLowerCase()) && gone.add(e)); }
     W.entries = W.entries.filter((e) => !gone.has(e)); regroup();
   }
   function removeProblem(p) { W.entries = W.entries.filter((e) => !(e.name === p.name || (p.code === 'audioTracks' && e.name.startsWith(p.name)))); regroup(); }
-  $$('.sfile').forEach((f) => (f.onchange = (e) => { const fs = [...e.target.files]; e.target.value = ''; addFiles(fs); }));   // Remix tab without a disc
-  $('#w1Clear').onclick = () => { W.entries = []; W.base = null; regroup(); };
+    $('#w1Clear').onclick = () => { W.entries = []; W.base = null; regroup(); };
 
   const regionTag = (r) => (r.region === 'us' ? t('wUS') : t('wPAL'));
   function formatTag(r) {
@@ -264,8 +269,8 @@
   // ---------- 5, 6: costume and board editors (app.js); PC: files for customcostumes/ and customboards/
   function renderEditors() {
     const pc = W.target === 'pc', all = W.mode === 'studio';
-    $('#cosText').textContent = all ? t('cosTextAll') : pc ? t('cosTextPC') : t('cosTextPSX');
-    $('#brdText').textContent = all ? t('brdTextAll') : pc ? t('brdTextPC') : t('brdTextPSX');
+    $('#cosText').textContent = all ? t(App.S.disc ? 'cosTextAll' : 'cosTextNoDisc') : pc ? t('cosTextPC') : t('cosTextPSX');
+    $('#brdText').textContent = all ? t(App.S.disc ? 'brdTextAll' : 'brdTextNoDisc') : pc ? t('brdTextPC') : t('brdTextPSX');
     $('#btnBuild').hidden = !all;   // installer: the edited costumes go into the disc of the last step; Remix tab: the workshop's own build
   }
 
@@ -389,5 +394,5 @@
   I18N.onChange(() => { if (W.made && App.S.patchedName === W.made) $('#patchStatus').textContent = t('patchDone', W.made) + (W.code ? '\n' + t('cfgCode') + ' : ' + W.code : '');   // app.js writes it once
     render(); nav(); });
   if (!route(location.hash)) go('want');
-  window.CB2Wizard = { W, addFiles, go, flow };   // for tests (tools/dev, the page's console)
+  window.CB2Wizard = { W, addFiles, setDiscs, go, flow, render };   // for tests (tools/dev, the page's console)
 })();
