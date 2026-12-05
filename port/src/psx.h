@@ -115,7 +115,10 @@ void gpu_display_rect(int *x, int *y, int *w, int *h, int *is24);
 void gpu_vblank(void);
 
 /* CD-ROM */
-int  cd_open(const char *cue);
+int  cd_open(const char *path);         /* .chd, .cue (un ou plusieurs .bin), .bin seul, .iso (cdrom.c) */
+const char *cd_disc_kind(void);       /* format de l'image ouverte, pour le journal */
+const char *cd_disc_info(void);       /* ce qui lui manque (musique, son des films), "" si rien */
+void cd_print_toc(void *file);         /* --toc : FILE * */
 void cd_reset(void);
 u8   cd_read(int reg); void cd_write(int reg, u8 v);
 void cd_dma(u32 madr, u32 bcr);
