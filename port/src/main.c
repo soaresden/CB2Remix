@@ -597,7 +597,7 @@ static void draw_menu(HDC dc, int cw, int ch) {
         txt(dc, x, y, n);
         x += sz.cx + lh;
     }
-    MenuLine L[16]; int n = menu_lines(L);
+    MenuLine L[MENU_NL]; int n = menu_lines(L);
     int fh = lh * 3 / 5;                                /* police du pied */
     /* onglet AFFICHAGE : aperçu « sans / avec » de la ligne choisie (apercu.c), dans la place laissée à droite des lignes */
     int vx = px + pw - lh, apercu = menu_tab == 6, ax0 = 0, ax1 = 0;

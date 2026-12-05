@@ -147,7 +147,7 @@ int menu_lines(MenuLine *out) {
 }
 
 int menu_input(int k) {           /* renvoie 1 si un réglage d'affichage a changé */
-    MenuLine tmp[16]; int n = menu_lines(tmp), changed = 0;
+    MenuLine tmp[MENU_NL]; int n = menu_lines(tmp), changed = 0;
     switch (k) {
     case MK_UP: if (n) menu_cursor = (menu_cursor + n - 1) % n; break;
     case MK_DOWN: if (n) menu_cursor = (menu_cursor + 1) % n; break;

@@ -11,6 +11,7 @@ extern int menu_action;           /* demandé depuis le menu (onglet CONFORT) : 
 extern char menu_auto_status[120];  /* réglage automatique en cours (main.c), montré en bas du menu ; vide : aucun */
 
 typedef struct { char label[64]; char value[40]; } MenuLine;
+#define MENU_NL 24           /* lignes au plus dans un onglet (AFFICHAGE en a 17) */
 enum { MK_UP, MK_DOWN, MK_LEFT, MK_RIGHT, MK_OK, MK_BACK, MK_TAB_PREV, MK_TAB_NEXT };
 
 void menu_init(int has_remix);
