@@ -721,6 +721,7 @@ static void quit_now(void) {
     ExitProcess(0);
 }
 static void win_vblank(void) {
+    remix_hide_tick();
     LARGE_INTEGER now;
     wl_note(); scene_tick(); jauge_tick(); etat_pending_tick(etat_req || menu_action);
     audio_feed();
@@ -854,6 +855,7 @@ static void hl_pad(int f) {                                   /* boutons de l'im
  * par game_vblank_hook sans rendre la main à la boucle ; à la dernière image, on en sort par longjmp. */
 static jmp_buf hl_jb; static int hl_jb_on;
 static void hl_vblank(void) {
+    remix_hide_tick();
     int f = hl_f;
     if (f > headless) return;
     { s16 tmp[4096 * 2]; int n = spu_out_pull(tmp, 4096); if (hl_wf && n) { fwrite(tmp, 4, (size_t)n, hl_wf); hl_wav_n += (u32)n; } }
