@@ -894,5 +894,27 @@ boutons en u 139 / 137 / 135, v 98 / 125 / 151) : palette 800,459 partagée avec
 `hardmirror` (ordre de `apply` et de `disc.js`) : l'étiquette H+M recopie la Croix de la bulle HARD, déjà redessinée.
 Vérifié dans l'émulateur : bulles de la télé avec unlock (± hardmirror), cellules et palettes neuves en VRAM à l'écran
 des modes, au choix du rider, dans l'éditeur de planche et en course (Free Style) ; seuls les octets prévus changent
-avec tous les mods (les autres écarts sont l'étiquette H+M) ; JS = Python avec `touches`. Pas touché : « Press X
-Button » de l'écran titre (lettres de la police 8 × 12, palette pleine).
+avec tous les mods (les autres écarts sont l'étiquette H+M) ; JS = Python avec `touches`.
+
+v90 : **`touches` sur l'écran titre** : « Press X Button or Start Button » montre la
+Croix bleue et un bouton START. La ligne est dessinée par
+la fonction du titre de MODE_SEL (func_80068740, 28 mots, seul appel `jal` en 0x8005B1C4 avec `addiu a0, sp, 0x18` :
+vérifié ; compteur de clignotement 0x80072238, 20 images allumée / 21 éteinte) avec la routine de texte du menu
+(func_80067880 : police 8 × 12 de MODE_SEL.FBD, page 512,0, v 0x30 + 12 × rangée, 16 caractères par rangée depuis
+' ' ; une seule palette 992,460, une rampe de gris). Croix : le « X » de la chaîne (0x80070604, seule référence
+TITLE_FN + 0x54 ; les copies des overlays de course, pause et démo, ne bougent pas) devient une espace, et la fonction,
+réécrite dans ses propres 28 mots (même clignotement), appelle aussi la routine des boutons du menu (func_80067B44,
+celle des questions de la carte mémoire : masque 0x40 = la Croix redessinée par `touches`, 764,272 / palette 864,459,
+chargée avec MODE_SEL.FBD à l'écran titre) en x 0x54, y 0xAE, sur la place du X. Le contexte (a0) est recalculé après
+l'appel du texte (`addiu a0, sp, 0x38`) pour libérer un mot : le `lw ra` de la fin doit être suivi d'une instruction
+avant `jr ra` (créneau de chargement du R3000 ; sinon `jr` part sur l'ancien `ra` et le GPU se bloque à la 2e image
+dessinée, vu dans l'émulateur). START : les cinq caractères '{', '|', '}', '~' et 0x7F de la police (aucune chaîne de
+MODE_SEL ni des mods ne s'en sert ; 0x7F est une case vide), rangée 5, colonnes 11..15 (VRAM 534..543, 0x6C..0x77),
+sont redessinés en un bouton START de 40 × 12 (pilule sombre au contour clair, mot START en lettres 5 × 7, dans les
+gris de la palette de la police, index 15 transparent ; suréchantillonnage 8 × 8) et « Start » dans la chaîne pointe
+sur eux. Ops : `w` dans MODE_SEL.BIN (mots changés de la fonction, mots de la chaîne ; la fonction d'origine, son
+appel et la chaîne sont vérifiés, crc32 0xE2317D96 pour la fonction) et 12 `bs` dans MODE_SEL.FBD (les rangées de la
+police ; crc32 0x452D7BAC des cinq cases d'origine, palette vérifiée : des gris, index 15 = 0). Aucune donnée du jeu,
+aucun nouveau type d'op. Vérifié dans l'émulateur, `touches` seul et tous les mods : clignotement intact, X et START
+entrent toujours dans le menu ; aucune op d'un autre mod sur ces mots (les écarts d'`inter` dans MODE_SEL.FBD et
+STAFFE.STR viennent du déplacement de ces fichiers par les autres mods) ; JS = Python.

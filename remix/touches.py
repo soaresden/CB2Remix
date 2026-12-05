@@ -24,6 +24,7 @@
 #     u 32 / 48, v 112; palettes 928 / 944, 467: the same palettes as the menu's Square / Cross).
 #   EDIT/EDIT.FBD (board editor): Circle x 332, Cross x 336, y 160 (page 320,0, u 48 / 64, v 160); palettes 848 / 864,
 #     460.
+#   + the title screen's "Press X Button or Start Button" (v90): blue Cross button and START button, see title_ops.
 # Each original cell and palette is checked (crc32) before it is replaced; the palettes are only used by these signs
 # (checked in the code that draws them). No pixel or colour of the game is stored: the operations hold the new pixels
 # and colours only.
@@ -207,6 +208,133 @@ def ops(disc):
             hp = hint_palette()
             out.append(['bs', f, F.off(HINT_CLUT[0] + 9, HINT_CLUT[1]), [[1, struct.pack('<3H', *hp[:3]).hex()]]])
             out.append(['bs', f, F.off(HINT_CLUT[0] + 13, HINT_CLUT[1]), [[1, struct.pack('<3H', *hp[3:]).hex()]]])
+    return out + title_ops(disc)
+
+
+# ---- title screen (v90): "Press X Button or Start Button" -> "Press [blue X button] Button or [START button] Button"
+# The line is drawn by MODE_SEL's title function (func_80068740, called every frame at 0x8005B1C4: blink counter
+# 0x80072238, 20 frames on / 21 off) with the menu's text routine (func_80067880: 8 x 12 font of MODE_SEL.FBD, page
+# 512,0, v 0x30 + 12 row, 16 characters per row from ' '; one palette for all characters, 992,460, a grey ramp).
+#   - X: the string's 'X' becomes a space, and the function, rewritten in its own 28 words (same blink), also calls the
+#     menu's button routine (func_80067B44, the memory card questions' one: mask 0x40 = the Cross cell redrawn above,
+#     764,272 / palette 864,459, loaded with MODE_SEL.FBD at the title) on the Cross's place, blinking with the text.
+#   - Start: the five characters '{', '|', '}', '~' and 0x7F of the font (used by no string of MODE_SEL nor of the mods;
+#     0x7F is an empty cell) are redrawn as one 40 x 12 START button (a dark pill with the word START, in the font's
+#     own greys), and "Start" in the string points to them.
+OVL = 0x8005AEA8
+TITLE_FN = 0x80068740                    # 28 words, up to 0x800687B0
+TITLE_STR = 0x80070604                   # "Press X Button or Start Button" (only reference in the original: TITLE_FN + 0x54)
+TEXT_FN, GLYPH_FN, BLINK = 0x80067880, 0x80067B44, 0x80072238
+TITLE_CRC = 0xE2317D96                   # crc32 of the original 28 words (checked)
+CALLER, CTX_SP = 0x8005B1C4, 0x18        # the only call: jal TITLE_FN / addiu a0, sp, 0x18 (checked)
+STR_OLD = b'Press X Button or Start Button'
+PILL = bytes(range(0x7B, 0x80))          # '{' '|' '}' '~' 0x7F: row 5, columns 11..15 of the font
+STR_NEW = STR_OLD[:6] + b' ' + STR_OLD[7:18] + PILL + STR_OLD[23:]
+TX, TY = 0x28, 0xB0                      # the text's place (as the game: x - 0xA0, y - 0x70)
+BX, BY = TX + 6 * 8 + 4 - 8, TY - 2      # the Cross button: centred on the 'X' character, 2 pixels higher (16 vs 12)
+FONT_CLUT = (992, 460)
+PILL_X, PILL_Y = 512 + (11 * 8) // 4, 0x30 + 5 * 12      # VRAM halfwords: 40 pixels = 10 halfwords, 12 rows
+PILL_CRC = 0x452D7BAC                    # crc32 of the five original cells (checked)
+GLYPHS5x7 = {'S': ['.####', '#....', '#....', '.###.', '....#', '....#', '####.'],
+             'T': ['#####', '..#..', '..#..', '..#..', '..#..', '..#..', '..#..'],
+             'A': ['.###.', '#...#', '#...#', '#####', '#...#', '#...#', '#...#'],
+             'R': ['####.', '#...#', '#...#', '####.', '#.#..', '#..#.', '#...#']}
+
+
+def title_code():
+    from asm import asm
+    return [w for _, w in asm(['lui at, 0x8007',                # (registers as the game's function: v0, v1, at)
+                'lhu v0, 0x2238(at)',            # blink counter (BLINK)
+                'addiu sp, sp, -0x20',
+                'sw ra, 0x18(sp)',
+                'addiu v0, v0, 1',
+                'sltiu v1, v0, 0x29',
+                'bnez v1, keep',
+                'sh v0, 0x2238(at)',
+                'sh zero, 0x2238(at)',           # 0x29 -> 0 (and nothing drawn, as the game)
+                'keep:',
+                'sltiu v1, v0, 0x15',            # drawn for 1..0x14
+                'beqz v1, out',
+                'move v0, a1',                   # (nothing drawn: the primitive pointer back)
+                'addiu v1, zero, %d' % TY,
+                'sw v1, 0x10(sp)',
+                'addiu a2, at, 0x%x' % (TITLE_STR & 0xFFFF),
+                'jal 0x%x' % TEXT_FN,
+                'addiu a3, zero, %d' % TX,
+                'addiu a0, sp, %d' % (0x20 + CTX_SP),  # the context again (the caller's sp + 0x18, see CALLER)
+                'move a1, v0',
+                'addiu a2, zero, %d' % BX,
+                'addiu a3, zero, %d' % BY,
+                'addiu v1, zero, 0x40',          # Cross
+                'jal 0x%x' % GLYPH_FN,
+                'sw v1, 0x10(sp)',
+                'out:',
+                'lw ra, 0x18(sp)',
+                'addiu sp, sp, 0x20',            # (load delay: jr must not follow lw ra)
+                'jr ra',
+                'nop'], TITLE_FN)[0]]
+
+
+def pill_rgb():
+    """40 x 12 START button: (rgb, coverage) arrays; drawn on the title's black"""
+    w, h = 40, 12
+    s = (np.arange(w * SS) + 0.5) / SS; t = (np.arange(h * SS) + 0.5) / SS
+    X, Y = np.meshgrid(s, t)
+    def capsule(x0, x1, cy, r):      # inside a horizontal capsule
+        cx = np.clip(X, x0, x1); return np.hypot(X - cx, Y - cy) <= r
+    outer = capsule(7, 33, 6, 5.9).reshape(h, SS, w, SS).mean((1, 3))
+    inner = capsule(7, 33, 6, 4.9).reshape(h, SS, w, SS).mean((1, 3))
+    yy = np.arange(h)[:, None] + 0.5
+    body = np.clip(92 - (yy - 1) * 5.5, 40, 92) * np.ones((1, w))        # lighter at the top
+    g = RIM[0] * (outer - inner) + body * inner
+    lum = np.where(outer > 0, g / np.maximum(outer, 1e-6), 0)
+    letters = np.zeros((h, w), bool); x = 6
+    for ch in 'START':
+        for r, row in enumerate(GLYPHS5x7[ch]):
+            for c, v in enumerate(row):
+                if v == '#': letters[2 + r, x + c] = True
+        x += 6
+    lum = np.where(letters, 240, lum)
+    return lum, outer
+
+
+def pill_cells(font_pal):
+    """indices of the 40 x 12 START button in the font's palette (15 = transparent); font_pal: its 16 colours"""
+    lum, cov = pill_rgb()
+    greys = [(i, (c & 31) << 3) for i, c in enumerate(font_pal) if c != 0]
+    out = np.full(lum.shape, 15, np.uint8)
+    for y in range(lum.shape[0]):
+        for x in range(lum.shape[1]):
+            if cov[y, x] < 0.3: continue
+            v = lum[y, x] * min(1, cov[y, x] * 1.25)                         # edge: blended on black
+            out[y, x] = min(greys, key=lambda g: abs(g[1] - v))[0]
+    return out
+
+
+def title_ops(disc):
+    out = []
+    f = '/MODE_SEL.BIN'; d = disc.read_file(f)
+    old = d[TITLE_FN - OVL:TITLE_FN - OVL + 28 * 4]
+    if zlib.crc32(old) != TITLE_CRC: raise ValueError('fonction du titre inattendue : %08X' % zlib.crc32(old))
+    if d[CALLER - OVL:CALLER - OVL + 8] != struct.pack('<2I', 0x0C000000 | (TITLE_FN >> 2 & 0x3FFFFFF), 0x27A40000 | CTX_SP):
+        raise ValueError('appel de la fonction du titre inattendu')
+    new = title_code(); assert len(new) == 28
+    for k, w in enumerate(new):
+        a = TITLE_FN + 4 * k; o = struct.unpack_from('<I', old, 4 * k)[0]
+        if o != w: out.append(['w', f, a - OVL, o, w])
+    so = TITLE_STR - OVL
+    assert d[so:so + len(STR_OLD) + 1] == STR_OLD + b'\0'
+    for k in range(0, len(STR_OLD), 4):
+        o = struct.unpack_from('<I', d, so + k)[0]
+        n = struct.unpack('<I', (STR_NEW + d[so + len(STR_OLD):so + len(STR_OLD) + 4])[k:k + 4])[0]
+        if o != n: out.append(['w', f, so + k, o, n])
+    f = '/TITLE/MODE_SEL.FBD'; d = disc.read_file(f); F = Fbd(d)
+    blk = b''.join(d[F.off(PILL_X, PILL_Y + r):F.off(PILL_X, PILL_Y + r) + 20] for r in range(12))
+    if zlib.crc32(blk) != PILL_CRC: raise ValueError('police du titre inattendue : %08X' % zlib.crc32(blk))
+    pal = struct.unpack('<16H', d[F.off(*FONT_CLUT):F.off(*FONT_CLUT) + 32])
+    assert pal[15] == 0 and all(((c & 31) == ((c >> 5) & 31) == ((c >> 10) & 31)) for c in pal[:15]), 'palette de la police'
+    g = pill_cells(pal)
+    for r in range(12): out.append(['bs', f, F.off(PILL_X, PILL_Y + r), [[1, pack4(g[r]).hex()]]])
     return out
 
 
