@@ -146,3 +146,12 @@ void sio_write(u32 a, u32 v, int size) {
     case 0xe: baud = (u16)v; break;
     }
 }
+
+/* sauvegarde rapide : échange en cours avec la manette ou la carte. Le contenu de la carte mémoire n'en fait pas
+ * partie : recharger un état ne remet pas une carte plus ancienne à la place de celle du joueur. */
+void sio_state(StIo io) {
+    io(&ctrl, sizeof ctrl); io(&mode, sizeof mode); io(&baud, sizeof baud); io(&rx, sizeof rx); io(&rx_full, sizeof rx_full);
+    io(&irq_flag, sizeof irq_flag); io(&ack_pending, sizeof ack_pending); io(&dev, sizeof dev); io(&idx, sizeof idx);
+    io(&card_flag, sizeof card_flag); io(&card_cmd, sizeof card_cmd); io(&card_msb, sizeof card_msb); io(&card_lsb, sizeof card_lsb);
+    io(&card_chk, sizeof card_chk); io(&card_prev, sizeof card_prev); io(card_buf, sizeof card_buf);
+}

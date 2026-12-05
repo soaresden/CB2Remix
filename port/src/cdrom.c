@@ -203,10 +203,10 @@ static void read_next(void) {
     u8 s = stat; push(1, &s, 1, 0);
 }
 
+static u64 next_read;              /* lecture continue : prochain secteur (cycles absolus) */
 void cd_tick(void) {
     u64 now = P->cpu.cycles;
     /* lecture continue : un secteur par période */
-    static u64 next_read;
     if ((reading || playing) && now >= next_read && next_read) {
         if (reading) { next_read = now + period(); read_next(); }
         else { next_read = now + CPU_HZ / 75; play_next(); }
@@ -347,4 +347,19 @@ int iso_find(const char *name, u32 *lba, u32 *size) {
         }
     }
     return 0;
+}
+
+/* sauvegarde rapide : contrôleur, secteur en cours, file des réponses, audio (XA et pistes) ; pas le disque */
+void cd_state(StIo io) {
+    io(&idxreg, sizeof idxreg); io(&ien, sizeof ien); io(&iflag, sizeof iflag);
+    io(param, sizeof param); io(&nparam, sizeof nparam); io(resp, sizeof resp); io(&nresp, sizeof nresp); io(&rpos, sizeof rpos);
+    io(&stat, sizeof stat); io(&mode, sizeof mode); io(&filt_file, sizeof filt_file); io(&filt_chan, sizeof filt_chan);
+    io(&seek_lba, sizeof seek_lba); io(&read_lba, sizeof read_lba); io(&reading, sizeof reading); io(&playing, sizeof playing);
+    io(sector, sizeof sector); io(&sector_ready, sizeof sector_ready); io(data, sizeof data); io(&ndata, sizeof ndata);
+    io(&dpos, sizeof dpos); io(last_hdr, sizeof last_hdr); io(q, sizeof q); io(&nq, sizeof nq);
+    io(&muted, sizeof muted); io(&vol_ll, 1); io(&vol_lr, 1); io(&vol_rr, 1); io(&vol_rl, 1);
+    io(&pend_ll, 1); io(&pend_lr, 1); io(&pend_rr, 1); io(&pend_rl, 1);
+    io(xa_old, sizeof xa_old); io(xa_older, sizeof xa_older); io(rs_prev, sizeof rs_prev); io(&rs_frac, sizeof rs_frac);
+    io(&play_count, sizeof play_count); io(&next_read, sizeof next_read);
+    if (nq < 0 || nq > 8) nq = 0;
 }

@@ -305,3 +305,6 @@ void cpu_block_interp(void) {
         prev_branch = rc_is_branch(op);
     }
 }
+
+/* sauvegarde rapide : chargement retardé de l'interpréteur en vol (le reste est dans P->cpu) */
+void cpu_state(StIo io) { io(&dly_reg, sizeof dly_reg); io(&dly_val, sizeof dly_val); }

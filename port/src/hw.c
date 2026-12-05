@@ -211,3 +211,6 @@ void io_write(u32 a, u32 v, int size) {
     if (a == 0x1f801820) { mdec_write(0, v); return; }
     if (a == 0x1f801824) { mdec_write(1, v); return; }
 }
+
+/* sauvegarde rapide : événements planifiés et cadence du SPU (le reste est dans P) */
+void hw_state(StIo io) { io(sched_at, sizeof sched_at); io(&next_spu, sizeof next_spu); }

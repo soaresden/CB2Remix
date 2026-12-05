@@ -132,6 +132,16 @@ void spu_reset(void);
 u16  spu_read(u32 a); void spu_write(u32 a, u16 v);
 void spu_dma(u32 madr, u32 bcr, u32 chcr);
 
+/* sauvegarde rapide (etat.c) : chaque module passe son état à io (écrit, ou relu quand load est vrai) ; seulement
+ * l'état de la machine émulée, pas les caches d'affichage (refaits après un chargement) */
+typedef void (*StIo)(void *p, size_t n);
+void cpu_state(StIo io); void hw_state(StIo io); void gte_state(StIo io, int load);
+void gpu_state(StIo io, int load); void cd_state(StIo io); void spu_state(StIo io, int load);
+void mdec_state(StIo io, int load); void sio_state(StIo io);
+int  etat_sauver(const char *path, u32 meta);           /* 1 si écrit */
+int  etat_charger(const char *path, u32 *meta);         /* 1 si chargé ; 0 : machine inchangée (etat_erreur dit pourquoi) */
+extern const char *etat_erreur;
+
 /* événements planifiés (cycles absolus) */
 void sched_add(int id, u64 at);
 enum { EV_CD = 0, EV_SIO = 1, EV_COUNT };
