@@ -55,6 +55,9 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
 - son : SPU (24 voix ADPCM, enveloppes ADSR), musique des pistes CD, audio XA des vidéos ;
 - carte mémoire (`carte_memoire_1.mcd` à côté de l'exe ; une carte `.srm` / `.mcd` de Batocera s'y copie telle quelle) ;
 - fenêtre Windows, cadence PAL 50 Hz, plein écran (Alt+Entrée ou F11), accéléré (Tab maintenu) ;
+- **graphismes d'origine / nouveaux à la volée** (F2, ou clic du stick droit seul à la manette, comme les remasters) :
+  d'origine = rendu x1, sommets et placage de la console, textes du jeu ; la cadence et le format ne changent pas ;
+  un bandeau indique le mode pendant 2 secondes ;
 - **menu intégré** (F1 ou Échap ; L3+R3 à la manette) : les interrupteurs de l'écran REMIX (onglets COMP FREE AIR
   PIPE PARK GAME, lus et écrits en direct dans la mémoire du jeu : 16:9 et chocs tout de suite, les autres à la scène
   suivante), l'affichage (plein écran, format auto/4:3/16:9 — auto suit l'option 16:9 du Remix —, lissage, résolution

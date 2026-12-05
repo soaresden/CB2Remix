@@ -85,14 +85,16 @@ footer{color:var(--mut);font-size:.85rem;padding:20px 0 40px;text-align:center}
       <ul><li data-t="p_1">Résolution interne x2 à x4, sommets au sous-pixel, textures en perspective</li>
           <li data-t="p_2">Images fluides : 60 images/s et plus en course, au lieu de 25</li>
           <li data-t="p_3">Textes et titres redessinés en vectoriel (polices libres)</li>
-          <li data-t="p_4">Menu intégré (F1) : options du Remix en direct, affichage, son</li></ul>
+          <li data-t="p_4">Menu intégré (F1) : options du Remix en direct, affichage, son</li>
+          <li data-t="p_5">F2 : bascule entre graphismes d'origine et nouveaux, en pleine partie</li></ul>
     </section>
     <section class="card">
       <h2 data-t="r_t">Le Remix</h2>
-      <div class="big">v88</div>
+      <div class="big">v89</div>
       <p data-t="r_p">Le patch de mods, appliqué à ton disque dans le navigateur, sur Batocera ou sur PC.</p>
       <ul><li data-t="r_1">Riders cachés jouables, tenues, planches MAX</li>
           <li data-t="r_2">Contrôle en l'air, compteur de vitesse, vues de caméra</li>
+          <li data-t="r_4">Menus des riders et des planches repensés, vraies touches PlayStation en couleur</li>
           <li data-t="r_3">Écran REMIX dans le jeu : chaque mod s'active ou se coupe</li></ul>
       <p style="margin-top:12px"><a href="remix/" data-t="r_go">Ouvrir le patcheur →</a></p>
     </section>
@@ -107,9 +109,9 @@ b_remix:'Install the Remix',b_src:'Source code',b_mods:'Mods branch',cap:'Big Ai
 d_t:'Decompilation',d_p:'binaries (executable and 14 overlays) rebuilt byte for byte from the assembly.',
 d_1:'1,618 readable C functions, checked call by call against the original code',d_2:'Names for the game\'s functions, variables and structures',d_3:'Notes: rider physics, Competition, progression, PAL vs USA',
 p_t:'Native PC port',p_p:'cb2native.exe, no emulator, reads your own .chd.',p_1:'Internal resolution x2 to x4, sub-pixel vertices, perspective-correct textures',
-p_2:'Smooth frames: 60 fps and more in races, instead of 25',p_3:'Texts and titles redrawn as vectors (free fonts)',p_4:'Built-in menu (F1): live Remix options, display, sound',
+p_2:'Smooth frames: 60 fps and more in races, instead of 25',p_3:'Texts and titles redrawn as vectors (free fonts)',p_4:'Built-in menu (F1): live Remix options, display, sound',p_5:'F2: switch between original and new graphics, mid-game',
 r_t:'The Remix',r_p:'The mod patch, applied to your disc in the browser, on Batocera or on PC.',r_1:'Hidden riders playable, outfits, MAX boards',
-r_2:'Air control, speedometer, camera views',r_3:'REMIX screen in the game: switch each mod on or off',r_go:'Open the patcher →',
+r_2:'Air control, speedometer, camera views',r_4:'Reworked rider and board menus, real colour PlayStation buttons',r_3:'REMIX screen in the game: switch each mod on or off',r_go:'Open the patcher →',
 note:'No game data is published: the repository only holds code and recipes. Everything is read or computed from the player\'s own disc (Cool Boarders 2 Europe, CHD or BIN/CUE).',
 foot:'Fan project, not affiliated with UEP Systems or Sony. Cool Boarders is a trademark of its owners.'}};
 const FR={};document.querySelectorAll('[data-t]').forEach(e=>FR[e.dataset.t]=e.innerHTML);T.fr=FR;
