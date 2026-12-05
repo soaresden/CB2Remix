@@ -708,8 +708,10 @@ void ciel_genere(const uint32_t *src, int w, int h, int F, uint32_t *out) {
         par(&g, ph_hgrad, h);
         /* relief 3D : essai, coupé par défaut (CB2_CIEL_3D=1 pour le voir) : le grain du relief inventé ne vaut pas
          * encore le rendu 2D guidé par l'original */
-        g.crest = malloc(sizeof(float) * w); g.grid = malloc(sizeof(float) * (size_t)w * F * RN); g.g3 = malloc(4 * n * F * F); g.top3 = malloc(sizeof(int) * w * F);
-        if (g.crest && g.grid && g.g3 && g.top3 && getenv("CB2_CIEL_3D")) {
+        if (getenv("CB2_CIEL_3D")) {
+            g.crest = malloc(sizeof(float) * w); g.grid = malloc(sizeof(float) * (size_t)w * F * RN); g.g3 = malloc(4 * n * F * F); g.top3 = malloc(sizeof(int) * w * F);
+        }
+        if (g.crest && g.grid && g.g3 && g.top3) {
             relief_crest(&g);
             par(&g, ph_grid, w * F);
             par(&g, ph_render, w * F);
