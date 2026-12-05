@@ -6,7 +6,7 @@ décompilés.
 
 **Aucune donnée du jeu ici** : l'exe lit le `.chd` (ou `.bin/.cue`) et le BIOS **du joueur** au lancement.
 
-## État (2 décembre 2026)
+## État (5 décembre 2026)
 
 La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
 
@@ -54,7 +54,7 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
   s'affichent telles quelles. Hors course (menus à 50 images/s), l'image est identique à l'originale ;
 - son : SPU (24 voix ADPCM, enveloppes ADSR), musique des pistes CD, audio XA des vidéos ;
 - carte mémoire (`carte_memoire_1.mcd` à côté de l'exe ; une carte `.srm` / `.mcd` de Batocera s'y copie telle quelle) ;
-- fenêtre Windows, cadence PAL 50 Hz, plein écran (Alt+Entrée ou F11), accéléré (Tab maintenu) ;
+- fenêtre Windows, cadence PAL 50 Hz (NTSC 60 Hz pour le disque américain), plein écran (Alt+Entrée ou F11), accéléré (Tab maintenu) ;
 - **graphismes d'origine / nouveaux à la volée** (F2, ou clic du stick droit seul à la manette, comme les remasters) :
   d'origine = rendu x1, sommets et placage de la console, textes du jeu ; la cadence et le format ne changent pas ;
   un bandeau indique le mode pendant 2 secondes ;
@@ -74,6 +74,52 @@ Vérifié : BIOS → logo UEP → film d'intro → écran titre du Remix → men
 
 Pas encore : réverbération et bruit du SPU.
 
+## Version américaine (SCUS-94358) et musiques de l'autre version
+
+L'exe reconnaît la version du disque à son exe de démarrage (ligne BOOT de `SYSTEM.CNF`, `src/version.c`) :
+
+- **Europe** (`SCES_009.92`, Remix compris) : tout est comme avant (PAL 50 Hz, 314 lignes, VBlank à la ligne 288) ;
+  même `--hash` qu'avant ces changements sur la descente du Big Air (5 700 images).
+- **USA** (`SCUS_943.58`) : NTSC 60 Hz (263 lignes, VBlank à la ligne 240, fenêtre cadencée à 60 images/s), lecteur
+  « SCEA » (démarrage complet par le BIOS avec `--logo`), BIOS américain cherché d'abord (`scph1001.bin`,
+  `scph5501.bin`, `scph7001.bin`, `scph7501.bin`, `scph101.bin`, puis les PAL), overlays à 0x8005AB68 (bandes noires
+  du 16:9). Les **fonctions lisibles** (`src/game`) sont coupées : elles sont écrites pour les adresses européennes
+  (variables, appels ; leur contrôle de taille et de CRC empêche déjà qu'elles prennent la place du code américain, et
+  aucune n'est appelée sur ce disque). Le **code recompilé** sert aux deux versions : un bloc n'est pris que si ses
+  mots sont exactement ceux en mémoire, il suffit donc de noter aussi les blocs de la version américaine (en jouant, ils
+  s'ajoutent à `cb2native_blocs.bin`) puis de refaire `recomp.sh` ; un même exe contient les blocs des deux versions.
+  Le menu du Remix (onglets COMP…GAME, adresses européennes) n'est proposé que sur le disque européen ; le Remix
+  américain (`docs/remix_usa.md`, branche `remix`) se joue avec ses propres écrans.
+  Vérifié : film d'intro, écran titre, menus, Tour Competition, descente du Big Air (`--exec recomp` et `--exec blocs`
+  donnent le même `--hash` ; 99,9995 % des blocs exécutés en C après la collecte), aussi le démarrage complet par le
+  BIOS `scph1001.bin`, et en fenêtre : 60,0 images du jeu par seconde en menus et en course.
+  Correspondance des adresses entre versions : `tools/port_usa.py` (utilisé par le Remix américain) ; ici pas besoin :
+  le recompilateur travaille sur les mots du code, quelle que soit la version.
+
+**Musiques de l'autre version** (onglet SON du menu, ligne « Musiques » ; `.ini` : `musiques_autre_version=1` et
+`musiques_de=chemin` ; en test : `--musiques-de autre_disque.chd`) : pendant une partie sur un disque, les pistes CD de
+l'autre version sont lues directement dans son `.chd` (ou `.bin/.cue`), sans rien copier. Sans chemin, l'exe cherche
+l'autre version parmi les `.chd` / `.cue` au nom de Cool Boarders 2 du dossier du disque, puis de celui de l'exe.
+
+- Correspondance des pistes (appels de musique des deux versions, comme `cb2disc.compose_soundtrack`) : 2 à 12 mêmes
+  numéros (menus 2 et 3, liste des courses 4 à 12), Europe 13..20 = USA 14..21 ; la piste 13 américaine (pas
+  d'équivalent européen, jamais lancée par un numéro fixe) prend la 13 européenne.
+- Le jeu lance une piste (Play) : le lecteur joue à la place la piste correspondante de l'autre disque, à la même
+  proportion de la piste. Les durées diffèrent (menu 3 : 125 s aux USA, 203 s en Europe) : la position rendue au jeu
+  (rapports, GetlocP, fin de piste) est celle de sa propre piste à la même proportion, pour qu'il voie la fin quand la
+  musique de l'autre disque finit (boucle, piste suivante de la liste des courses).
+- Niveau égalisé : gain = niveau efficace (RMS) de la piste du jeu / celui de la piste jouée (entre 1/4 et 2), mesuré
+  sur les deux disques à la première lecture de la piste (4 secteurs de suite à une place tirée dans chacune de 128
+  tranches : un pas régulier tombe toujours sur le même temps de la mesure et se trompe de 15 % ; 40 à 80 ms, une
+  fois par piste). Les musiques de course américaines sont 1,5 à 3 fois plus fortes que les européennes : dans le jeu
+  européen elles sont baissées d'autant, et les européennes montées (2 au plus) dans le jeu américain.
+- Changement possible en pleine musique (reprise à la même place). Seules les positions de lecture que le jeu garde en
+  mémoire changent : sur la descente du Big Air avec les musiques américaines, l'empreinte de l'image 5 700 (RAM,
+  registres, cycles) est la même que sans.
+- Vérifié par corrélation avec les pistes des disques : menu 2 de l'autre version retrouvé dans le son produit
+  (0,96 à 0,97), boucle de la piste 3 (plus courte) relancée par le jeu à la fin de la musique américaine, changement
+  à la volée retrouvé à la bonne position. À confirmer à l'oreille.
+
 ## Recompilation MIPS → C
 
 Le code du jeu vient du disque du joueur : le C qui en sort est fabriqué sur sa machine (`build/gen/`, ignoré par git)
@@ -84,6 +130,9 @@ et l'exe qui le contient ne se distribue pas.
    En fenêtre : `cb2native_blocs.bin` à côté de l'exe, complété à chaque partie ; en test : `--collect fichier`.
 2. **Traduction** : `CC=/chemin/clang ./recomp.sh cb2native_blocs.bin` écrit une fonction C par bloc (`build/gen/rc_*.c`,
    avec l'assembleur d'origine en commentaire) et recompile l'exe avec (une dizaine de secondes pour 13 000 blocs).
+   Plusieurs versions d'un bloc à la même adresse (overlays, version américaine) sont numérotées depuis la première,
+   même quand elles tombent sur deux fichiers (sinon la table renvoyait à un nom absent : erreur de compilation, vue
+   avec les 46 705 blocs des deux versions).
 3. **Exécution** : au début de chaque bloc, l'exe prend la fonction dont les mots d'origine sont exactement ceux en
    mémoire (plusieurs overlays partagent les mêmes adresses ; une retouche du Remix en direct change de version) ;
    sinon l'interpréteur fait le bloc, et le note pour la prochaine traduction.
@@ -142,7 +191,8 @@ CC=/chemin/vers/clang ./build.sh        # llvm-mingw ; donne build/cb2native.exe
 
 ## Lancer
 
-Mettre `scph5502.bin` (BIOS PAL) à côté de `cb2native.exe`, puis glisser le `.chd` du Remix sur l'exe (ou le mettre
+Mettre `scph5502.bin` (BIOS PAL ; pour la version américaine : `scph1001.bin` ou un autre BIOS américain) à côté de
+`cb2native.exe`, puis glisser le `.chd` du Remix sur l'exe (ou le mettre
 dans le même dossier).
 
 Touches : flèches, X = croix, C = rond, S = carré, D = triangle, Entrée = START, Retour arrière = SELECT,
@@ -150,5 +200,5 @@ Q/E = L1/R1, A/Z = L2/R2, Échap = quitter. Une manette Xbox (XInput) marche aus
 
 Tests sans fenêtre : `cb2native.exe --headless 3000 --press 2200-2206:START --shot 2300:titre.png --wav son.wav disque.chd`
 (`--no-cd-audio` coupe la musique pour n'écouter que les voix du SPU, `--trace` journalise CD / SPU / carte,
-`--card f.mcd` branche une carte, `--menu-key F:onglet:ligne` actionne une ligne du menu à l'image F,
+`--card f.mcd` branche une carte, `--musiques-de autre.chd` joue les musiques de l'autre version, `--menu-key F:onglet:ligne` actionne une ligne du menu à l'image F,
 `--menu-shot onglet img.png` capture le menu à la fin, `--scale N` rend en xN ; sans fenêtre, x1 par défaut ; `--no-subpixel` garde les sommets entiers, `--no-perspective` le placage affine).

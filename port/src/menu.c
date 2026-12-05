@@ -10,6 +10,7 @@
 
 Settings cfg = { 0, 0, 0, 10, 0, 1, 1, 1, 1, 0, 1 };
 int menu_open, menu_tab, menu_cursor;
+char cfg_music_path[700];
 static int remix;
 
 #define FLAGS 0x57438
@@ -99,6 +100,7 @@ int menu_lines(MenuLine *out) {
         snprintf(out[n].label, 64, "Taille de la fenêtre"); snprintf(out[n++].value, 40, "%s", SCALE[cfg.scale]);
     } else {
         snprintf(out[n].label, 64, "Volume"); snprintf(out[n++].value, 40, "%d %%", cfg.volume * 10);
+        if (cb2_version != CB2_AUTRE) { snprintf(out[n].label, 64, "Musiques"); snprintf(out[n++].value, 40, "%s", version_music_label()); }
     }
     return n;
 }
@@ -129,7 +131,8 @@ int menu_input(int k) {           /* renvoie 1 si un réglage d'affichage a chan
             }
             changed = 1;
         } else {
-            cfg.volume += d; if (cfg.volume < 0) cfg.volume = 0; if (cfg.volume > 10) cfg.volume = 10;
+            if (menu_cursor == 1) { cfg.music ^= 1; version_music_apply(); }
+            else { cfg.volume += d; if (cfg.volume < 0) cfg.volume = 0; if (cfg.volume > 10) cfg.volume = 10; }
         }
         break;
     }
@@ -142,9 +145,10 @@ static char ini_path[700];
 void settings_load(const char *dir) {
     snprintf(ini_path, sizeof ini_path, "%scb2native.ini", dir);
     FILE *f = fopen(ini_path, "r"); if (!f) return;
-    char l[128];
+    char l[800];
     while (fgets(l, sizeof l, f)) {
         int v; char k[64];
+        if (!strncmp(l, "musiques_de=", 12)) { snprintf(cfg_music_path, sizeof cfg_music_path, "%s", l + 12); cfg_music_path[strcspn(cfg_music_path, "\r\n")] = 0; continue; }
         if (sscanf(l, "%63[^=]=%d", k, &v) != 2) continue;
         if (!strcmp(k, "plein_ecran")) cfg.fullscreen = !!v;
         else if (!strcmp(k, "format")) cfg.aspect = v >= 0 && v < 3 ? v : 0;
@@ -156,6 +160,7 @@ void settings_load(const char *dir) {
         else if (!strcmp(k, "interpolation")) cfg.interp = !!v;
         else if (!strcmp(k, "textures_hd")) cfg.hdtex = !!v;
         else if (!strcmp(k, "textes_redessines")) cfg.hd2d = !!v;
+        else if (!strcmp(k, "musiques_autre_version")) cfg.music = !!v;
         else if (!strcmp(k, "resolution")) cfg.res = v >= 1 && v <= 4 ? v - 1 : 1;
     }
     fclose(f);
@@ -164,5 +169,6 @@ void settings_save(void) {
     if (!ini_path[0]) return;
     FILE *f = fopen(ini_path, "w"); if (!f) return;
     fprintf(f, "plein_ecran=%d\nformat=%d\nlissage=%d\nvolume=%d\ntaille=%d\nresolution=%d\nsous_pixel=%d\nperspective=%d\ninterpolation=%d\ntextures_hd=%d\ntextes_redessines=%d\n", cfg.fullscreen, cfg.aspect, cfg.smooth, cfg.volume, cfg.scale, cfg.res + 1, cfg.subpix, cfg.persp, cfg.interp, cfg.hdtex, cfg.hd2d);
+    fprintf(f, "musiques_autre_version=%d\nmusiques_de=%s\n", cfg.music, cfg_music_path);
     fclose(f);
 }

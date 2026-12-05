@@ -2,8 +2,9 @@
 #define MENU_H
 #include "psx.h"
 
-typedef struct { int fullscreen, aspect, smooth, volume, scale, res, subpix, persp, interp, hdtex, hd2d; } Settings;   /* aspect : 0 auto, 1 4:3, 2 16:9 ; scale 0..3 = fenêtre ; res 0..3 = rendu x1..x4 ; subpix : sommets précis ; persp : perspective des textures ; interp : images interpolées ; hdtex : textures lissées ; hd2d : textes redessinés */
+typedef struct { int fullscreen, aspect, smooth, volume, scale, res, subpix, persp, interp, hdtex, hd2d, music; } Settings;   /* aspect : 0 auto, 1 4:3, 2 16:9 ; scale 0..3 = fenêtre ; res 0..3 = rendu x1..x4 ; subpix : sommets précis ; persp : perspective des textures ; interp : images interpolées ; hdtex : textures lissées ; hd2d : textes redessinés ; music : musiques de l'autre version */
 extern Settings cfg;
+extern char cfg_music_path[700];      /* disque des musiques de l'autre version (musiques_de= dans le .ini) */
 extern int menu_open, menu_tab, menu_cursor;
 
 typedef struct { char label[64]; char value[40]; } MenuLine;
@@ -17,5 +18,16 @@ int  menu_input(int key);
 int  remix_widescreen(void);
 void settings_load(const char *dir);
 void settings_save(void);
+
+
+/* version du disque (version.c) */
+enum { CB2_EUROPE, CB2_USA, CB2_AUTRE };
+extern int cb2_version; extern u32 cb2_ovl;
+void version_detect(const char *disc);
+const char *version_name(int v);
+const char *const *version_bios(void);
+int  version_music_apply(void);
+void version_set_exe_dir(const char *dir);
+const char *version_music_label(void);
 
 #endif
