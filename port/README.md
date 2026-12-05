@@ -335,6 +335,16 @@ Mettre `scph5502.bin` (BIOS PAL ; pour la version américaine : `scph1001.bin` o
 `cb2native.exe`, puis glisser le `.chd` du Remix sur l'exe (ou le mettre
 dans le même dossier ; sans argument l'exe prend un `.chd`, sinon un `.cue`, un `.bin`, un `.iso`, « Remix » d'abord).
 
+### Kit pour les joueurs (zip d'une version GitHub)
+
+`python tools/kit.py` (après `build.sh`) → `build/CoolBoarders2_PC_<commit>.zip` : `cb2native.exe`, `kit/LANCER.bat`,
+`kit/LANCER.ps1`, `kit/LISEZMOI.txt` (FR/EN) et `VERSION.txt`, **sans aucune donnée du jeu** (le script refuse disques,
+BIOS, images, sons). `LANCER.bat` appelle `LANCER.ps1` (Windows PowerShell 5.1, BOM ajouté par `kit.py`) : il trouve
+le disque (argument glissé, dernier disque joué retenu dans `disque.txt`, disques du dossier en écartant BIOS et pistes
+d'un `.cue`, Remix d'abord ; liste de choix s'il y en a plusieurs, sinon fenêtre « Ouvrir »), demande le BIOS s'il
+manque (512 Ko, copié sous le nom attendu par l'exe), puis lance l'exe. `LANCER.ps1 -Essai` écrit ce qu'il ferait,
+sans fenêtre ni lancement (tests).
+
 ### Formats du disque
 
 Mêmes formats pour le disque européen (SCES-00992) et américain (SCUS-94358) ; `--toc disque` affiche le format, la
