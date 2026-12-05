@@ -1,0 +1,72 @@
+COOL BOARDERS 2 PC
+==================
+
+Le jeu PlayStation Cool Boarders 2, décompilé et porté nativement sous Windows : haute résolution, 16:9, images
+fluides, textes et décors redessinés. Projet de fans : https://soaresden.github.io/Cb2Remix/
+
+Ce kit ne contient AUCUNE donnée du jeu. Il te faut :
+  - ton disque de Cool Boarders 2 : .chd, ou .cue + .bin, ou .iso ; européen (SCES-00992) ou américain (SCUS-94358) ;
+    d'origine ou remixé ;
+  - le BIOS de ta PlayStation : scph5502.bin (européen) ou scph1001.bin (américain), 512 Ko.
+
+JOUER
+  1. Décompresse le zip dans un dossier à toi (pas dans « Program Files » : le jeu écrit à côté de lui ses réglages,
+     sa carte mémoire et ses sauvegardes rapides).
+  2. Mets ton disque et ton BIOS dans ce dossier, ou laisse le lanceur te les demander.
+  3. Double-clic sur RUNME.bat. Tu peux aussi glisser un disque sur RUNME.bat.
+     S'il y a plusieurs disques, le lanceur te demande lequel lancer. Il retient ton choix dans disque.txt.
+
+  Windows peut afficher « Windows a protégé votre ordinateur », car le programme n'est pas signé :
+  clique sur « Informations complémentaires », puis « Exécuter quand même ».
+
+LE REMIX
+  Le Remix est l'ensemble de mods du projet : riders cachés, tenues, planches MAX, compteur de vitesse, etc.
+  Crée ton disque remixé dans ton navigateur, à partir de ton disque :
+  https://soaresden.github.io/Cb2Remix/remix/
+  Puis mets le disque obtenu dans ce dossier.
+
+TOUCHES
+  Clavier : flèches, X = croix, C = rond, S = carré, D = triangle, Entrée = START, Retour arrière = SELECT,
+            Q/E = L1/R1, A/Z = L2/R2.
+  Manette Xbox (XInput) : branchée, elle marche directement.
+  F1 ou Échap (manette : L3+R3) : menu du portage (affichage, son, confort, versions), avec aperçu des options.
+  F2 (manette : clic du stick droit) : graphismes d'origine / nouveaux.
+  F5 : sauvegarde rapide ; Maj+F5 ou F9 : la recharger.
+  Alt+Entrée ou F11 : plein écran.   Tab (maintenu) : accéléré.
+
+DÉSINSTALLER
+  Supprime le dossier. Rien n'est installé ailleurs.
+
+
+COOL BOARDERS 2 PC (ENGLISH)
+============================
+
+The PlayStation game Cool Boarders 2, decompiled and ported natively to Windows: high resolution, 16:9, smooth
+frames, redrawn text and scenery. A fan project: https://soaresden.github.io/Cb2Remix/
+
+This kit contains NO game data. You need:
+  - your Cool Boarders 2 disc: .chd, or .cue + .bin, or .iso; European (SCES-00992) or American (SCUS-94358);
+    original or remixed;
+  - your PlayStation BIOS: scph5502.bin (European) or scph1001.bin (American), 512 KB.
+
+PLAY
+  1. Unzip into a folder of your own (not "Program Files": the game writes its settings, memory card and save states
+     next to itself).
+  2. Put your disc and your BIOS in that folder, or let the launcher ask for them.
+  3. Double-click RUNME.bat, or drop a disc onto RUNME.bat. With several discs, the launcher asks which one to start
+     and remembers it in disque.txt.
+  Windows may show "Windows protected your PC" because the program is not signed: click "More info", then
+  "Run anyway".
+
+THE REMIX
+  Build your remixed disc in your browser from your own disc: https://soaresden.github.io/Cb2Remix/remix/
+  then put it in this folder.
+
+KEYS
+  Keyboard: arrows, X = cross, C = circle, S = square, D = triangle, Enter = START, Backspace = SELECT,
+            Q/E = L1/R1, A/Z = L2/R2. Xbox (XInput) controllers work out of the box.
+  F1 or Esc (pad: L3+R3): port menu, with option previews.  F2 (pad: right stick click): original / new graphics.
+  F5: quick save; Shift+F5 or F9: quick load.  Alt+Enter or F11: fullscreen.  Tab (hold): fast forward.
+
+UNINSTALL
+  Delete the folder. Nothing is installed anywhere else.

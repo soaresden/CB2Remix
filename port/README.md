@@ -65,6 +65,25 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
   Mesuré pendant une descente du Big Air (processeur 16 cœurs, déjà chargé par d'autres programmes : chiffres à
   ±20 %) : en x4, 100 à 125 VBlank/s avec les deux effets (120 à 175 sans) ; en images fluides, 50 à 57 images
   interpolées/s en x4 (55 à 74 sans, même bruit de mesure) et 82/s en x3 (111 sans).
+- **sensation de vitesse** (réglage du même nom, x2 à x4, coupé par défaut et en mode d'origine F2 ; `--vitesse` ;
+  `src/vitesse.c`) : « je descends vite et je me prends de la neige dans la figure », peint sur l'image affichée
+  seulement (`--hash` identique avec ou sans), en plus des particules du jeu. Rien ne dépend des adresses du jeu (même
+  code pour les deux versions) : le mouvement de la caméra est tiré des matrices que le jeu donne au GTE (les morceaux
+  du décor ont tous la même rotation ; d'une image à l'autre, l'origine d'un morceau fixe passe de t à R t - d : la
+  médiane des écarts donne le déplacement d, donc la vitesse, la verticale, le virage, les sauts et les réceptions) ; le
+  rider est l'objet à l'échelle ~0,17 le plus proche (son sommet le plus bas : la planche). Particules procédurales dans
+  l'espace de la caméra : flocons immobiles dans le monde qui arrivent sur la caméra et la frôlent (plus nombreux et
+  plus étirés avec la vitesse : traînée = trajet pendant l'obturateur, flou de mise au point pour ceux tout près) ;
+  poudreuse soulevée par la planche (plus forte dans les virages, vers l'extérieur, et aux freinages ; ombrée : dessus
+  éclairé, dessous bleuté), bouffée en anneau à la réception d'un saut ; au plus 4 flocons collés sur l'objectif
+  (étoile laiteuse qui fond en goutte floue au bord irrégulier, poussée vers le bord) ; léger flou radial depuis le
+  point de fuite et vignettage selon la vitesse. La profondeur notée par fx.c cache les particules derrière le décor
+  et laisse l'interface nette. Réglages fins pour les essais : `VIT_TUNE="nom=valeur,..."` (liste en tête de
+  `vitesse.c`), `VIT_PROF=1` (temps par image) ou `2` (temps processeur sur un seul cœur). Coût mesuré en x4
+  (1280 x 1020, processeur 16 fils, descente du Big Air) : 2 à 3,7 ms par image affichée (médiane 3,7), dont
+  profondeur et copie 0,8, flou 1,2, traînées 1,4 (pointes dans les grosses gerbes), gouttes 0,4 ; tout est réparti
+  sur les cœurs, une traînée ne parcourt que les pixels de sa capsule, le flou travaille par blocs de 2 x 2 pixels et
+  prend ses échantillons dans une image moitié.
 - **images fluides** (réglage « Images par seconde ») : en course, le jeu ne calcule et ne dessine qu'une image toutes
   les 2 VBlank (25 images/s, physique réglée « par image », donc impossible à accélérer). L'émulation garde sa cadence
   et l'affichage suit le rafraîchissement de l'écran (60 Hz ou plus, attente par `DwmFlush`) : chaque image du jeu est
@@ -82,20 +101,54 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
   affichage). Prix : une image du jeu de retard (40 ms). Les images qui contiennent des transferts vers la zone de
   dessin (films), et l'image affichée quand le jeu y dessine ou y transfère directement (écrans de chargement),
   s'affichent telles quelles. Hors course (menus à 50 images/s), l'image est identique à l'originale ;
+- **affichage et qualité automatique** (5 décembre 2026 ; mesures en fenêtre affichée, `PERF=1` sur la sortie d'erreur,
+  `--client LxH` impose la taille de la zone d'affichage en test). Mesuré au départ d'une course x4, images fluides,
+  neige, éclairage, textures lissées, zone 1536 x 864, machine chargée à 80-100 % par d'autres compilations : chaque
+  image affichée coûtait 29 à 31 ms au fil principal (dessin x4 de l'image interpolée 15 ms, copie du fond 4 ms, fx 3 à
+  4 ms, attente du rafraîchissement 4 ms, étirement + copie dans la fenêtre 2 ms) et chaque VBlank émulé 10,7 ms, dont
+  5,7 ms d'image agrandie dessinée pour rien (le mode fluide redessine l'image enregistrée) : 23 à 30 images affichées/s.
+  Correctifs : l'image agrandie n'est plus dessinée quand l'affichage interpolé la remplace (marquée périmée, refaite
+  depuis la mémoire vidéo d'origine agrandie telle quelle si l'affichage y revient : chargements, films) ; fond de
+  l'image interpolée copié par bandes sur tous les cœurs sans division par pixel ; conversion 15 → 32 bits en
+  parallèle ; **présentation sur un fil à part** (deux images : étirement GDI, copie dans la fenêtre et `DwmFlush` ne
+  retiennent plus le fil principal) ; pixels réels de l'écran (`SetProcessDPIAware` : plus d'agrandissement flou par
+  Windows à 125 %). Même scène après : 18,7 ms de travail par image (dessin 14,8, fx 2,7, le reste < 1 ms), 5,6 ms
+  par VBlank (image agrandie 0,1) ; images affichées : scène chargée 23-30 → 37/s, moyenne 35 → 54/s, légère 37 → 92/s ;
+  le présentateur prend 7 ms par image en 1536 x 864 et 9 ms en 1920 x 1080 (étirement 2,5, copie 1,2, attente du
+  rafraîchissement 5,4), sans retenir le fil principal. Mêmes scènes, mêmes effets : x3 49 / 66 / 117 images/s,
+  x2 69 / 76 / 123. Le dessin logiciel x4
+  (1 200 primitives, 1,3 million de pixels) reste le mur sur ce processeur chargé, d'où la **qualité automatique**
+  (onglet CONFORT, clé `qualite_auto`, activée par défaut) : quand le fil principal dépasse son budget (16,7 ms par image
+  affichée en mode fluide, 90 % d'un VBlank sinon) pendant 2 s, un cran de moins dans l'ordre images intermédiaires,
+  éclairage, neige, rendu x4 → x3 (seuls les réglages activés comptent) ; nettement en dessous (moitié du budget)
+  pendant 5 s, un cran de plus, après un délai de 10 s qui double à chaque rechute (au plus 5 min). Les réglages du
+  joueur ne changent pas ; chaque pas est noté dans `cb2native.log` et affiché en bas du menu F1 (« Réglage
+  automatique en cours : … ») ;
 - son : SPU (24 voix ADPCM, enveloppes ADSR), musique des pistes CD, audio XA des vidéos ;
 - carte mémoire (`carte_memoire_1.mcd` à côté de l'exe ; une carte `.srm` / `.mcd` de Batocera s'y copie telle quelle) ;
 - fenêtre Windows, cadence PAL 50 Hz (NTSC 60 Hz pour le disque américain), plein écran (Alt+Entrée ou F11), accéléré (Tab maintenu) ;
 - **graphismes d'origine / nouveaux à la volée** (F2, ou clic du stick droit seul à la manette, comme les remasters) :
   d'origine = rendu x1, sommets et placage de la console, textes du jeu ; la cadence et le format ne changent pas ;
   un bandeau indique le mode pendant 2 secondes ;
-- **menu intégré** (F1 ou Échap ; L3+R3 à la manette) : les interrupteurs de l'écran REMIX (onglets COMP FREE AIR
-  PIPE PARK GAME, lus et écrits en direct dans la mémoire du jeu : 16:9 et chocs tout de suite, les autres à la scène
+- **menu intégré** (F1 ou Échap ; L3+R3 à la manette) : les interrupteurs de l'écran REMIX (onglets COMP FREE AIR PIPE
+  PARK GAME, lus et écrits en direct dans la mémoire du jeu : 16:9 et chocs tout de suite, les autres à la scène
   suivante), l'affichage (plein écran, format auto/4:3/16:9 — auto suit l'option 16:9 du Remix —, lissage, résolution
-  interne, taille de fenêtre, fonds des courses réalistes ou d'origine, neige poudreuse, éclairage réaliste), le volume,
-  l'onglet CONFORT (passer l'intro, jauge de charge des figures, sauvegarde rapide) et l'onglet VERSIONS (contenus de
+  interne, taille de fenêtre, fonds des courses réalistes ou d'origine, neige poudreuse, éclairage réaliste, sensation de vitesse ; chaque
+  ligne montre un aperçu « sans / avec » : l'image en cours du jeu redessinée hors écran avec l'option coupée puis mise,
+  en détail agrandi pour les textures, les sommets ou la neige), le volume,
+  l'onglet CONFORT (passer l'intro, jauge de charge des figures, sauvegarde rapide, musique des menus continue, qualité
+  automatique) et l'onglet VERSIONS (contenus de
   l'autre version, plus bas). Réglages gardés dans `cb2native.ini`. La fenêtre prend le format de
-  l'image (16:9 : même hauteur, plus large) ; en 16:9, seules les courses (3D calculée en 16:9 par le jeu) prennent toute
-  la largeur : chargements, vidéos, écran titre et menus restent en 4:3, avec des bandes noires sur les côtés ;
+  l'image (16:9 : même hauteur, plus large) ; en 16:9, les courses (3D calculée en 16:9 par le jeu) prennent toute la
+  largeur, et les **écrans 2D sont recomposés à la largeur de l'écran** (`src/large.c` ; case « Écrans 2D en 16:9 »
+  de l'onglet AFFICHAGE, `ecrans_2d_16_9=` dans l'ini, `--no-large` ; pas en graphismes d'origine, F2) : la dernière
+  image du jeu est reprise sous forme de primitives et redessinée plus large, le fond est prolongé (un mur en carreaux
+  est répété dans sa grille, un aplat ou un dégradé sans texture est étendu, une image — sol de neige, porte, photo de
+  l'écran titre américain — est continuée d'après ses bords : couleur et grain de chaque ligne, lissés entre lignes
+  voisines, jamais étirée ni en miroir) ; les éléments posés dessus restent où ils sont (un groupe collé à un bord suit
+  le nouveau bord). Les vidéos et les images 24 bits posées telles quelles (écrans « Now Loading ») restent en 4:3 avec
+  des bandes noires. Le jeu ne voit rien de tout cela et rien du jeu n'est stocké : le contenu vient de la mémoire
+  vidéo du joueur au moment de l'image ;
 - **sauvegarde rapide** (F5 ; la recharger : Maj+F5 ou F9 ; manette : stick droit enfoncé + LB / + RB ; ou l'onglet
   CONFORT du menu) : l'état complet de la machine émulée (processeur, GTE, RAM, scratchpad, interruptions, DMA,
   timers, mémoire vidéo et GPU, SPU et sa mémoire, lecteur CD avec l'audio XA en cours, MDEC, échange avec la manette)
@@ -128,6 +181,15 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
   rendent la main tout de suite ; la mémoire du jeu n'est pas retouchée et le reste du démarrage est le même (lecture de
   la carte mémoire, table des fichiers, réglages). Les fichiers que le jeu lit d'habitude pendant l'intro (environ
   6 s au rythme du lecteur) se lisent en accéléré (comme Tab) jusqu'à l'écran titre : 3 s environ après le lancement ;
+- **musique des menus continue** (onglet CONFORT, activée par défaut, clé `musique_menus_continue`) : le jeu relance
+  la musique d'un menu depuis le début à chaque changement d'écran (piste 2 au menu des modes, piste 3 sur les écrans
+  du rider, de la tenue, de la planche et du parcours ; à chaque retour d'une course, après chaque écoute à la radio).
+  Quand il redemande Play depuis le début d'une de ces deux pistes, le lecteur reprend là où elle en serait si elle
+  n'avait jamais été coupée (dernier secteur joué + temps écoulé, en boucle sur la durée de la piste), sauf si elle
+  venait de finir (le jeu la reboucle : départ du début). Les rapports de position restent vrais : le jeu voit la fin
+  de la piste au bon moment. La radio de l'écran du choix (Free Style) ne change que la musique de la course (« The
+  Siren » = piste 4, « Two Point Five » = piste 5…, RANDOM = liste mélangée des pistes 4 à 12) : les menus gardent
+  leur piste 3 (`src/cdrom.c`) ;
 - **journal** `cb2native.log` à côté de l'exe (refait à chaque lancement) : réglages, cadence toutes les 5 s (images du
   jeu et affichées par seconde, pire écart, temps d'affichage, taille de la fenêtre), saccades de plus de 100 ms, et
   blocages (plus de 2 s sans image : adresse du processeur émulé, fonction lisible en cours), notés par une
@@ -281,6 +343,16 @@ Mettre `scph5502.bin` (BIOS PAL ; pour la version américaine : `scph1001.bin` o
 `cb2native.exe`, puis glisser le `.chd` du Remix sur l'exe (ou le mettre
 dans le même dossier ; sans argument l'exe prend un `.chd`, sinon un `.cue`, un `.bin`, un `.iso`, « Remix » d'abord).
 
+### Kit pour les joueurs (zip d'une version GitHub)
+
+`python tools/kit.py` (après `build.sh`) → `build/CoolBoarders2_PC_<commit>.zip` : `cb2native.exe`, `kit/RUNME.bat`,
+`kit/RUNME.ps1`, `kit/LISEZMOI.txt` (FR/EN) et `VERSION.txt`, **sans aucune donnée du jeu** (le script refuse disques,
+BIOS, images, sons). `RUNME.bat` appelle `RUNME.ps1` (Windows PowerShell 5.1, BOM ajouté par `kit.py`) : il trouve
+le disque (argument glissé, dernier disque joué retenu dans `disque.txt`, disques du dossier en écartant BIOS et pistes
+d'un `.cue`, Remix d'abord ; liste de choix s'il y en a plusieurs, sinon fenêtre « Ouvrir »), demande le BIOS s'il
+manque (512 Ko, copié sous le nom attendu par l'exe), puis lance l'exe. `RUNME.ps1 -Essai` écrit ce qu'il ferait,
+sans fenêtre ni lancement (tests).
+
 ### Formats du disque
 
 Mêmes formats pour le disque européen (SCES-00992) et américain (SCUS-94358) ; `--toc disque` affiche le format, la
@@ -325,4 +397,7 @@ Tests sans fenêtre : `cb2native.exe --headless 3000 --press 2200-2206:START --s
 rapide et reprend à son image (`--hash` : même empreinte que la partie continue) ; `--passer-intro`, `--jauge`,
 `--trace-jauge` (état du saut et charges du rider à chaque image), `--ecran F:img.png` capture la fenêtre entière,
 jauge comprise ; en test en fenêtre, `--savestate F:etat` fait comme F5 à l'image F et `--loadstate etat` comme F9 à
-l'image 2).
+l'image 2). `--record F-G:dossier[:LxH]` enregistre les images F à G (`video.rgb` rgb24 à 60 i/s sur une toile 1920 x 1080,
+4:3 au milieu ou 16:9 plein cadre selon la scène, images intermédiaires avec `--interp`) et le mixage final du son
+(`audio.wav`) ; `src/record.c`. La vidéo promo du site se monte d'une commande avec `tools/promo.py` (ffmpeg : séquences
+scriptées, cartons, comparaison avant / après, logo final).

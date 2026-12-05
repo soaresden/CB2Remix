@@ -7,6 +7,7 @@
 #include "psx.h"
 
 extern int fx_snow, fx_light;          /* réglages du menu (0 : coupé) */
+extern int fx_speed;                   /* sensation de vitesse (vitesse.c) : demande aussi le tampon d'informations */
 
 /* ce que le GTE sait d'un sommet de polygone (position exacte) */
 typedef struct { float vx, vy, vz, m[3]; int ok; } FxV;   /* vx, vy, vz : position dans l'espace de la caméra
@@ -30,6 +31,7 @@ typedef struct { float *w; u32 *info; int S; u32 gen; } FxG;   /* gen : change �
 #define FX_3D   0x80000000u            /* profondeur connue (w = 1/z) */
 #define FX_SNOW 0x40000000u            /* neige : octet 0 = ombrage (128 = 1), octet 1 = paillette */
 #define FX_OBJ  0x10000000u            /* objet à petite échelle (rider, planche) : pas d'occlusion sur lui */
+#define FX_SKY  0x08000000u            /* ciel (dôme autour de la caméra) : à l'infini, w = 0 */
 extern FxG *fx_cur;                    /* cible du lot en cours (NULL : pas d'effet) */
 void fx_begin(const u16 *buf, int S);  /* avant de dessiner un lot dans buf ; fx_cur = son tampon ou NULL */
 void fx_end(void);
@@ -38,7 +40,7 @@ void fx_clear_rect(const u16 *buf, int S, int x, int y, int w, int h);   /* pixe
 /* triangle : préparé une fois, puis un appel par pixel dessiné. (dx, dy) : pixel relatif au coin (X1, Y1) ;
  * w, A, B, inv : fonctions d'arêtes du rasteriseur de gpu.c en ce coin (aire = 1 / inv). */
 typedef struct {
-    int mode;                          /* 0 : effacer (2D), 1 : profondeur (info), 2 : neige */
+    int mode;                          /* 0 : effacer (2D), 1 : profondeur (info), 2 : neige, 3 : ciel */
     u32 info;
     double q0, qx, qy;                 /* 1/z */
     double m0[3], mx[3], my[3];        /* m/z */
@@ -59,6 +61,7 @@ void fx_resolve(int t, int N);
 static inline void fx_px(FxG *G, const FxTri *t, size_t i, int dx, int dy, int semi) {
     if (semi) return;                  /* transparences (ombres, éclaboussures) : on garde ce qui est dessous */
     if (!t->mode) { G->w[i] = 0; G->info[i] = 0; return; }
+    if (t->mode == 3) { G->w[i] = 0; G->info[i] = FX_SKY; return; }
     double q = t->q0 + t->qx * dx + t->qy * dy;
     G->w[i] = (float)q;
     G->info[i] = t->mode == 2 ? fx_snow_px(t, q, dx, dy) : t->info;
@@ -67,6 +70,8 @@ static inline void fx_clr(FxG *G, size_t i, int n) { for (int k = 0; k < n; k++)
 
 /* image affichée (couleurs 0xRRGGBB, W x H) tirée de buf à l'échelle S depuis le pixel agrandi (X, Y) */
 void fx_post(u32 *fb, const u16 *buf, int S, int X, int Y, int W, int H);
+/* tampon d'informations de l'image tirée de buf (vitesse.c), NULL s'il n'est pas tenu à jour */
+const FxG *fx_info(const u16 *buf, int S);
 
 void gpu_parallel(void (*f)(int t, int N));   /* gpu.c : fait f sur tous les cœurs */
 #endif

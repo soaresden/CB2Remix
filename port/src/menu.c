@@ -5,12 +5,14 @@
  * (`tap` du Remix à chaque chargement d'overlay). */
 #include "menu.h"
 #include "ciel.h"
+#include "large.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 
-Settings cfg = { 0, 0, 0, 10, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0 };
+Settings cfg = { 0, 0, 0, 10, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0, 1, 1, 1, 0 };
 int menu_open, menu_tab, menu_cursor, menu_action;
+char menu_auto_status[120];
 char cfg_music_path[700];
 static int remix;
 
@@ -118,10 +120,13 @@ int menu_lines(MenuLine *out) {
         snprintf(out[n].label, 64, "Textes redessinés (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.hd2d ? "oui (vectoriels)" : "non (pixels)");
         snprintf(out[n].label, 64, "Textures (en x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.hdtex ? "lissées (essai)" : "d'origine (pixels)");
         snprintf(out[n].label, 64, "Fonds des courses (x2 à x4)"); snprintf(out[n++].value, 40, "%s", ciel_cfg ? "réalistes" : "d'origine (pixels)");
+        snprintf(out[n].label, 64, "Arbres redessinés (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.arbres ? "oui (sapins, haies)" : "non (pixels)");
         snprintf(out[n].label, 64, "Neige poudreuse (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.snow ? "oui" : "non (texture d'origine)");
         snprintf(out[n].label, 64, "Éclairage réaliste (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.light ? "oui (occlusion, brume)" : "non");
         snprintf(out[n].label, 64, "Images par seconde"); snprintf(out[n++].value, 40, "%s", cfg.interp ? "fluides (interpolées)" : "d'origine (25 en course)");
         snprintf(out[n].label, 64, "Taille de la fenêtre"); snprintf(out[n++].value, 40, "%s", SCALE[cfg.scale]);
+        snprintf(out[n].label, 64, "Sensation de vitesse (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.speed ? "oui (neige au visage)" : "non");
+        snprintf(out[n].label, 64, "Écrans 2D en 16:9 (menus, résultats)"); snprintf(out[n++].value, 40, "%s", large_on ? "recomposés" : "bandes noires");
     } else if (menu_tab == NREMIX + 1) {
         snprintf(out[n].label, 64, "Volume"); snprintf(out[n++].value, 40, "%d %%", cfg.volume * 10);
         if (cb2_version != CB2_AUTRE) { snprintf(out[n].label, 64, "Musiques"); snprintf(out[n++].value, 40, "%s", version_music_label()); }
@@ -133,6 +138,8 @@ int menu_lines(MenuLine *out) {
         snprintf(out[n].label, 64, "Sauvegarde rapide (Entrée : maintenant)"); snprintf(out[n++].value, 40, "F5");
         snprintf(out[n].label, 64, "La recharger (Entrée : maintenant)"); snprintf(out[n++].value, 40, "Maj+F5, F9");
         if (remix) { snprintf(out[n].label, 64, "Entrée REMIX du menu du jeu"); snprintf(out[n++].value, 40, "%s", cfg.remix_menu ? "visible" : "cachée (ce menu la remplace)"); }
+        snprintf(out[n].label, 64, "Musique des menus continue"); snprintf(out[n++].value, 40, "%s", cfg.menu_cont ? "oui (reprend où elle en était)" : "non (repart du début)");
+        snprintf(out[n].label, 64, "Qualité automatique (si l'image saccade)"); snprintf(out[n++].value, 40, "%s", cfg.autoq ? "oui" : "non");
     }
     return n;
 }
@@ -159,21 +166,26 @@ int menu_input(int k) {           /* renvoie 1 si un réglage d'affichage a chan
             case 6: cfg.hd2d ^= 1; break;
             case 7: cfg.hdtex ^= 1; break;
             case 8: ciel_cfg ^= 1; break;
-            case 9: cfg.snow ^= 1; break;
-            case 10: cfg.light ^= 1; break;
-            case 11: cfg.interp ^= 1; break;
-            case 12: cfg.scale = (cfg.scale + 4 + d) % 4; break;
+            case 9: cfg.arbres ^= 1; break;
+            case 10: cfg.snow ^= 1; break;
+            case 11: cfg.light ^= 1; break;
+            case 12: cfg.interp ^= 1; break;
+            case 13: cfg.scale = (cfg.scale + 4 + d) % 4; break;
+            case 14: cfg.speed ^= 1; break;
+            case 15: large_on ^= 1; break;
             }
             changed = 1;
         } else if (menu_tab == NREMIX + 1) {
             if (menu_cursor == 1) { cfg.music ^= 1; version_music_apply(); }
             else { cfg.volume += d; if (cfg.volume < 0) cfg.volume = 0; if (cfg.volume > 10) cfg.volume = 10; }
         } else if (menu_tab == NREMIX + 3) regions_menu_toggle(menu_cursor);
-        else switch (menu_cursor) {
+        else switch (menu_cursor + (!remix && menu_cursor >= 4)) {   /* sans Remix, la ligne REMIX (4) n'existe pas */
             case 0: cfg.skip_intro ^= 1; break;
             case 1: cfg.jauge ^= 1; break;
             case 2: case 3: if (k == MK_OK) { menu_action = menu_cursor - 1; menu_open = 0; settings_save(); } break;
             case 4: cfg.remix_menu ^= 1; break;
+            case 5: cfg.menu_cont ^= 1; break;
+            case 6: cfg.autoq ^= 1; changed = 1; break;
         }
         break;
     }
@@ -205,11 +217,16 @@ void settings_load(const char *dir) {
         else if (!strcmp(k, "musiques_autre_version")) cfg.music = !!v;
         else if (!strcmp(k, "neige_poudreuse")) cfg.snow = !!v;
         else if (!strcmp(k, "eclairage_realiste")) cfg.light = !!v;
+        else if (!strcmp(k, "sensation_vitesse")) cfg.speed = !!v;
         else if (!strcmp(k, "resolution")) cfg.res = v >= 1 && v <= 4 ? v - 1 : 1;
         else if (!strcmp(k, "passer_intro")) cfg.skip_intro = !!v;
         else if (!strcmp(k, "jauge_figures")) cfg.jauge = !!v;
         else if (!strcmp(k, "fonds_realistes")) ciel_cfg = !!v;
         else if (!strcmp(k, "entree_remix_jeu")) cfg.remix_menu = !!v;
+        else if (!strcmp(k, "musique_menus_continue")) cfg.menu_cont = !!v;
+        else if (!strcmp(k, "qualite_auto")) cfg.autoq = !!v;
+        else if (!strcmp(k, "arbres")) cfg.arbres = !!v;
+        else if (!strcmp(k, "ecrans_2d_16_9")) large_on = !!v;
     }
     fclose(f);
 }
@@ -219,8 +236,12 @@ void settings_save(void) {
     fprintf(f, "plein_ecran=%d\nformat=%d\nlissage=%d\nvolume=%d\ntaille=%d\nresolution=%d\nsous_pixel=%d\nperspective=%d\ninterpolation=%d\ntextures_hd=%d\ntextes_redessines=%d\npasser_intro=%d\njauge_figures=%d\n", cfg.fullscreen, cfg.aspect, cfg.smooth, cfg.volume, cfg.scale, cfg.res + 1, cfg.subpix, cfg.persp, cfg.interp, cfg.hdtex, cfg.hd2d, cfg.skip_intro, cfg.jauge);
     fprintf(f, "musiques_autre_version=%d\nmusiques_de=%s\n", cfg.music, cfg_music_path);
     fprintf(f, "fonds_realistes=%d\n", ciel_cfg);
+    fprintf(f, "ecrans_2d_16_9=%d\n", large_on);
     fprintf(f, "neige_poudreuse=%d\neclairage_realiste=%d\n", cfg.snow, cfg.light);
     fprintf(f, "entree_remix_jeu=%d\n", cfg.remix_menu);
+    fprintf(f, "musique_menus_continue=%d\nqualite_auto=%d\n", cfg.menu_cont, cfg.autoq);
+    fprintf(f, "arbres=%d\n", cfg.arbres);
+    fprintf(f, "sensation_vitesse=%d\n", cfg.speed);
     regions_ini_save(f);
     fclose(f);
 }
