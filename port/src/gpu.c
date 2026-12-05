@@ -1508,6 +1508,7 @@ void gpu_dma(u32 madr, u32 bcr, u32 chcr) {
     else for (u32 i = 0; i < n; i++) dma_w32(madr + i * 4, gpu_read());
 }
 
+void gpu_draw_offset(int *x, int *y) { *x = off_x; *y = off_y; }   /* décalage du dessin (vitesse.c) */
 void gpu_display_rect(int *x, int *y, int *w, int *h, int *is24) {
     static const int hres[4] = { 256, 320, 512, 640 };
     *w = (disp_mode & 0x40) ? 368 : hres[disp_mode & 3];

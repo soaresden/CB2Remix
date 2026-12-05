@@ -1,5 +1,6 @@
 /* GTE (coprocesseur 2) : calculs 3D, éclairage et projection, comme le matériel (division UNR comprise). */
 #include "psx.h"
+#include "vitesse.h"
 #include <string.h>
 
 #define D (P->gte.d)
@@ -215,6 +216,10 @@ static void rtp(int i, int last) {
     push_sxy(x >> 16, y >> 16);
     gte_rtp_total++; if (vsrc[i]) gte_rtp_known++;
     prec_store(full, lm ? 0 : -0x8000, vertex_id(i), i);
+    if (vit_gte_on) {                                /* sensation de vitesse : mouvement de la caméra (vitesse.c) */
+        if (vit_gte_dirty) { s32 t3[3] = { (s32)C[5], (s32)C[6], (s32)C[7] }; vit_gte_group(m, t3, (s32)C[24], (s32)C[25], (u16)C[26]); }
+        vit_gte_vertex(full[0] / 4096.0, full[1] / 4096.0, full[2] / 4096.0, lo16(D[14]), hi16(D[14]));
+    }
     if (last) { s64 z = (s64)q * (s16)C[27] + (s32)C[28]; set_mac0(z); set_ir0(z >> 12); }
 }
 
@@ -358,6 +363,7 @@ void gte_write_ctrl(int r, u32 v) {
     case 31: C[31] = v & 0x7ffff000; if (C[31] & 0x7f87e000) C[31] |= 0x80000000u; break;
     default: C[r] = v; break;
     }
+    if (r < 8) vit_gte_dirty = 1;                    /* matrice de rotation ou translation : nouveau groupe (vitesse.c) */
 }
 
 /* sauvegarde rapide : registres internes (le reste est dans P->gte) ; au chargement, la table des positions précises
