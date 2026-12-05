@@ -423,7 +423,7 @@ void ciel_genere(const uint32_t *src, int w, int h, int F, uint32_t *out) {
 }
 
 /* ------------------------------------------------------------------ panoramas en mémoire (par empreinte) */
-#define NC 4
+#define NC 2                       /* panoramas gardés (50 Mo chacun en x8) */
 typedef struct {
     uint64_t key; uint32_t used;
     uint32_t *px;                  /* PW F x PH F, prêt quand ready */
@@ -484,6 +484,7 @@ int ciel_prepare(const uint16_t *vram) {
     for (int i = 0; i < NC; i++) if (!cache[i]) { slot = i; break; }
     if (slot < 0) for (int i = 0; i < NC; i++) if (cache[i]->ready == 1 && (slot < 0 || cache[i]->used < cache[slot]->used)) slot = i;
     if (slot < 0) return 0;
+    for (int i = 0; i < NC; i++) if (cache[i] && cache[i]->ready == -1) return 0;   /* un calcul à la fois */
     Pano *p = cache[slot];
     if (!p) { p = calloc(1, sizeof *p); if (!p) return 0; cache[slot] = p; }
     if (!p->px) p->px = malloc((size_t)PW * CIEL_F * PH * CIEL_F * 4);
