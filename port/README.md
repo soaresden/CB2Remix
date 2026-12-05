@@ -82,6 +82,29 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
   affichage). Prix : une image du jeu de retard (40 ms). Les images qui contiennent des transferts vers la zone de
   dessin (films), et l'image affichée quand le jeu y dessine ou y transfère directement (écrans de chargement),
   s'affichent telles quelles. Hors course (menus à 50 images/s), l'image est identique à l'originale ;
+- **affichage et qualité automatique** (5 décembre 2026 ; mesures en fenêtre affichée, `PERF=1` sur la sortie d'erreur,
+  `--client LxH` impose la taille de la zone d'affichage en test). Mesuré au départ d'une course x4, images fluides,
+  neige, éclairage, textures lissées, zone 1536 x 864, machine chargée à 80-100 % par d'autres compilations : chaque
+  image affichée coûtait 29 à 31 ms au fil principal (dessin x4 de l'image interpolée 15 ms, copie du fond 4 ms, fx 3 à
+  4 ms, attente du rafraîchissement 4 ms, étirement + copie dans la fenêtre 2 ms) et chaque VBlank émulé 10,7 ms, dont
+  5,7 ms d'image agrandie dessinée pour rien (le mode fluide redessine l'image enregistrée) : 23 à 30 images affichées/s.
+  Correctifs : l'image agrandie n'est plus dessinée quand l'affichage interpolé la remplace (marquée périmée, refaite
+  depuis la mémoire vidéo d'origine agrandie telle quelle si l'affichage y revient : chargements, films) ; fond de
+  l'image interpolée copié par bandes sur tous les cœurs sans division par pixel ; conversion 15 → 32 bits en
+  parallèle ; **présentation sur un fil à part** (deux images : étirement GDI, copie dans la fenêtre et `DwmFlush` ne
+  retiennent plus le fil principal) ; pixels réels de l'écran (`SetProcessDPIAware` : plus d'agrandissement flou par
+  Windows à 125 %). Même scène après : 18,7 ms de travail par image (dessin 14,8, fx 2,7, le reste < 1 ms), 5,6 ms
+  par VBlank (image agrandie 0,1) ; images affichées : scène chargée 23-30 → 37/s, moyenne 35 → 54/s, légère 37 → 92/s ;
+  le présentateur prend 7 ms par image en 1536 x 864 et 9 ms en 1920 x 1080 (étirement 2,5, copie 1,2, attente du
+  rafraîchissement 5,4), sans retenir le fil principal. Mêmes scènes, mêmes effets : x3 49 / 66 / 117 images/s,
+  x2 69 / 76 / 123. Le dessin logiciel x4
+  (1 200 primitives, 1,3 million de pixels) reste le mur sur ce processeur chargé, d'où la **qualité automatique**
+  (onglet CONFORT, clé `qualite_auto`, activée par défaut) : quand le fil principal dépasse son budget (16,7 ms par image
+  affichée en mode fluide, 90 % d'un VBlank sinon) pendant 2 s, un cran de moins dans l'ordre images intermédiaires,
+  éclairage, neige, rendu x4 → x3 (seuls les réglages activés comptent) ; nettement en dessous (moitié du budget)
+  pendant 5 s, un cran de plus, après un délai de 10 s qui double à chaque rechute (au plus 5 min). Les réglages du
+  joueur ne changent pas ; chaque pas est noté dans `cb2native.log` et affiché en bas du menu F1 (« Réglage
+  automatique en cours : … ») ;
 - son : SPU (24 voix ADPCM, enveloppes ADSR), musique des pistes CD, audio XA des vidéos ;
 - carte mémoire (`carte_memoire_1.mcd` à côté de l'exe ; une carte `.srm` / `.mcd` de Batocera s'y copie telle quelle) ;
 - fenêtre Windows, cadence PAL 50 Hz (NTSC 60 Hz pour le disque américain), plein écran (Alt+Entrée ou F11), accéléré (Tab maintenu) ;
