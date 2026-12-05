@@ -246,10 +246,33 @@ static inline int hd_near(u16 a, u16 b) {
     return abs(dr) <= HD_NEAR && abs(dg) <= HD_NEAR && abs(db) <= HD_NEAR;
 }
 
+/* Image « photo » (portrait d'un rider, peau, mur du menu) : plus de HD_PHOTO couleurs distinctes dans la palette
+ * (8 bits) ou dans la tuile (15 bits). Les contours vectorisés y étalent les visages en taches (le groupe de couleurs
+ * le plus lourd l'emporte sur chaque point) : ces tuiles gardent leurs texels tels quels, comme sans l'option. Les
+ * textures à 16 couleurs (4 bits : lettres, logos, tenues des riders en course) sont toujours vectorisées. */
+#ifndef HD_PHOTO
+#define HD_PHOTO 64
+#endif
+static int hd_photo(int dp, int cx, int cy, u16 src[HT + 2][HT + 2]) {
+    if (dp == 0) return 0;
+    u32 seen[32768 / 32]; memset(seen, 0, sizeof seen);
+    int n = 0;
+    if (dp == 1) { for (int i = 0; i < 256; i++) { u16 c = TX(cx + i, cy) & 0x7fff; if (c && !(seen[c >> 5] & (1u << (c & 31)))) { seen[c >> 5] |= 1u << (c & 31); n++; } } }
+    else for (int y = 0; y < HT + 2; y++) for (int x = 0; x < HT + 2; x++) { u16 c = src[y][x] & 0x7fff; if (c && !(seen[c >> 5] & (1u << (c & 31)))) { seen[c >> 5] |= 1u << (c & 31); n++; } }
+    return n > HD_PHOTO;
+}
+
 static void hd_build(const HJob *j) {
     int tu, tv, px, py, dp, cx, cy; hd_key(j->key, &tu, &tv, &px, &py, &dp, &cx, &cy);
     static __thread u16 src[HT + 2][HT + 2];
     for (int y = 0; y < HT + 2; y++) for (int x = 0; x < HT + 2; x++) src[y][x] = hd_texel(px, py, dp, cx, cy, tu * HT + x - 1, tv * HT + y - 1);
+    if (hd_photo(dp, cx, cy, src)) {         /* texels d'origine, chacun en bloc HF x HF */
+        for (int ty = 0; ty < HT; ty++) for (int tx = 0; tx < HT; tx++) {
+            u16 c = src[ty + 1][tx + 1], *o = j->px + (size_t)ty * HF * HW + tx * HF;
+            for (int b = 0; b < HF; b++) for (int a = 0; a < HF; a++) o[b * HW + a] = c;
+        }
+        return;
+    }
     for (int ty = 0; ty < HT; ty++) for (int tx = 0; tx < HT; tx++) {
         u16 c[9]; int cl[9], rep[9], nc = 0;
         for (int k = 0; k < 9; k++) {
@@ -438,6 +461,18 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
     double inv = 1.0 / (double)(w[0] + w[1] + w[2]);   /* = aire (constante) */
     FxG *G = S > 1 ? fx_cur : 0; FxTri ft; int fxi = 0;   /* effets : tampon d'informations de la cible (fx.c), */
     const s64 w0[3] = { w[0], w[1], w[2] };              /* préparé au premier pixel de ce cœur */
+    /* Sommets précis (x2..x4) : les parties d'un modèle (torse, bras…) sont projetées chacune avec sa matrice ; leurs
+     * sommets communs, confondus une fois arrondis au pixel comme sur la console, diffèrent d'une fraction de pixel au
+     * sous-pixel, et une fente laisse voir le fond entre deux triangles voisins (traits blancs sur les riders). Chaque
+     * arête d'un triangle 3D opaque est donc poussée d'un demi-pixel de la cible : les fentes de moins d'un pixel de
+     * la cible sont comblées, la silhouette grossit d'un demi-pixel de la cible au plus. En x1, rien ne change. */
+    s64 ex[3] = { 0, 0, 0 };
+    int expand = S > 1 && (gpu_subpixel || gpu_interp) && !semi && p0->z > 0 && p1->z > 0 && p2->z > 0;
+    if (expand) {                                        /* distance à l'arête = w / |arête| ; un demi-pixel de la cible = FP unités */
+        ex[0] = (s64)(FP * sqrt((double)(x2 - x1) * (x2 - x1) + (double)(y2 - y1) * (y2 - y1)));
+        ex[1] = (s64)(FP * sqrt((double)(x0 - x2) * (x0 - x2) + (double)(y0 - y2) * (y0 - y2)));
+        ex[2] = (s64)(FP * sqrt((double)(x1 - x0) * (x1 - x0) + (double)(y1 - y0) * (y1 - y0)));
+    }
     double at[6][3]; int na = 0;
     if (gouraud) for (int k = 0; k < 3; k++) {
         double a0 = k == 0 ? p0->r : k == 1 ? p0->g : p0->b, a1 = k == 0 ? p1->r : k == 1 ? p1->g : p1->b, a2 = k == 0 ? p2->r : k == 1 ? p2->g : p2->b;
@@ -456,17 +491,24 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
         /* les UV restent dans ceux du triangle (pas de débord sur les textures voisines de la page) */
         umin = umax = p0->u; vmin = vmax = p0->v;
         for (int i = 1; i < 3; i++) { const Vtx *q2 = &p->v[i]; if (q2->u < umin) umin = q2->u; if (q2->u > umax) umax = q2->u; if (q2->v < vmin) vmin = q2->v; if (q2->v > vmax) vmax = q2->v; }
-    } else if (textured) for (int k = 0; k < 2; k++) {
-        double a0 = k ? p0->v : p0->u, a1 = k ? p1->v : p1->u, a2 = k ? p2->v : p2->u;
-        at[na][0] = (w[0] * a0 + w[1] * a1 + w[2] * a2) * inv + 0.0001; at[na][1] = (A[0] * a0 + A[1] * a1 + A[2] * a2) * inv; at[na][2] = (B[0] * a0 + B[1] * a1 + B[2] * a2) * inv; na++;
+    } else if (textured) {
+        for (int k = 0; k < 2; k++) {
+            double a0 = k ? p0->v : p0->u, a1 = k ? p1->v : p1->u, a2 = k ? p2->v : p2->u;
+            at[na][0] = (w[0] * a0 + w[1] * a1 + w[2] * a2) * inv + 0.0001; at[na][1] = (A[0] * a0 + A[1] * a1 + A[2] * a2) * inv; at[na][2] = (B[0] * a0 + B[1] * a1 + B[2] * a2) * inv; na++;
+        }
+        if (expand) {                                    /* les points ajoutés hors du triangle gardent ses UV */
+            umin = umax = p0->u; vmin = vmax = p0->v;
+            for (int i = 1; i < 3; i++) { const Vtx *q2 = &p->v[i]; if (q2->u < umin) umin = q2->u; if (q2->u > umax) umax = q2->u; if (q2->v < vmin) vmin = q2->v; if (q2->v > vmax) vmax = q2->v; }
+        }
     }
     int fr = p0->r, fg = p0->g, fb = p0->b, hd = S > 1 && (p->hd || p->rep || p->ciel);
     if (hd) { umax += 0.999; vmax += 0.999; }
+    int clampuv = textured && !persp && expand;
     for (int Y = Y1; Y <= Y2; Y++) {
         if (OWN(Y)) {
             int xl = X1, xr = X2, empty = 0;
             for (int e = 0; e < 3; e++) {
-                s64 c = w[e] + p->bias[e];
+                s64 c = w[e] + p->bias[e] + ex[e];
                 if (A[e] > 0) { s64 d = cdiv(-c, A[e]); if (X1 + d > xl) xl = (int)(X1 + d > X2 + 1 ? X2 + 1 : X1 + d); }
                 else if (A[e] < 0) { s64 d = fdiv(c, -A[e]); if (X1 + d < xr) xr = (int)(X1 + d < X1 - 1 ? X1 - 1 : X1 + d); }
                 else if (c < 0) empty = 1;
@@ -478,13 +520,21 @@ static void tri_target(u16 *buf, int stride, int S, const Prim *p, int t, int N)
                 int ny = Y / S, nx = xl / S, sub = xl % S;
                 for (int X = xl; X <= xr; X++, d++) {
                     int r = fr, g = fg, b = fb, u = 0, v = 0, got = 0; u16 tx = 0;
-                    if (gouraud) { r = (int)val[0]; g = (int)val[1]; b = (int)val[2]; }
+                    if (gouraud) {
+                        r = (int)val[0]; g = (int)val[1]; b = (int)val[2];
+                        if (expand) { r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; b = b < 0 ? 0 : b > 255 ? 255 : b; }   /* points hors du triangle */
+                    }
                     if (persp) {
                         double iq = 1.0 / val[ia_u], fu = val[ia_u + 1] * iq + 0.0001, fv = val[ia_u + 2] * iq + 0.0001;
                         fu = fu < umin ? umin : fu > umax ? umax : fu; fv = fv < vmin ? vmin : fv > vmax ? vmax : fv;
                         u = (int)fu; v = (int)fv;
                         if (hd) got = p->ciel ? ciel_tex(s->pg_x, fu, fv, X, Y, &tx) : hd_tex(p, fu, fv, &tx);
-                    } else if (textured) { u = (int)val[ia_u]; v = (int)val[ia_u + 1]; if (hd) got = p->ciel ? ciel_tex(s->pg_x, val[ia_u], val[ia_u + 1], X, Y, &tx) : hd_tex(p, val[ia_u], val[ia_u + 1], &tx); }
+                    } else if (textured) {
+                        double fu = val[ia_u], fv = val[ia_u + 1];
+                        if (clampuv) { fu = fu < umin ? umin : fu > umax ? umax : fu; fv = fv < vmin ? vmin : fv > vmax ? vmax : fv; }
+                        u = (int)fu; v = (int)fv;
+                        if (hd) got = p->ciel ? ciel_tex(s->pg_x, fu, fv, X, Y, &tx) : hd_tex(p, fu, fv, &tx);
+                    }
                     if (textured && !got) tx = texel(s, u, v);
                     u16 c; int sm;
                     if (shade_t(s, p->mat ? X : nx, p->mat ? Y : ny, r, g, b, tx, textured, raw, semi, dth, &c, &sm)) {
