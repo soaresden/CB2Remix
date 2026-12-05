@@ -12,7 +12,7 @@ Un seul dépôt GitHub, `soaresden/Cb2Remix` (ex-`cb2-decomp` ; l'ancien dépôt
 
 Site (GitHub Pages, `.github/workflows/pages.yml`, à chaque push de `site/**` sur l'une des deux branches) :
 https://soaresden.github.io/Cb2Remix/ = `site/` de `main` ; https://soaresden.github.io/Cb2Remix/remix/ = `site/remix/`
-de `remix` (le patcheur). Version du Remix : `remix/VERSION` (91) sur `remix`. Historique détaillé, version par
+de `remix` (le patcheur). Version du Remix : `remix/VERSION` (93) sur `remix`. Historique détaillé, version par
 version : **`docs/modular.md`** (branche `remix` ; à lire avant de toucher un mod ; ajouter une entrée « vNN : »).
 
 ## Règles du propriétaire (toujours en vigueur)

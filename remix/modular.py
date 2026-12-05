@@ -363,7 +363,7 @@ def apply(disc, pkg, feats, log=lambda m: None):
                 sb, db = buf(op[1]), buf(op[2])
                 for so, do, n in op[3]: db[do:do + n] = sb[so:so + n]
             elif t in ('crewmenu', 'cgpmd', 'cgfbd', 'crewtex'):
-                if t == 'crewmenu': ch = crew_menu_chunk(orig(op[2]), orig(op[3]), op[4])
+                if t == 'crewmenu': ch = crew_menu_chunk(orig(op[2]), orig(op[3]), op[4], orig(op[4]['head'][0]) if 'head' in op[4] else None)
                 elif t == 'cgpmd': ch = cg_pmd(orig(op[2]), orig(op[3]), op[4])
                 elif t == 'crewtex': ch = crew_tex(orig(op[2]), orig(op[3]), orig(op[4]), op[5])
                 else: ch = cg_fbd(orig(op[2]), orig(op[3]), orig(op[4]), op[5])
@@ -628,11 +628,13 @@ def _median_cut(pixels, n):
     return [(sum(q[0] for q in bx) // len(bx), sum(q[1] for q in bx) // len(bx), sum(q[2] for q in bx) // len(bx)) for bx in boxes]
 
 
-def crew_menu_chunk(archive, fbd, p):
+def crew_menu_chunk(archive, fbd, p, fbd2=None):
     """['crewmenu', lba, archive, fbd, p] (mod crew): menu model of a CPU rider built from its ending model (TMD of
     16 parts in a CHR archive: hands joined to the forearms, board left out, lowered by p['yshift'], texture moved to
-    p['col'] / palette row p['cly']) + its texture from ENDING.FBD; TMD already mapped for p['dest']"""
-    n0 = struct.unpack_from('<I', archive, 4)[0]; t = archive[n0 * 4:4 * struct.unpack_from('<I', archive, 8)[0]]
+    p['col'] / palette row p['cly']) + its texture from ENDING.FBD; TMD already mapped for p['dest'].
+    v93: p['entry'] = the TMD's entry in the archive (default 0); p['head'] = [fbd2, x, y, clut x, clut y, rects]:
+    texels of rects [u, v, w, h] taken from fbd2's texture (8-bit, its own palette), merged into the palette (head_merge)"""
+    e = p.get('entry', 0); n0 = struct.unpack_from('<I', archive, 4 + 4 * e)[0]; t = archive[n0 * 4:4 * struct.unpack_from('<I', archive, 8 + 4 * e)[0]]
     n = struct.unpack_from('<I', t, 8)[0]; parts = []
     for i in range(n):
         vt, nv, nt, nn, pt, np_, sc = struct.unpack_from('<7I', t, 12 + 28 * i)
@@ -684,12 +686,53 @@ def crew_menu_chunk(archive, fbd, p):
         su, sv, du, dv, cw, chh = p['copy']; io = p['img_off']
         for y in range(chh): chunk[io + 128 * (dv + y) + du:io + 128 * (dv + y) + du + cw] = chunk[io + 128 * (sv + y) + su:io + 128 * (sv + y) + su + cw]
 
+    if 'head' in p: head_merge(chunk, p['img_off'], p['clut_off'], fbd2, p['head'])
     if 'recolor' in p:   # 2nd outfit (v78): the palette row recoloured, at clut2_off (crew's mshow uploads one or the other)
         for i in range(256):
             c = struct.unpack_from('<H', chunk, p['clut_off'] + 2 * i)[0]
             struct.pack_into('<H', chunk, p['clut2_off'] + 2 * i, recolor(c, p['recolor']))
     struct.pack_into('<I', chunk, p['magic_off'], p['magic'])
     return bytes(chunk)
+
+
+def head_merge(chunk, io, co, fbd2, h):
+    """v93 (Boss in black, mod crew): the texels of the rects [u, v, w, h] of h come from fbd2's 8-bit texture (x, y,
+    palette row at clut x, clut y), the rest of the image stays. A colour of fbd2 already in the palette (index used
+    outside the rects) takes that index; the others take the unused indices, in increasing colour order. When they
+    are too many, those nearest to a used colour (5-bit channels, sum of squares; then the smaller colour) take that
+    colour (its smallest index) instead"""
+    _, x, y, cx, cy, rects = h; vo_ = lambda x, y: 20 + (y * 704 + x - 320) * 2
+    pal = list(struct.unpack_from('<256H', chunk, co)); hp = struct.unpack_from('<256H', fbd2, vo_(cx, cy))
+    inr = bytearray(128 * 256)
+    for u, v, w, hh in rects:
+        for yy in range(v, v + hh): inr[128 * yy + u:128 * yy + u + w] = b'' * w
+    used = [False] * 256
+    for i in range(128 * 256):
+        if not inr[i]: used[chunk[io + i]] = True
+    hc = sorted({hp[fbd2[vo_(x, y + i // 128) + i % 128]] for i in range(128 * 256) if inr[i]})
+    m = {}
+    for c in hc:
+        for i in range(256):
+            if used[i] and pal[i] == c: m[c] = i; break
+    rest = [c for c in hc if c not in m]; free = [i for i in range(256) if not used[i]]
+    def dist(c):
+        best, bi = 1 << 30, -1
+        if c == 0: return best, bi
+        for i in range(256):
+            q = pal[i]
+            if used[i] and q != 0:
+                dd = sum((((c >> s) & 31) - ((q >> s) & 31)) ** 2 for s in (0, 5, 10))
+                if dd < best: best, bi = dd, i
+        return best, bi
+    k = len(rest) - len(free)
+    if k > 0:
+        ds = sorted((dist(c)[0], c) for c in rest)
+        for _, c in ds[:k]: m[c] = dist(c)[1]
+        rest = sorted(c for _, c in ds[k:])
+    for c, i in zip(rest, free): m[c] = i; pal[i] = c
+    struct.pack_into('<256H', chunk, co, *pal)
+    for i in range(128 * 256):
+        if inr[i]: chunk[io + i] = m[hp[fbd2[vo_(x, y + i // 128) + i % 128]]]
 
 
 def recolor(c, rule):

@@ -409,9 +409,10 @@
       }
     };
     // ['crewmenu', lba, archive, fbd, p] (mod crew): menu model of a CPU rider from its ending model (see modular.crew_menu_chunk)
-    d.crewMenuChunk = (archive, fbd, p) => {
-      const dv = new DataView(archive.buffer, archive.byteOffset, archive.length);
-      const n0 = dv.getUint32(4, true), t = archive.subarray(n0 * 4, 4 * dv.getUint32(8, true)), tv = new DataView(t.buffer, t.byteOffset, t.length);
+    // v93: p.entry = the TMD's entry in the archive (default 0); p.head = [fbd2, x, y, clut x, clut y, rects]: see headMerge
+    d.crewMenuChunk = (archive, fbd, p, fbd2) => {
+      const dv = new DataView(archive.buffer, archive.byteOffset, archive.length), e = p.entry || 0;
+      const n0 = dv.getUint32(4 + 4 * e, true), t = archive.subarray(n0 * 4, 4 * dv.getUint32(8 + 4 * e, true)), tv = new DataView(t.buffer, t.byteOffset, t.length);
       const u32 = (o) => tv.getUint32(o, true), n = u32(8), parts = [];
       for (let i = 0; i < n; i++) {
         const b = 12 + 28 * i, vt = u32(b), nv = u32(b + 4), nt = u32(b + 8), nn = u32(b + 12), pt = u32(b + 16), np = u32(b + 20);
@@ -463,9 +464,46 @@
       if (p.pal2) chunk.set(fbd.subarray(vo(cx, cy + 1), vo(cx, cy + 1) + 512), p.clut_off + 512);   // second palette row (v58)
       for (let y = 0; y < 256; y++) chunk.set(fbd.subarray(vo(px, py + y), vo(px, py + y) + 128), p.img_off + 128 * y);
       if (p.copy) { const [su, sv, du, dv, cw, ch] = p.copy, io = p.img_off; for (let y = 0; y < ch; y++) chunk.copyWithin(io + 128 * (dv + y) + du, io + 128 * (sv + y) + su, io + 128 * (sv + y) + su + cw); }
+      if (p.head) d.headMerge(chunk, p.img_off, p.clut_off, fbd2, p.head);
       if (p.recolor) for (let i = 0; i < 256; i++) cv.setUint16(p.clut2_off + 2 * i, d.recolor(cv.getUint16(p.clut_off + 2 * i, true), p.recolor), true);   // 2nd outfit (v78)
       cv.setUint32(p.magic_off, p.magic >>> 0, true);
       return chunk;
+    };
+    // v93 (Boss in black, mod crew): texels of the rects [u, v, w, h] from fbd2's 8-bit texture, merged into the palette (see modular.head_merge)
+    d.headMerge = (chunk, io, co, fbd2, h) => {
+      const [, x, y, cx, cy, rects] = h, vo = (x, y) => 20 + (y * 704 + x - 320) * 2;
+      const cv = new DataView(chunk.buffer, chunk.byteOffset, chunk.length), fv = new DataView(fbd2.buffer, fbd2.byteOffset, fbd2.length);
+      const pal = [], hp = [];
+      for (let i = 0; i < 256; i++) { pal.push(cv.getUint16(co + 2 * i, true)); hp.push(fv.getUint16(vo(cx, cy) + 2 * i, true)); }
+      const inr = new Uint8Array(128 * 256);
+      for (const [u, v, w, hh] of rects) for (let yy = v; yy < v + hh; yy++) inr.fill(1, 128 * yy + u, 128 * yy + u + w);
+      const used = new Array(256).fill(false);
+      for (let i = 0; i < 128 * 256; i++) if (!inr[i]) used[chunk[io + i]] = true;
+      const hcol = (i) => hp[fbd2[vo(x, y + (i >> 7)) + (i & 127)]];
+      const hs = new Set(); for (let i = 0; i < 128 * 256; i++) if (inr[i]) hs.add(hcol(i));
+      const hc = [...hs].sort((a, b) => a - b), m = new Map();
+      for (const c of hc) for (let i = 0; i < 256; i++) if (used[i] && pal[i] === c) { m.set(c, i); break; }
+      let rest = hc.filter((c) => !m.has(c));
+      const free = []; for (let i = 0; i < 256; i++) if (!used[i]) free.push(i);
+      const dist = (c) => {
+        let best = 1 << 30, bi = -1;
+        if (c === 0) return [best, bi];
+        for (let i = 0; i < 256; i++) {
+          const q = pal[i]; if (!used[i] || q === 0) continue;
+          let dd = 0; for (const s of [0, 5, 10]) { const e = ((c >> s) & 31) - ((q >> s) & 31); dd += e * e; }
+          if (dd < best) { best = dd; bi = i; }
+        }
+        return [best, bi];
+      };
+      const k = rest.length - free.length;
+      if (k > 0) {
+        const ds = rest.map((c) => [dist(c)[0], c]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+        for (const [, c] of ds.slice(0, k)) m.set(c, dist(c)[1]);
+        rest = ds.slice(k).map((e) => e[1]).sort((a, b) => a - b);
+      }
+      rest.forEach((c, j) => { if (j < free.length) { m.set(c, free[j]); pal[free[j]] = c; } });
+      pal.forEach((c, i) => cv.setUint16(co + 2 * i, c, true));
+      for (let i = 0; i < 128 * 256; i++) if (inr[i]) chunk[io + i] = m.get(hcol(i));
     };
     // 2nd outfits of Jicchi / Nick / Kelly (mod crew, v78): see modular.recolor / modular.crew_tex
     d.recolor = (c, rule) => {
@@ -683,7 +721,7 @@
         else if (op[0] === 'icons') d.iconsOp(await buf(op[1]), op);
         else if (op[0] === 'fcopy') { const sb = await buf(op[1]), db = await buf(op[2]); for (const [so, dO, n] of op[3]) db.set(sb.subarray(so, so + n), dO); }
         else if (op[0] === 'crewmenu' || op[0] === 'cgpmd' || op[0] === 'cgfbd' || op[0] === 'crewtex') {
-          const ch = op[0] === 'crewmenu' ? d.crewMenuChunk(await orig(op[2]), await orig(op[3]), op[4]) : op[0] === 'cgpmd' ? d.cgPmd(await orig(op[2]), await orig(op[3]), op[4])
+          const ch = op[0] === 'crewmenu' ? d.crewMenuChunk(await orig(op[2]), await orig(op[3]), op[4], op[4].head ? await orig(op[4].head[0]) : null) : op[0] === 'cgpmd' ? d.cgPmd(await orig(op[2]), await orig(op[3]), op[4])
             : op[0] === 'crewtex' ? d.crewTex(await orig(op[2]), await orig(op[3]), await orig(op[4]), op[5])
             : d.cgFbd(await orig(op[2]), await orig(op[3]), await orig(op[4]), op[5]), nch = Math.ceil(ch.length / 2048);
           const hx = (u) => Array.from(u, (b) => b.toString(16).padStart(2, '0')).join('');
