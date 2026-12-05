@@ -65,6 +65,25 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
   Mesuré pendant une descente du Big Air (processeur 16 cœurs, déjà chargé par d'autres programmes : chiffres à
   ±20 %) : en x4, 100 à 125 VBlank/s avec les deux effets (120 à 175 sans) ; en images fluides, 50 à 57 images
   interpolées/s en x4 (55 à 74 sans, même bruit de mesure) et 82/s en x3 (111 sans).
+- **sensation de vitesse** (réglage du même nom, x2 à x4, coupé par défaut et en mode d'origine F2 ; `--vitesse` ;
+  `src/vitesse.c`) : « je descends vite et je me prends de la neige dans la figure », peint sur l'image affichée
+  seulement (`--hash` identique avec ou sans), en plus des particules du jeu. Rien ne dépend des adresses du jeu (même
+  code pour les deux versions) : le mouvement de la caméra est tiré des matrices que le jeu donne au GTE (les morceaux
+  du décor ont tous la même rotation ; d'une image à l'autre, l'origine d'un morceau fixe passe de t à R t - d : la
+  médiane des écarts donne le déplacement d, donc la vitesse, la verticale, le virage, les sauts et les réceptions) ; le
+  rider est l'objet à l'échelle ~0,17 le plus proche (son sommet le plus bas : la planche). Particules procédurales dans
+  l'espace de la caméra : flocons immobiles dans le monde qui arrivent sur la caméra et la frôlent (plus nombreux et
+  plus étirés avec la vitesse : traînée = trajet pendant l'obturateur, flou de mise au point pour ceux tout près) ;
+  poudreuse soulevée par la planche (plus forte dans les virages, vers l'extérieur, et aux freinages ; ombrée : dessus
+  éclairé, dessous bleuté), bouffée en anneau à la réception d'un saut ; au plus 4 flocons collés sur l'objectif
+  (étoile laiteuse qui fond en goutte floue au bord irrégulier, poussée vers le bord) ; léger flou radial depuis le
+  point de fuite et vignettage selon la vitesse. La profondeur notée par fx.c cache les particules derrière le décor
+  et laisse l'interface nette. Réglages fins pour les essais : `VIT_TUNE="nom=valeur,..."` (liste en tête de
+  `vitesse.c`), `VIT_PROF=1` (temps par image) ou `2` (temps processeur sur un seul cœur). Coût mesuré en x4
+  (1280 x 1020, processeur 16 fils, descente du Big Air) : 2 à 3,7 ms par image affichée (médiane 3,7), dont
+  profondeur et copie 0,8, flou 1,2, traînées 1,4 (pointes dans les grosses gerbes), gouttes 0,4 ; tout est réparti
+  sur les cœurs, une traînée ne parcourt que les pixels de sa capsule, le flou travaille par blocs de 2 x 2 pixels et
+  prend ses échantillons dans une image moitié.
 - **images fluides** (réglage « Images par seconde ») : en course, le jeu ne calcule et ne dessine qu'une image toutes
   les 2 VBlank (25 images/s, physique réglée « par image », donc impossible à accélérer). L'émulation garde sa cadence
   et l'affichage suit le rafraîchissement de l'écran (60 Hz ou plus, attente par `DwmFlush`) : chaque image du jeu est
@@ -111,10 +130,10 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
 - **graphismes d'origine / nouveaux à la volée** (F2, ou clic du stick droit seul à la manette, comme les remasters) :
   d'origine = rendu x1, sommets et placage de la console, textes du jeu ; la cadence et le format ne changent pas ;
   un bandeau indique le mode pendant 2 secondes ;
-- **menu intégré** (F1 ou Échap ; L3+R3 à la manette) : les interrupteurs de l'écran REMIX (onglets COMP FREE AIR
-  PIPE PARK GAME, lus et écrits en direct dans la mémoire du jeu : 16:9 et chocs tout de suite, les autres à la scène
+- **menu intégré** (F1 ou Échap ; L3+R3 à la manette) : les interrupteurs de l'écran REMIX (onglets COMP FREE AIR PIPE
+  PARK GAME, lus et écrits en direct dans la mémoire du jeu : 16:9 et chocs tout de suite, les autres à la scène
   suivante), l'affichage (plein écran, format auto/4:3/16:9 — auto suit l'option 16:9 du Remix —, lissage, résolution
-  interne, taille de fenêtre, fonds des courses réalistes ou d'origine, neige poudreuse, éclairage réaliste ; chaque
+  interne, taille de fenêtre, fonds des courses réalistes ou d'origine, neige poudreuse, éclairage réaliste, sensation de vitesse ; chaque
   ligne montre un aperçu « sans / avec » : l'image en cours du jeu redessinée hors écran avec l'option coupée puis mise,
   en détail agrandi pour les textures, les sommets ou la neige), le volume,
   l'onglet CONFORT (passer l'intro, jauge de charge des figures, sauvegarde rapide, musique des menus continue, qualité

@@ -125,6 +125,7 @@ void apercu_maj(int ligne, int wide, int en_course) {
     switch (ligne) {
     case 0: sans_images = 1; snprintf(note, sizeof note, "Pas d'aperçu : la même image, sur tout l'écran."); break;
     case 13: sans_images = 1; snprintf(note, sizeof note, "Pas d'aperçu : la même image, dans une fenêtre plus grande."); break;
+    case 14: sans_images = 1; snprintf(note, sizeof note, "Pas d'aperçu fixe : flocons qui fusent, poudreuse et gouttes sur l'objectif, visibles en course et en mouvement."); break;
     case 1:                                        /* format : la même image en 4:3 et en 16:9 */
         disposition = 1; snprintf(etiq[0], sizeof etiq[0], "4:3"); snprintf(etiq[1], sizeof etiq[1], "16:9");
         r0 = r1 = rendre(S, -1, -1, -1, -1, -1, 0, 0, 1, 0); if (r0) { recadrer(&cote[0], 0.5, 0.5, 1); copier(&cote[1], &cote[0]); }
