@@ -6,6 +6,7 @@
  *   - .cue avec un seul .bin ou un .bin par piste (format Redump : « (Track 01).bin », « (Track 02).bin »…), lignes
  *     FILE / TRACK / INDEX 00 / INDEX 01 / PREGAP ; FILE … BINARY (audio petit-boutiste), MOTOROLA (gros-boutiste),
  *     WAVE (.wav PCM 16 bits stéréo) ; pistes MODE2/2352, et MODE1/2048 / MODE2/2048 (image .iso dans un .cue) ;
+ *     Un .cue de la seule piste de données reçoit aussi les pistes audio des *.DA (absentes, muettes), voir plus bas ;
  *   - .bin seul (secteurs bruts de 2352 octets) : si un .cue du même dossier le cite, c'est lui qu'on ouvre ; sinon la
  *     table des pistes est refaite d'après le disque : piste 1 = données, pistes audio = fichiers *.DA du système de
  *     fichiers (Cool Boarders 2 : /CDDA/BGMx.DA, chacun pointe sur le début, INDEX 01, d'une piste ; prégap de 2 s
@@ -14,8 +15,9 @@
  *     sous-en-tête). Un .iso n'a ni pistes audio (pas de musique) ni secteurs mode 2 forme 2 : la voix des films XA
  *     (fichiers .STR) est perdue. Sous-en-têtes refaits selon la convention des films PsyQ : dans un .STR, secteur
  *     vidéo (mot 0x80010160 en tête) = fichier 1 canal 1 « temps réel + données » ; autre secteur non nul = son XA
- *     (fichier 1 canal 1, stéréo 37,8 kHz) rendu muet (ses 2 048 octets sont le début tronqué de 2 324 : du bruit) ;
- *     ailleurs = données. Le jeu se joue (films compris, sans leur son) ; cd_disc_info() dit ce qui manque.
+ *     (fichier 1 canal 1, stéréo 37,8 kHz), pas décodé (ses 2 048 octets sont le début tronqué de 2 324 : du bruit),
+ *     mais ses données restent lisibles telles quelles (le Remix range des fichiers à la fin des films) ; ailleurs =
+ *     données. Mêmes règles que tools/cb2disc.py (ISO) et site/remix/disc.js. Le jeu se joue (films compris, sans leur son) ; cd_disc_info() dit ce qui manque.
  */
 #include "psx.h"
 #include <stdio.h>
@@ -131,7 +133,7 @@ static void synth_sector(const Img *d, u32 lba, u8 *out) {
         u8 eof = k == K_STRL ? 0x80 : 0;
         if (str_video(u)) { sh[0] = 1; sh[1] = 1; sh[2] = 0x48 | eof; }
         else if (z) { sh[0] = 1; }
-        else { sh[0] = 1; sh[1] = 1; sh[2] = 0x64 | eof; sh[3] = 1; memset(out + 24, 0, 2324); }   /* son XA tronqué : muet */
+        else { sh[0] = 1; sh[1] = 1; sh[2] = 0x64 | eof; sh[3] = 1; }   /* son XA tronqué : pas décodé (read_next) */
         break;
     }
     }
@@ -142,7 +144,9 @@ static void synth_sector(const Img *d, u32 lba, u8 *out) {
     ecc_part(out, 86, 24, 2, 86, 0x81c); ecc_part(out, 52, 43, 86, 88, 0x8c8);
     memcpy(out + 12, h, 4);
 }
+static int raw_synth;                 /* le dernier secteur lu a été refait d'un .iso */
 static int img_read_raw(Img *d, u32 lba, u8 *out) {
+    raw_synth = 0;
     if (d->ichd) {
         for (int t = 1; t <= d->ntr; t++)
             if (lba >= d->chd_disc_first[t] && lba < d->chd_disc_first[t] + d->chd_frames[t]) {
@@ -158,7 +162,7 @@ static int img_read_raw(Img *d, u32 lba, u8 *out) {
         long long off = (long long)s->hdr + (long long)(s->foff + lba - s->abs) * s->ssz;
         if (s->ssz == 2048) {
             if (_fseeki64(s->f, off, SEEK_SET) || fread(out + 24, 1, 2048, s->f) != 2048) break;
-            synth_sector(d, lba, out); return 1;
+            synth_sector(d, lba, out); raw_synth = 1; return 1;
         }
         if (_fseeki64(s->f, off, SEEK_SET) || fread(out, 1, 2352, s->f) != 2352) break;
         if (s->be) for (int i = 0; i < 2352; i += 2) { u8 x = out[i]; out[i] = out[i + 1]; out[i + 1] = x; }
@@ -339,11 +343,13 @@ static int open_cue(Img *d, const char *cue) {
     if (!ok || !nfile || !d->ntr) return 0;
     for (int k = 1; k <= d->ntr; k++) if (!d->tstart[k]) return 0;
     d->dend = d->seg[d->nseg - 1].abs + d->seg[d->nseg - 1].n;
-    for (int k = 0; k < d->nseg; k++) if (d->seg[k].ssz == 2048) {   /* .iso dans un .cue : films à repérer */
+    iso_prepare(d);                                         /* .iso dans un .cue : sous-en-têtes à refaire */
+    if (d->ntr == 1 && !d->taudio[1] && d->tstart[1] == 150) {   /* .cue de la piste de données seule : pistes audio
+        * annoncées d'après les fichiers *.DA (absentes : muettes), comme sur le disque ; le jeu voit la même table */
+        u32 e = d->dend; toc_from_fs(d); if (d->dend < e) d->dend = e;
+    } else if (d->smap) {                                   /* films à repérer */
         u8 pvd[2048]; DaRec da[100]; int nda = 0; u32 de = 0;
-        iso_prepare(d);
         if (img_user(d, 16, pvd) && !memcmp(pvd + 1, "CD001", 5)) iso_scan(d, rd32(pvd + 158), rd32(pvd + 166), 0, da, &nda, &de);
-        break;
     }
     return 1;
 }
@@ -621,7 +627,7 @@ static void read_next(void) {
     read_lba++;
     int is_xa = (raw[15] == 2) && (raw[18] & 0x04);
     if (is_xa && (mode & 0x40)) {
-        if (!(mode & 0x08) || (raw[16] == filt_file && raw[17] == filt_chan)) xa_decode(raw);
+        if (!raw_synth && (!(mode & 0x08) || (raw[16] == filt_file && raw[17] == filt_chan))) xa_decode(raw);   /* .iso : muet */
         return;
     }
     memcpy(sector, raw, 2352); sector_ready = 1;
