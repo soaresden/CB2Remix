@@ -4,6 +4,7 @@
  * KNOCK RIDERS DOWN et WIDESCREEN 16:9 sont réécrits tout de suite ; les autres mods suivent à la scène suivante
  * (`tap` du Remix à chaque chargement d'overlay). */
 #include "menu.h"
+#include "ciel.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -96,6 +97,7 @@ int menu_lines(MenuLine *out) {
         snprintf(out[n].label, 64, "Perspective des textures"); snprintf(out[n++].value, 40, "%s", cfg.persp ? "corrigée" : "d'origine (gondole)");
         snprintf(out[n].label, 64, "Textes redessinés (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.hd2d ? "oui (vectoriels)" : "non (pixels)");
         snprintf(out[n].label, 64, "Textures (en x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.hdtex ? "lissées (essai)" : "d'origine (pixels)");
+        snprintf(out[n].label, 64, "Fonds des courses (x2 à x4)"); snprintf(out[n++].value, 40, "%s", ciel_cfg ? "réalistes" : "d'origine (pixels)");
         snprintf(out[n].label, 64, "Images par seconde"); snprintf(out[n++].value, 40, "%s", cfg.interp ? "fluides (interpolées)" : "d'origine (25 en course)");
         snprintf(out[n].label, 64, "Taille de la fenêtre"); snprintf(out[n++].value, 40, "%s", SCALE[cfg.scale]);
     } else if (menu_tab == NREMIX + 1) {
@@ -131,8 +133,9 @@ int menu_input(int k) {           /* renvoie 1 si un réglage d'affichage a chan
             case 5: cfg.persp ^= 1; break;
             case 6: cfg.hd2d ^= 1; break;
             case 7: cfg.hdtex ^= 1; break;
-            case 8: cfg.interp ^= 1; break;
-            case 9: cfg.scale = (cfg.scale + 4 + d) % 4; break;
+            case 8: ciel_cfg ^= 1; break;
+            case 9: cfg.interp ^= 1; break;
+            case 10: cfg.scale = (cfg.scale + 4 + d) % 4; break;
             }
             changed = 1;
         } else if (menu_tab == NREMIX + 1) {
@@ -173,6 +176,7 @@ void settings_load(const char *dir) {
         else if (!strcmp(k, "resolution")) cfg.res = v >= 1 && v <= 4 ? v - 1 : 1;
         else if (!strcmp(k, "passer_intro")) cfg.skip_intro = !!v;
         else if (!strcmp(k, "jauge_figures")) cfg.jauge = !!v;
+        else if (!strcmp(k, "fonds_realistes")) ciel_cfg = !!v;
     }
     fclose(f);
 }
@@ -181,5 +185,6 @@ void settings_save(void) {
     FILE *f = fopen(ini_path, "w"); if (!f) return;
     fprintf(f, "plein_ecran=%d\nformat=%d\nlissage=%d\nvolume=%d\ntaille=%d\nresolution=%d\nsous_pixel=%d\nperspective=%d\ninterpolation=%d\ntextures_hd=%d\ntextes_redessines=%d\npasser_intro=%d\njauge_figures=%d\n", cfg.fullscreen, cfg.aspect, cfg.smooth, cfg.volume, cfg.scale, cfg.res + 1, cfg.subpix, cfg.persp, cfg.interp, cfg.hdtex, cfg.hd2d, cfg.skip_intro, cfg.jauge);
     fprintf(f, "musiques_autre_version=%d\nmusiques_de=%s\n", cfg.music, cfg_music_path);
+    fprintf(f, "fonds_realistes=%d\n", ciel_cfg);
     fclose(f);
 }
