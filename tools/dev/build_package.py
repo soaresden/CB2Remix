@@ -47,6 +47,7 @@ import speedo; pkg['ops']['speedo'] = speedo.ops(O); print('speedo', len(pkg['op
 import camview; pkg['ops']['camview'] = camview.ops(O); print('camview', len(pkg['ops']['camview']))
 import ridersel; pkg['ops']['ridersel'] = ridersel.ops(O); print('ridersel', len(pkg['ops']['ridersel']))
 import boardlist; pkg['ops']['boardlist'] = boardlist.ops(O); print('boardlist', len(pkg['ops']['boardlist']))
+import touches; pkg['ops']['touches'] = touches.ops(O); print('touches', len(pkg['ops']['touches']))
 import options; pkg['ops']['options'] = options.ops(O, pkg); print('options', len(pkg['ops']['options']))
 import titlesign; pkg['ops']['sign'], pkg['ops']['sign_r'] = titlesign.ops(O, pkg); print('sign', len(pkg['ops']['sign']), len(pkg['ops']['sign_r']))
 pkg['features'] = [{'id': f, 'fr': a, 'en': b, 'dfr': cc, 'den': d} for f, a, b, cc, d in modular.FEATURES]

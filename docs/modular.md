@@ -876,3 +876,23 @@ options identique). JS = Python avec les deux mods (tous les mods, chacun seul, 
 + options). Vérifié dans l'émulateur avec la configuration par défaut du site : rider changé tout de suite, retour au
 menu sans présentation, liste des planches (motif changé, SPECIAL choisie : planche 3, motif 18), course Free Style
 lancée. `batocera/mkpygame.py` écrit maintenant le `.pygame` en fins de ligne LF même sous Windows.
+
+v89 : **vraies touches PlayStation** (nouveau mod `touches`,
+`remix/touches.py`, bit 23 du code de configuration). Les petits boutons Triangle, Croix, Carré, Rond du jeu (cellules
+4 bits de 16 × 16 : disque de 15 px + une rangée et une colonne vides ; une palette de 16 couleurs par bouton) sont
+redessinés par le code : bouton sombre (contour, haut plus clair, petit reflet), symbole anticrénelé par
+suréchantillonnage 8 × 8 sur 7 niveaux de la palette, Croix bleue, Carré rose, Triangle vert, Rond rouge ; index 15
+transparent. Seulement des ops `bs` avec les octets dessinés (aucune donnée du jeu) ; chaque cellule et chaque palette
+d'origine est vérifiée par crc32 au moment de générer le paquet. Où : MODE_SEL.FBD (764, 256..304 ; palettes
+848..896, 459 ; la palette du Triangle y est une palette de feu, jamais affichée : remplacée aussi), MAIN_SEL.FBD (564,
+448..496 ; 896..944, 466), ENDING.FBD (484..496, 352 ; 864..912, 462), EDIT.FBD (332 / 336, 160 ; 848 / 864, 460),
+EFCT_BP/FR/HP/SBC/TM.FBD (444, 384 / 400 ; 992 / 976, 469, dans le bloc de palettes de l'en-tête) et EFCT_BP (328 /
+332, 112 ; 928 / 944, 467). Plus la Croix des bulles de la télé (HARD L1+X, MIRROR R1+X, GHOST L1+R1+X ; page 704,256,
+boutons en u 139 / 137 / 135, v 98 / 125 / 151) : palette 800,459 partagée avec les lettres, donc gris de la bulle
+(index 1..5) et Croix bleue dans les entrées 9..11 (l'ancienne Croix cyan, rien d'autre ne s'en sert) et 13..15
+(libres) ; la 1re colonne (contour) est gardée pour n'écrire que des octets entiers. `touches` passe AVANT
+`hardmirror` (ordre de `apply` et de `disc.js`) : l'étiquette H+M recopie la Croix de la bulle HARD, déjà redessinée.
+Vérifié dans l'émulateur : bulles de la télé avec unlock (± hardmirror), cellules et palettes neuves en VRAM à l'écran
+des modes, au choix du rider, dans l'éditeur de planche et en course (Free Style) ; seuls les octets prévus changent
+avec tous les mods (les autres écarts sont l'étiquette H+M) ; JS = Python avec `touches`. Pas touché : « Press X
+Button » de l'écran titre (lettres de la police 8 × 12, palette pleine).
