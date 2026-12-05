@@ -167,7 +167,7 @@ void fx_begin(const u16 *buf, int S) {
     fx_cur = 0;
     if (prof < 0) prof = getenv("FX_PROF") != 0;
     if (prof) pr_t0 = now_ms();
-    if (!(fx_snow || fx_light) || S < 2) return;
+    if (!(fx_snow || fx_light || fx_speed) || S < 2) return;
     tune(); perm_init(); inv_init();
     fx_step = S >= 3 ? 1.5f : 1;
     FxG *g = g_for(buf);
@@ -179,6 +179,10 @@ void fx_begin(const u16 *buf, int S) {
         if (w > 0) { if (h > 512) h = 512; clr_g = g; clr_x = x; clr_y = y; clr_w = w; clr_h = h; gpu_parallel(clear_part); }
     }
     fx_cur = g;
+}
+const FxG *fx_info(const u16 *buf, int S) {
+    const FxG *g = g_for(buf);
+    return g && g->w && g->S == S && !(g == &gh && gpu_interp) ? g : 0;
 }
 void fx_end(void) { fx_cur = 0; if (prof > 0) { pr_draw += now_ms() - pr_t0; pr_nd++; } }
 void fx_clear_rect(const u16 *buf, int S, int x, int y, int w, int h) {
@@ -325,7 +329,7 @@ void fx_tri_begin(FxTri *t, const float z[3], const FxV *v[3], int mat, const s6
             d[i] = sqrt((double)v[i]->vx * v[i]->vx + (double)v[i]->vy * v[i]->vy + (double)v[i]->vz * v[i]->vz);
         }
         double dmn = fmin(d[0], fmin(d[1], d[2])), dmx = fmax(d[0], fmax(d[1], d[2]));
-        if (dmx < dmn * 1.03 && e > dmn * dmn * 0.04) { t->mode = 0; return; }
+        if (dmx < dmn * 1.03 && e > dmn * dmn * 0.04) { t->mode = 3; t->info = FX_SKY; return; }
     }
     if (P_(DBG) == 4 && mat != 1) t->info = FX_3D | FX_SNOW | 0x20;
     if (P_(DBG) == 6 && P->frames >= (u32)P_(DBF) && (z[0] > 12000 || z[1] > 12000 || z[2] > 12000) && v[0]->ok && v[1]->ok && v[2]->ok) {
@@ -634,7 +638,7 @@ static void color_part(int t, int N) {
                 pp.fb[(size_t)j * pp.W + i] = (u32)v * 0x010101u; continue;
             }
             if (!(inf & FX_3D)) {                     /* ciel, fond, interface : moyenne pour la brume */
-                if (fx_light && j > pp.H / 5 && j < pp.H / 2 && !(i & 3) && !(j & 3) && !inf && q == 0) { u32 c = o[i]; sk[0] += c >> 16 & 255; sk[1] += c >> 8 & 255; sk[2] += c & 255; sk[3]++; }
+                if (fx_light && j > pp.H / 5 && j < pp.H / 2 && !(i & 3) && !(j & 3) && (!inf || inf == FX_SKY) && q == 0) { u32 c = o[i]; sk[0] += c >> 16 & 255; sk[1] += c >> 8 & 255; sk[2] += c & 255; sk[3]++; }
                 continue;
             }
             u32 c = o[i];

@@ -113,6 +113,7 @@ extern u32 gte_rtp_known, gte_rtp_total;
 extern int cpu_cyc;
 void gpu_flush(void);                /* dessine le lot en attente dans la mémoire agrandie */
 void gpu_display_rect(int *x, int *y, int *w, int *h, int *is24);
+void gpu_draw_offset(int *x, int *y);   /* décalage du dessin (commande E5) */
 void gpu_vblank(void);
 
 /* CD-ROM */

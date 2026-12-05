@@ -32,6 +32,7 @@
  *   --poke F:ADR:VAL     écrit le mot de 16 bits VAL (hexadécimal) à l'adresse ADR de la RAM à l'image F (essais :
  *                        parcours débloqués…)
  *   --neige / --eclairage   effets en x2..x4 : neige poudreuse, éclairage réaliste (sinon cb2native.ini ; coupés en test)
+ *   --vitesse            effet en x2..x4 : sensation de vitesse (neige au visage, vitesse.c ; sinon cb2native.ini)
  *   --scale N            résolution interne x1..x4 (sinon cb2native.ini ; x1 en test)
  *   --shot F:fichier     capture PNG à l'image F (répétable, mode headless)
  *   --press F-G:BOUTONS  boutons tenus des images F à G (ex. 300-310:START ; noms : CROSS CIRCLE SQUARE TRIANGLE
@@ -51,6 +52,7 @@
 #include "menu.h"
 #include "ciel.h"
 #include "fx.h"
+#include "vitesse.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -151,6 +153,22 @@ static void run_frame(void) {
     }
 }
 
+/* Overlay de course chargé : le 16:9 n'y vaut que là (le menu BOARDER, rider en 3D, n'utilise pas la matrice élargie),
+ * la sensation de vitesse aussi. Overlay reconnu à ses 32 premiers octets en mémoire (0x8005AEA8), lus sur le disque au
+ * premier besoin. */
+enum { OVL_SBC1, OVL_SBC2, OVL_FREE, OVL_BP, OVL_HP, OVL_OMT, OVL_TM, OVL_VS, OVL_COMB, OVL_N };
+static u8 race_sig[OVL_N][32]; static int race_have[OVL_N], race_init;
+static int race_ovl(void) {                   /* overlay de course chargé (OVL_…), -1 si aucun */
+    if (!race_init) {
+        static const char *nm[OVL_N] = { "SBC1.BIN", "SBC2.BIN", "FREE.BIN", "BP.BIN", "HP.BIN", "OMT.BIN", "TM.BIN", "VS.BIN", "COMB.BIN" };
+        race_init = 1;
+        for (int i = 0; i < OVL_N; i++) { u32 l, sz; u8 b[2048]; if (iso_find(nm[i], &l, &sz) && sz >= 32 && cd_read_sector_user(l, b)) { memcpy(race_sig[i], b, 32); race_have[i] = 1; } }
+    }
+    for (int i = 0; i < OVL_N; i++) if (race_have[i] && !memcmp(P->ram + (cb2_ovl & 0x1fffff), race_sig[i], 32)) return i;
+    return -1;
+}
+static int race_now(void) { return race_ovl() >= 0; }
+
 /* ------------------------------------------------------------------ image affichée -> pixels 32 bits */
 #define FB_MAX (2560 * 2304)          /* 640 x 576 en x4 */
 static u32 fb[FB_MAX]; static int fb_w, fb_h;
@@ -168,6 +186,7 @@ static void grab_from(const u16 *buf, int S, int x, int y, int w, int h) {
         else for (int i = 0; i < W; i++) o[i] = c15[row[(X + i) % st] & 0x7fff];
     }
     fx_post(fb, buf, S, X, Y, W, H);                   /* neige poudreuse, éclairage (fx.c) */
+    if (fx_speed && S > 1) { vit_course = race_now(); vit_post(fb, buf, S, X, Y, W, H); }   /* sensation de vitesse (vitesse.c) */
 }
 
 static void grab(void) {
@@ -230,7 +249,7 @@ static void grab_at(double t, double force_alpha) {
         double a = st == 2 ? 1 : force_alpha >= 0 ? force_alpha : (t - shown) / dt;
         int dx, dy;
         if (h > 576) h = 576;
-        if (gpu_interp_render(a, &dx, &dy)) { grab_from(gpu_ivram, gpu_scale, dx, dy, w, h); return; }
+        if (gpu_interp_render(a, &dx, &dy)) { vit_alpha = (float)a; grab_from(gpu_ivram, gpu_scale, dx, dy, w, h); vit_alpha = 1; return; }
     }
     grab();
 }
@@ -256,21 +275,7 @@ static int want_wide(void) { return cfg.aspect == 2 || (cfg.aspect == 0 && remix
 /* Seules les images 3D sont rendues en 16:9 par le jeu (matrice de vue) : les écrans 2D (chargements, vidéos, écran
  * titre, menus) restent en 4:3, montrés avec des bandes noires sur les côtés. Image 3D : le GTE a projeté des sommets
  * depuis moins de 12 VBlank (le jeu dessine une image toutes les 2 ou 3 VBlank). */
-/* Seulement dans les overlays de course : le menu BOARDER (rider en 3D) n'utilise pas la matrice élargie. Overlay
- * reconnu à ses 32 premiers octets en mémoire (0x8005AEA8), lus sur le disque au premier besoin. */
 static u32 w3_seen; static u64 w3_n, w3_last;
-enum { OVL_SBC1, OVL_SBC2, OVL_FREE, OVL_BP, OVL_HP, OVL_OMT, OVL_TM, OVL_VS, OVL_COMB, OVL_N };
-static u8 race_sig[OVL_N][32]; static int race_have[OVL_N], race_init;
-static int race_ovl(void) {                   /* overlay de course chargé (OVL_…), -1 si aucun */
-    if (!race_init) {
-        static const char *nm[OVL_N] = { "SBC1.BIN", "SBC2.BIN", "FREE.BIN", "BP.BIN", "HP.BIN", "OMT.BIN", "TM.BIN", "VS.BIN", "COMB.BIN" };
-        race_init = 1;
-        for (int i = 0; i < OVL_N; i++) { u32 l, sz; u8 b[2048]; if (iso_find(nm[i], &l, &sz) && sz >= 32 && cd_read_sector_user(l, b)) { memcpy(race_sig[i], b, 32); race_have[i] = 1; } }
-    }
-    for (int i = 0; i < OVL_N; i++) if (race_have[i] && !memcmp(P->ram + (cb2_ovl & 0x1fffff), race_sig[i], 32)) return i;
-    return -1;
-}
-static int race_now(void) { return race_ovl() >= 0; }
 static int w3_race;
 static void scene_tick(void) { w3_n++; if (gte_rtp_total != w3_seen) { w3_seen = gte_rtp_total; w3_last = w3_n; } if (want_wide()) w3_race = race_now(); }
 static int scene_wide(void) { return want_wide() && w3_race && w3_n - w3_last < 12; }
@@ -541,9 +546,11 @@ static void draw_menu(HDC dc, int cw, int ch) {
     }
     MenuLine L[16]; int n = menu_lines(L);
     y = py + lh * 3 + lh / 3;
-    for (int i = 0; i < n; i++, y += lh) {
+    int fh = lh * 3 / 5, step = lh, room = py + ph - lh / 3 - fh * 2 - fh / 2 - lh / 4 - y;   /* place avant l'aide du bas */
+    if (n > 0 && room / n < step) step = room / n;   /* lignes resserrées quand l'onglet en a beaucoup */
+    for (int i = 0; i < n; i++, y += step) {
         int sel = i == menu_cursor;
-        if (sel) { RECT r = { px + lh / 2, y - 2, px + pw - lh / 2, y + lh - 4 }; HBRUSH b = CreateSolidBrush(RGB(50, 56, 90)); FillRect(dc, &r, b); DeleteObject(b); }
+        if (sel) { RECT r = { px + lh / 2, y - 2, px + pw - lh / 2, y + step - 4 }; HBRUSH b = CreateSolidBrush(RGB(50, 56, 90)); FillRect(dc, &r, b); DeleteObject(b); }
         SetTextColor(dc, sel ? RGB(255, 255, 255) : RGB(200, 205, 220));
         txt(dc, px + lh, y, L[i].label);
         int on = !strcmp(L[i].value, "ON");
@@ -555,7 +562,6 @@ static void draw_menu(HDC dc, int cw, int ch) {
                    : menu_tab == 8 ? "F5 (R3 + LB) : sauvegarde rapide    Maj+F5, F9 (R3 + RB) : la recharger    (carte mémoire non comprise)"
                                   : "F2 (stick droit) : graphismes d'origine / nouveaux    Alt+Entrée, F11 : plein écran    Tab : accéléré";
     const char *h2 = "Haut/Bas : choisir    Gauche/Droite, Entrée (A) : changer    Q/E (LB/RB) : onglet    Échap, F1 (L3+R3) : fermer";
-    int fh = lh * 3 / 5;
     txt(dc, px + lh, py + ph - lh / 3 - fh * 2 - fh / 2, h1);
     txt(dc, px + lh, py + ph - lh / 3 - fh, h2);
 }
@@ -634,6 +640,7 @@ static void win_poll(void) {                  /* messages, manette, réglages du
     gpu_subpixel = cfg.subpix && !classic; gpu_perspective = cfg.persp && !classic; gpu_interp = cfg.interp;
     gpu_hdtex = cfg.hdtex && !classic; gpu_hd2d = cfg.hd2d && !classic; ciel_on = ciel_cfg && !classic;
     fx_snow = cfg.snow && !classic; fx_light = cfg.light && !classic;
+    fx_speed = cfg.speed && !classic; vit_gte_on = fx_speed && gpu_scale > 1;
     if (want_wide() != win_wide) apply_window();   /* option 16:9 changée (menu ou écran REMIX du jeu) : la fenêtre suit */
     /* images fluides : l'émulation garde sa cadence (50 VBlank par seconde), l'affichage suit l'écran
      * (60 Hz ou plus) et redessine la dernière image du jeu à l'instant voulu, sommets interpolés */
@@ -947,6 +954,7 @@ int main(int argc, char **argv) {
         }
         else if (!strcmp(argv[i], "--neige")) fx_on |= 1;
         else if (!strcmp(argv[i], "--eclairage")) fx_on |= 2;
+        else if (!strcmp(argv[i], "--vitesse")) fx_on |= 4;
         else if (!strcmp(argv[i], "--interp")) interp_opt = 1;
         else if (!strcmp(argv[i], "--vbench") && i + 1 < argc) vbench = atoi(argv[++i]);     /* test : VBlank par seconde à partir de l'image F */
         else if (!strcmp(argv[i], "--ibench") && i + 1 < argc) { interp_opt = gpu_interp_display = 1; ibench = atoi(argv[++i]); if (ibench < 1) ibench = 1; }     /* test : 2 images interpolées par VBlank */
@@ -1069,8 +1077,10 @@ int main(int argc, char **argv) {
     gpu_hdtex = cfg.hdtex;
     if (nohd2d) cfg.hd2d = 0;
     gpu_hd2d = cfg.hd2d;
-    if (headless >= 0) { cfg.snow = fx_on & 1; cfg.light = fx_on >> 1 & 1; }
+    if (headless >= 0) { cfg.snow = fx_on & 1; cfg.light = fx_on >> 1 & 1; cfg.speed = fx_on >> 2 & 1; }
+    else if (fx_on & 4) cfg.speed = 1;
     fx_snow = cfg.snow; fx_light = cfg.light;
+    fx_speed = cfg.speed; vit_gte_on = fx_speed && gpu_scale > 1;
     if (headless >= 0) cfg.interp = interp_opt;
     if (ciel_sync < 0) ciel_cfg = 0;          /* --no-ciel */
     ciel_on = ciel_cfg; ciel_sync = headless >= 0;

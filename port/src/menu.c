@@ -9,7 +9,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-Settings cfg = { 0, 0, 0, 10, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0 };
+Settings cfg = { 0, 0, 0, 10, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0, 0, 0, 0 };
 int menu_open, menu_tab, menu_cursor, menu_action;
 char cfg_music_path[700];
 static int remix;
@@ -102,6 +102,7 @@ int menu_lines(MenuLine *out) {
         snprintf(out[n].label, 64, "Éclairage réaliste (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.light ? "oui (occlusion, brume)" : "non");
         snprintf(out[n].label, 64, "Images par seconde"); snprintf(out[n++].value, 40, "%s", cfg.interp ? "fluides (interpolées)" : "d'origine (25 en course)");
         snprintf(out[n].label, 64, "Taille de la fenêtre"); snprintf(out[n++].value, 40, "%s", SCALE[cfg.scale]);
+        snprintf(out[n].label, 64, "Sensation de vitesse (x2 à x4)"); snprintf(out[n++].value, 40, "%s", cfg.speed ? "oui (neige au visage)" : "non");
     } else if (menu_tab == NREMIX + 1) {
         snprintf(out[n].label, 64, "Volume"); snprintf(out[n++].value, 40, "%d %%", cfg.volume * 10);
         if (cb2_version != CB2_AUTRE) { snprintf(out[n].label, 64, "Musiques"); snprintf(out[n++].value, 40, "%s", version_music_label()); }
@@ -142,6 +143,7 @@ int menu_input(int k) {           /* renvoie 1 si un réglage d'affichage a chan
             case 10: cfg.light ^= 1; break;
             case 11: cfg.interp ^= 1; break;
             case 12: cfg.scale = (cfg.scale + 4 + d) % 4; break;
+            case 13: cfg.speed ^= 1; break;
             }
             changed = 1;
         } else if (menu_tab == NREMIX + 1) {
@@ -183,6 +185,7 @@ void settings_load(const char *dir) {
         else if (!strcmp(k, "musiques_autre_version")) cfg.music = !!v;
         else if (!strcmp(k, "neige_poudreuse")) cfg.snow = !!v;
         else if (!strcmp(k, "eclairage_realiste")) cfg.light = !!v;
+        else if (!strcmp(k, "sensation_vitesse")) cfg.speed = !!v;
         else if (!strcmp(k, "resolution")) cfg.res = v >= 1 && v <= 4 ? v - 1 : 1;
         else if (!strcmp(k, "passer_intro")) cfg.skip_intro = !!v;
         else if (!strcmp(k, "jauge_figures")) cfg.jauge = !!v;
@@ -197,6 +200,7 @@ void settings_save(void) {
     fprintf(f, "musiques_autre_version=%d\nmusiques_de=%s\n", cfg.music, cfg_music_path);
     fprintf(f, "fonds_realistes=%d\n", ciel_cfg);
     fprintf(f, "neige_poudreuse=%d\neclairage_realiste=%d\n", cfg.snow, cfg.light);
+    fprintf(f, "sensation_vitesse=%d\n", cfg.speed);
     regions_ini_save(f);
     fclose(f);
 }
