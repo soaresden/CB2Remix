@@ -19,7 +19,7 @@ mods = os.path.join(ROOT, 'remix', 'cb2remix_mods.json.gz')
 b64m = base64.b64encode(open(mods, 'rb').read()).decode()
 page = tpl.replace('__MODULAR__', msrc).replace('__MODS__', b64m).replace('__DISC__', disc).replace('__DELTA_US__', b64us).replace('__DELTA__', b64).replace('__VER__', ver)
 os.makedirs(os.path.dirname(out), exist_ok=True)
-open(out, 'w', encoding='utf8').write(page)
+open(out, 'w', encoding='utf8', newline='\n').write(page)   # LF even on Windows (Batocera is Linux; shebang)
 print(out, len(page), 'octets')
 # v86: the same patcher for PC (Windows, Linux, Mac): CB2_Remix_Patcher.py + LANCER.bat (Windows) in a zip
 import zipfile

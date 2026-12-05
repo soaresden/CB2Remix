@@ -7,7 +7,7 @@ global.window = {}; require(SITE + '/patches.js');
   const read = async (a, b) => { const buf = Buffer.alloc(b - a); fs.readSync(fd, buf, 0, b - a, a); return new Uint8Array(buf); };
   const d = await Disc.open(read, size, 'pal.chd');
   const pkg = JSON.parse(zlib.gunzipSync(Buffer.from(window.REMIX_MODS.pkg, 'base64')).toString());
-  for (const feats of [['unlock','special','hardmirror','riders','outfits','max','air','ramming','bam','progress','skipq','crew','rear','news','hplive','options','radar','speedo','camview','sign'], ['crew','rear','news','hplive','options','radar','speedo','camview','sign'], ['unlock','special','hardmirror','riders','outfits','max','air','ramming','bam','progress','skipq']]) {
+  for (const feats of [['unlock','special','hardmirror','riders','outfits','max','air','ramming','bam','progress','skipq','crew','rear','news','hplive','options','radar','speedo','camview','ridersel','boardlist','sign'], ['crew','rear','news','hplive','options','radar','speedo','camview','ridersel','boardlist','sign'], ['unlock','special','hardmirror','riders','outfits','max','air','ramming','bam','progress','skipq']]) {
     const r = await d.applyMods(pkg, feats);
 
     const h = require('crypto').createHash('md5'); const keys = Object.keys(r).map(Number).sort((a, b) => a - b);

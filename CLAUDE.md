@@ -12,7 +12,7 @@ Un seul dépôt GitHub, `soaresden/Cb2Remix` (ex-`cb2-decomp` ; l'ancien dépôt
 
 Site (GitHub Pages, `.github/workflows/pages.yml`, à chaque push de `site/**` sur l'une des deux branches) :
 https://soaresden.github.io/Cb2Remix/ = `site/` de `main` ; https://soaresden.github.io/Cb2Remix/remix/ = `site/remix/`
-de `remix` (le patcheur). Version du Remix : `remix/VERSION` (87) sur `remix`. Historique détaillé, version par
+de `remix` (le patcheur). Version du Remix : `remix/VERSION` (88) sur `remix`. Historique détaillé, version par
 version : **`docs/modular.md`** (branche `remix` ; à lire avant de toucher un mod ; ajouter une entrée « vNN : »).
 
 ## Règles du propriétaire (toujours en vigueur)
@@ -94,8 +94,11 @@ g_rider 0x80057408, veste 0x8005740C (J2 : 0x80057412 / 0x80057416), mode 0x8005
 chargement CD func_80013BD0. Curseur de l'écran des modes 0x80070B2C. Alias Jicchi/Nick/Kelly : crew.ALIASV
 0x8001FBC4, ALIAS2 0x8001FC98. Voir les modules pour le reste.
 
-## État au 4 décembre 2026 (v87)
+## État au 5 décembre 2026 (v88)
 
+- v88 : choix du rider rapide (`remix/ridersel.py` : plus de glissement ni de présentation, barres pleines, Haut / Bas
+  change de rangée avec crew) et planches en liste 2D à la place du carrousel et de DESIGN (`remix/boardlist.py`, sans
+  ligne MAX).
 - v87 : vues de caméra BASSE et LOINTAINE dans le cycle de Triangle (`remix/camview.py`, vue gardée à 0x8002E860).
 - v86 : compteur de vitesse dans toutes les épreuves, km/h ou mph (`remix/speedo.py`, bits 14 et 13 de 0x80057440,
   lignes 33 et 34 de l'écran REMIX). Portage : bandes noires en 16:9 hors des courses (menus, chargements, vidéos),

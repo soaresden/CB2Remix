@@ -853,3 +853,26 @@ reste d'une course à l'autre. Mots des boutons : SBC1 0x8008E9E4, SBC2 0x800913
 HP 0x80099838, OMT 0x80099D34, TM 0x8009B91C (0x10 = Triangle partout). Vérifié : cycle complet en RAM dans BP, FREE,
 HP, OMT, et au Half-pipe depuis le disque patché avec tous les mods ; le jeu d'origine refuse lui aussi Triangle au
 compte à rebours, en l'air et au Big Air de la Compétition. JS = Python avec `camview`.
+
+v88 : **choix du rider rapide** et **planches en liste 2D** (deux nouveaux mods, bits 21 et 22 du code de
+configuration ; cochés par défaut comme les autres, après `camview` dans l'ordre d'application).
+- `ridersel` (`remix/ridersel.py`) : écran BOARDER (MAIN_SEL, sel_drawBoarderStats 0x80061020) sans glissement (le
+  rider change dès la 1re image : 0x80061540 `li v0, 4` → 1, 0x800615C0 `li v1, 10` → 1, 0x80061558 `sw zero`), barres
+  de stats pleines en une image (+ 0x400 au lieu de + 8 en 0x800612DC, 0x80061494, 0x800618EC), plus de présentation
+  (appels de func_80064300 en 0x80061700 et 0x8006231C → nop ; sa place, jusqu'à 0x800643D4 où crew change un mot,
+  reçoit le code). Haut / Bas (avec crew) : la lecture des appuis 0x80061628 devient `jal rpad`, qui injecte Gauche /
+  Droite jusqu'à 5 cases (même colonne, autre rangée de la grille 2 x 5), en sautant les riders verrouillés ; état
+  dans sp + 0x44 du cadre (0x5250 << 16 | ...), remis à 0 à la fin.
+- `boardlist` (`remix/boardlist.py`) : écran BOARD (func_8006A998) : 0x8006AB74 `jal func_8006B2D0` (carrousel) →
+  `jal blist`, 0x8006AB88 `jal func_8006CED4` (DESIGN) → `addiu v0, zero, 1`. Une liste verticale (motif à plat en
+  POLY_FT4 depuis l'image déjà en VRAM + nom du style et du type) : Haut / Bas la planche, Gauche / Droite le motif,
+  X valide, Triangle / Rond annulent. Planches SPECIAL selon le bit du style de 0x80057442 ou le mot du mod special
+  (0x3405FFFF en 0x8006C5C8, lu en mémoire pour suivre l'écran REMIX), planche perso (modes 2, 5, 7, 8), mode 7 limité
+  au style de la planche, 2 joueurs. Code dans les deux fonctions mortes, entre les mots que changent max et special.
+  Limite : pas de ligne MAX (le drapeau du mod max est dans son code, pas à une adresse fixe).
+Paquet : reconstruit sous Windows, seules les ops de `ridersel` et `boardlist` (et la liste des mods) en sont reprises ;
+le reste est le paquet v87 à l'identique (crew, max, sign, sign_r redonnent quelques pixels d'écart sous Windows,
+options identique). JS = Python avec les deux mods (tous les mods, chacun seul, ensemble, avec crew + max + special
++ options). Vérifié dans l'émulateur avec la configuration par défaut du site : rider changé tout de suite, retour au
+menu sans présentation, liste des planches (motif changé, SPECIAL choisie : planche 3, motif 18), course Free Style
+lancée. `batocera/mkpygame.py` écrit maintenant le `.pygame` en fins de ligne LF même sous Windows.

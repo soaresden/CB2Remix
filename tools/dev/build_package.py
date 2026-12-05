@@ -45,6 +45,8 @@ for op in pkg['ops']['outfits']:
 import radar; pkg['ops']['radar'] = radar.ops(O, crew.ALIASV, crew.BASEV, crew.MODESV, crew.FBD, crew.ICON_X, crew.ICON_Y, crew.ICON_CLUT_X, crew.ICON_CLUT_Y, [crew.face_op(), crew.icons_op()]); print('radar', len(pkg['ops']['radar']))
 import speedo; pkg['ops']['speedo'] = speedo.ops(O); print('speedo', len(pkg['ops']['speedo']))
 import camview; pkg['ops']['camview'] = camview.ops(O); print('camview', len(pkg['ops']['camview']))
+import ridersel; pkg['ops']['ridersel'] = ridersel.ops(O); print('ridersel', len(pkg['ops']['ridersel']))
+import boardlist; pkg['ops']['boardlist'] = boardlist.ops(O); print('boardlist', len(pkg['ops']['boardlist']))
 import options; pkg['ops']['options'] = options.ops(O, pkg); print('options', len(pkg['ops']['options']))
 import titlesign; pkg['ops']['sign'], pkg['ops']['sign_r'] = titlesign.ops(O, pkg); print('sign', len(pkg['ops']['sign']), len(pkg['ops']['sign_r']))
 pkg['features'] = [{'id': f, 'fr': a, 'en': b, 'dfr': cc, 'den': d} for f, a, b, cc, d in modular.FEATURES]
