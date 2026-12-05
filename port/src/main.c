@@ -45,12 +45,16 @@
  *   --passer-intro       démarrage à l'écran titre (sans avertissement, présentation ni film d'ouverture)
  *   --jauge              jauge de charge des figures ; --trace-jauge : état du saut et charges du rider à chaque image
  *   --ecran F:fichier    capture de ce que montre la fenêtre (960 x 720 : jauge, bandeau) à l'image F
+ *   --16-9               format 16:9 forcé (comme le menu AFFICHAGE) ; --no-large : écrans 2D en 4:3 à bandes noires
+ *                        (sinon recomposés à la largeur de l'écran, large.c) ; --ecart N : éléments 0 en place,
+ *                        1 collés aux bords suivis (défaut), 2 écartés proportionnellement
  */
 #include <setjmp.h>
 #include "psx.h"
 #include "menu.h"
 #include "ciel.h"
 #include "fx.h"
+#include "large.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -154,6 +158,13 @@ static void run_frame(void) {
 /* ------------------------------------------------------------------ image affichée -> pixels 32 bits */
 #define FB_MAX (2560 * 2304)          /* 640 x 576 en x4 */
 static u32 fb[FB_MAX]; static int fb_w, fb_h;
+static int fb_wide;                   /* fb est un écran 2D recomposé en 16:9 (large.c) */
+static int classic;                   /* graphismes d'origine (F2) */
+#ifdef _WIN32
+static int want_wide(void), scene_wide(void);
+/* écran 2D à recomposer en 16:9 : format 16:9 voulu, nouveaux graphismes, et pas une image 3D de course */
+static int large_want(void) { return large_on && !classic && want_wide() && !scene_wide(); }
+#endif
 
 /* image 15 bits d'une mémoire vidéo à l'échelle S (coin x, y et taille w, h en pixels d'origine) */
 static u32 c15[32768];                /* couleur 15 bits -> 32 bits */
@@ -175,6 +186,10 @@ static void grab(void) {
     if (w <= 0) { fb_w = 320; fb_h = 240; memset(fb, 0, sizeof(u32) * fb_w * fb_h); return; }
     if (h > 576) h = 576;
     gpu_flush();
+#ifdef _WIN32
+    if (large_want() && large_grab(fb, &fb_w, &fb_h, FB_MAX)) { fb_wide = 1; return; }   /* écran 2D recomposé en 16:9 */
+#endif
+    fb_wide = 0; large_invalidate();
     if (gpu_hvram && !is24) { grab_from(gpu_hvram, gpu_scale, x, y, w, h); return; }   /* image agrandie (les films en 24 bits restent à la taille d'origine) */
     fb_w = w; fb_h = h;
     for (int j = 0; j < h; j++) {
@@ -225,12 +240,15 @@ static void save_png_buf(const char *path, const u32 *img, int w, int h) {
 static void grab_at(double t, double force_alpha) {
     int x, y, w, h, is24; gpu_display_rect(&x, &y, &w, &h, &is24);
     u32 shown, dt;
+#ifdef _WIN32
+    if (w > 0 && !is24 && large_want()) { gpu_flush(); if (large_grab(fb, &fb_w, &fb_h, FB_MAX)) { fb_wide = 1; return; } }   /* écran 2D recomposé en 16:9 (image fixe : rien à interpoler) */
+#endif
     int st = w > 0 && !is24 ? gpu_interp_info(&shown, &dt) : 0;
     if (st) {
         double a = st == 2 ? 1 : force_alpha >= 0 ? force_alpha : (t - shown) / dt;
         int dx, dy;
         if (h > 576) h = 576;
-        if (gpu_interp_render(a, &dx, &dy)) { grab_from(gpu_ivram, gpu_scale, dx, dy, w, h); return; }
+        if (gpu_interp_render(a, &dx, &dy)) { fb_wide = 0; large_invalidate(); grab_from(gpu_ivram, gpu_scale, dx, dy, w, h); return; }
     }
     grab();
 }
@@ -436,7 +454,6 @@ static int txt_w(HDC dc, const char *u8) {
 
 /* F2 (manette : clic du stick droit seul) : graphismes d'origine <-> nouveaux, à la volée, comme les remasters.
  * D'origine : rendu x1, sommets et placage de la console, textes d'origine ; la cadence et le format ne changent pas. */
-static int classic;
 /* bandeau en haut à gauche pendant 2 secondes : F2, sauvegarde rapide */
 static char notice_txt[200]; static DWORD notice_t, notice_ms = 2000;
 static void notice(const char *t) { snprintf(notice_txt, sizeof notice_txt, "%s", t); notice_t = GetTickCount(); notice_ms = 2000; }
@@ -572,7 +589,7 @@ static void render(HDC dc, int cw, int ch) {
     }
     PatBlt(bdc, 0, 0, cw, ch, BLACKNESS);
     /* format : 4:3, ou 16:9 (le Remix rend alors une image 16:9 compressée en largeur) */
-    int wide = scene_wide();
+    int wide = fb_wide || scene_wide();          /* course en 16:9, ou écran 2D recomposé (large.c) */
     int an = wide ? 16 : 4, ad = wide ? 9 : 3;
     int dw = cw, dh = cw * ad / an; if (dh > ch) { dh = ch; dw = ch * an / ad; }
     int dx = (cw - dw) / 2, dy = (ch - dh) / 2;
@@ -631,7 +648,9 @@ static void win_poll(void) {                  /* messages, manette, réglages du
     pad_buttons = menu_open ? 0 : (key_buttons | xb | wt_pad);
     int res = classic ? 1 : cfg.res + 1;
     if (gpu_scale != res) { gpu_set_scale(res); grab(); }   /* changé dans le menu ou par F2 */
-    gpu_subpixel = cfg.subpix && !classic; gpu_perspective = cfg.persp && !classic; gpu_interp = cfg.interp;
+    gpu_subpixel = cfg.subpix && !classic; gpu_perspective = cfg.persp && !classic;
+    /* images enregistrées : pour les images fluides, et pour recomposer les écrans 2D en 16:9 (hors course) */
+    gpu_interp = cfg.interp || (large_on && !classic && want_wide() && !w3_race);
     gpu_hdtex = cfg.hdtex && !classic; gpu_hd2d = cfg.hd2d && !classic; ciel_on = ciel_cfg && !classic;
     fx_snow = cfg.snow && !classic; fx_light = cfg.light && !classic;
     if (want_wide() != win_wide) apply_window();   /* option 16:9 changée (menu ou écran REMIX du jeu) : la fenêtre suit */
@@ -851,6 +870,9 @@ static void hl_vblank(void) {
     if (f > headless) return;
     { s16 tmp[4096 * 2]; int n = spu_out_pull(tmp, 4096); if (hl_wf && n) { fwrite(tmp, 4, (size_t)n, hl_wf); hl_wav_n += (u32)n; } }
     for (int i = 0; i < npoke; i++) if (pokes[i].f == f) *(u16 *)(P->ram + (pokes[i].a & 0x1ffffe)) = (u16)pokes[i].v;
+#ifdef _WIN32
+    if (cfg.aspect == 2) scene_tick();                        /* --16-9 : course (image 3D) ou écran 2D */
+#endif
     for (int i = 0; i < nshots; i++) if (shots[i].frame == f) { grab(); save_png(shots[i].path); }
     etat_pending_tick(st_save_f >= 0 && !st_saved && f >= st_save_f);
 #ifdef _WIN32
@@ -906,7 +928,7 @@ int main(int argc, char **argv) {
     P = &machine;
     const char *collectf = 0, *gendir = 0, *proff = 0, *coverf = 0;
     const char *bios = 0, *cue = 0, *cardf = 0, *mshot = 0; int mtab = 0, scale_opt = 0, fx_on = 0, nosub = 0, nopersp = 0, interp_opt = 0, nohd = 0, nohd2d = 0;
-    int skip_opt = 0, jauge_opt = 0; (void)jauge_opt;
+    int skip_opt = 0, jauge_opt = 0, wide_opt = 0; (void)jauge_opt;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--bios") && i + 1 < argc) bios = argv[++i];
         else if (!strcmp(argv[i], "--logo")) fastboot = 0;
@@ -920,6 +942,9 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--savestate") && i + 1 < argc) { char *s = argv[++i], *c = strchr(s, ':'); if (c) { st_save_f = atoi(s); snprintf(st_save_path, sizeof st_save_path, "%s", c + 1); } }
         else if (!strcmp(argv[i], "--loadstate") && i + 1 < argc) st_load_path = argv[++i];
         else if (!strcmp(argv[i], "--passer-intro")) skip_opt = 1;
+        else if (!strcmp(argv[i], "--16-9")) wide_opt = 1;
+        else if (!strcmp(argv[i], "--no-large")) large_on = 0;
+        else if (!strcmp(argv[i], "--ecart") && i + 1 < argc) large_ecart = atoi(argv[++i]);
 #ifdef _WIN32
         else if (!strcmp(argv[i], "--jauge")) jauge_opt = 1;
         else if (!strcmp(argv[i], "--trace-jauge")) jg_trace = 1;
@@ -1076,6 +1101,8 @@ int main(int argc, char **argv) {
     ciel_on = ciel_cfg; ciel_sync = headless >= 0;
     gpu_interp = cfg.interp;
     if (skip_opt) cfg.skip_intro = 1;
+    if (wide_opt) cfg.aspect = 2;
+    if (headless >= 0 && large_on && cfg.aspect == 2) gpu_interp = 1;   /* images enregistrées : nécessaires à la recomposition */
     skip_intro = cfg.skip_intro && cb2_version == CB2_EUROPE;   /* lu au lancement ; adresses européennes seulement */
     intro_ff = skip_intro && headless < 0;
 #ifdef _WIN32

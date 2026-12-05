@@ -94,8 +94,16 @@ La « machine » PS1 en C, et le code du jeu recompilé en C par-dessus.
   interne, taille de fenêtre, fonds des courses réalistes ou d'origine, neige poudreuse, éclairage réaliste), le volume,
   l'onglet CONFORT (passer l'intro, jauge de charge des figures, sauvegarde rapide) et l'onglet VERSIONS (contenus de
   l'autre version, plus bas). Réglages gardés dans `cb2native.ini`. La fenêtre prend le format de
-  l'image (16:9 : même hauteur, plus large) ; en 16:9, seules les courses (3D calculée en 16:9 par le jeu) prennent toute
-  la largeur : chargements, vidéos, écran titre et menus restent en 4:3, avec des bandes noires sur les côtés ;
+  l'image (16:9 : même hauteur, plus large) ; en 16:9, les courses (3D calculée en 16:9 par le jeu) prennent toute la
+  largeur, et les **écrans 2D sont recomposés à la largeur de l'écran** (`src/large.c` ; case « Écrans 2D en 16:9 »
+  de l'onglet AFFICHAGE, `ecrans_2d_16_9=` dans l'ini, `--no-large` ; pas en graphismes d'origine, F2) : la dernière
+  image du jeu est reprise sous forme de primitives et redessinée plus large, le fond est prolongé (un mur en carreaux
+  est répété dans sa grille, un aplat ou un dégradé sans texture est étendu, une image — sol de neige, porte, photo de
+  l'écran titre américain — est continuée d'après ses bords : couleur et grain de chaque ligne, lissés entre lignes
+  voisines, jamais étirée ni en miroir) ; les éléments posés dessus restent où ils sont (un groupe collé à un bord suit
+  le nouveau bord). Les vidéos et les images 24 bits posées telles quelles (écrans « Now Loading ») restent en 4:3 avec
+  des bandes noires. Le jeu ne voit rien de tout cela et rien du jeu n'est stocké : le contenu vient de la mémoire
+  vidéo du joueur au moment de l'image ;
 - **sauvegarde rapide** (F5 ; la recharger : Maj+F5 ou F9 ; manette : stick droit enfoncé + LB / + RB ; ou l'onglet
   CONFORT du menu) : l'état complet de la machine émulée (processeur, GTE, RAM, scratchpad, interruptions, DMA,
   timers, mémoire vidéo et GPU, SPU et sa mémoire, lecteur CD avec l'audio XA en cours, MDEC, échange avec la manette)

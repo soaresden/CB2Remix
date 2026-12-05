@@ -83,14 +83,7 @@ u32 gpu_stat(void) {
     return s;
 }
 
-/* ------------------------------------------------------------------ état de dessin d'une primitive
- * Copié avec chaque primitive : la mémoire agrandie est dessinée plus tard (par lots, sur plusieurs cœurs). */
-typedef struct {
-    int pg_x, pg_y, pg_depth, clut_x, clut_y;
-    int twmx, twox, twmy, twoy;       /* fenêtre de texture : u = (u & ~twm) | two */
-    int semi_mode, set_mask, check_mask;
-    int cx1, cy1, cx2, cy2;           /* zone de dessin (coordonnées d'origine, incluses) */
-} RState;
+#include "gpu_prim.h"
 
 static int pg_x, pg_y, pg_depth, clut_x, clut_y;   /* page et palette de la primitive en cours */
 
@@ -160,22 +153,8 @@ static inline int shade(const RState *s, int dx, int dy, int r, int g, int b, in
 }
 
 /* ------------------------------------------------------------------ primitives (triangles et rectangles) */
-#define FP 256                        /* sommets des polygones en 1/256 de pixel */
-typedef struct { int x, y, r, g, b, u, v; int fx, fy; float z; u32 id; FxV fe; } Vtx;   /* x, y entiers ; fx, fy en 1/FP ; z profondeur (0 : inconnue) ; id : identité du sommet (0 : aucune) ; fe : pour les effets (fx.c) */
 int gpu_subpixel = 1, gpu_perspective = 1;
 u32 gpu_flips;                    /* changements de l'image affichée (images réellement dessinées par le jeu) */
-typedef struct {
-    int kind;                         /* 0 triangle, 1 rectangle, 2 remplissage */
-    RState st;
-    Vtx v[3]; int bias[3];            /* triangle : sens direct, règle haut-gauche */
-    int gouraud, textured, raw, semi, dth, persp;   /* persp : textures corrigées en perspective */
-    int minx, miny, maxx, maxy;
-    int w, h, flipx, flipy, col;      /* rectangle : v[0] = coin, couleur, UV ; remplissage : col */
-    int hd, htu0, htv0, hntu, hntv;   /* textures HD : hd_ptr[hd - 1 ...] = tuiles agrandies (0 : aucune) */
-    const u16 *rep; int ru0, rv0, rw, rh;   /* élément redessiné (textes) : image HF fois plus fine de l'élément */
-    int ciel;                         /* panorama du ciel redessiné (ciel.c) */
-    int mat;                          /* matière pour les effets (fx.c) : 1 neige */
-} Prim;
 
 /* ------------------------------------------------------------------ textures HD (contours « vectorisés »)
  * Dans la mémoire agrandie (x2 à x4), les textures sont lues dans une version HF fois plus fine, calculée ici depuis
@@ -880,15 +859,35 @@ int gpu_interp_render(double alpha, int *dx, int *dy) {
     return 1;
 }
 
+/* ---- recomposition 16:9 des écrans 2D (large.c) : la dernière image enregistrée telle quelle (pas de glissement), et
+ * le rendu d'une liste de primitives (déjà déplacées par large.c) dans un tampon à part, avec la mémoire vidéo du
+ * moment de l'image. L'image doit être entière (pas de transfert dans la zone de dessin pendant l'image). */
+int gpu_last_rec(const Prim **p, int *n, const u16 **vr, int *dx, int *dy) {
+    if (!gpu_interp || r_last < 0) return 0;
+    Rec *L = &recs[r_last];
+    if (!L->ok || !L->n || !L->vr) return 0;
+    *p = L->p; *n = L->n; *vr = L->vr; *dx = L->dx; *dy = L->dy;
+    return 1;
+}
+void gpu_render_into(Prim *list, int n, u16 *buf, const u16 *vr) {
+    threads_start();
+    tex_src = vr;
+    render_list(list, n, buf);
+    tex_src = vram_buf;
+}
+int gpu_tri_setup(Prim *p) { return tri_setup(p); }
+
 /* outil : liste des éléments 2D texturés de la dernière image (--dump-2d F:fichier) */
 typedef struct { int x, y, w, h, px, py, dp, cx, cy, u0, v0, u1, v1, kind, semi, raw, r, g, b; } D2;
 static D2 d2[2][4096]; static int d2n[2], d2c; int gpu_d2on;
 static void d2_add(const Prim *p) {
-    if (!p->textured || p->kind > 1 || d2n[d2c] >= 4096) return;
+    if (d2n[d2c] >= 4096) return;
     if (p->kind == 0 && (p->v[0].z > 0 || p->v[1].z > 0 || p->v[2].z > 0)) return;
     D2 *e = &d2[d2c][d2n[d2c]++]; const RState *s = &p->st;
     e->px = s->pg_x; e->py = s->pg_y; e->dp = s->pg_depth; e->cx = s->clut_x; e->cy = s->clut_y; e->kind = p->kind; e->semi = p->semi; e->raw = p->raw;
     e->r = p->v[0].r; e->g = p->v[0].g; e->b = p->v[0].b;
+    if (p->kind == 2) { e->px = -2; e->dp = 3; e->x = p->v[0].x; e->y = p->v[0].y; e->w = p->w; e->h = p->h; e->u0 = e->v0 = e->u1 = e->v1 = 0; e->r = p->col; return; }
+    if (!p->textured) { e->px = -1; e->dp = 3; }   /* sans texture : notée aussi (inventaire des écrans), jamais reconnue par hd2d.py */
     if (p->kind == 1) { e->x = p->v[0].x; e->y = p->v[0].y; e->w = p->w; e->h = p->h; e->u0 = p->v[0].u; e->v0 = p->v[0].v; e->u1 = p->v[0].u + (p->flipx ? -1 : 1) * (p->w - 1); e->v1 = p->v[0].v + (p->flipy ? -1 : 1) * (p->h - 1); }
     else { e->x = p->minx; e->y = p->miny; e->w = p->maxx - p->minx; e->h = p->maxy - p->miny;
         e->u0 = e->u1 = p->v[0].u; e->v0 = e->v1 = p->v[0].v;
