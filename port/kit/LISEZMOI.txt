@@ -25,6 +25,17 @@ LE REMIX
   https://soaresden.github.io/Cb2Remix/remix/
   Puis mets le disque obtenu dans ce dossier.
 
+TENUES ET PLANCHES PERSO
+  À côté du jeu, deux dossiers lus au lancement (le menu F1, onglet PERSO, montre ce qui a été chargé ; les erreurs
+  sont dans le journal cb2native.log) :
+  - customcostumes : tenues .cb2skin.json du Prêt-à-porter du site du Remix (« Enregistrer la tenue »). Chacune
+    peut être activée ou coupée dans l'onglet PERSO (effet à la scène suivante). Ton disque n'est jamais modifié.
+  - customboards : planches PNG 128 x 64 (« Exporter PNG » de l'éditeur de planches du site ; morceaux de texte
+    facultatifs cb2name, cb2style = Free Style / All-Around / Alpine, cb2type = Type-1..3), cartes mémoire écrites
+    par le site (.srm, .mcd) ou sauvegardes brutes de 16 Ko. Choisis-en une dans l'onglet PERSO : le jeu la voit
+    comme la planche « Original » de la carte mémoire. Dans le jeu : OPTIONS > BOARD EDIT, puis l'outil Load de
+    l'éditeur. Ton fichier de carte mémoire n'est pas modifié.
+
 TOUCHES
   Clavier : flèches, X = croix, C = rond, S = carré, D = triangle, Entrée = START, Retour arrière = SELECT,
             Q/E = L1/R1, A/Z = L2/R2.
@@ -61,6 +72,16 @@ PLAY
 THE REMIX
   Build your remixed disc in your browser from your own disc: https://soaresden.github.io/Cb2Remix/remix/
   then put it in this folder.
+
+CUSTOM OUTFITS AND BOARDS
+  Two folders next to the game, read at startup (menu F1, PERSO tab, lists what was loaded; errors go to
+  cb2native.log):
+  - customcostumes: .cb2skin.json outfits from the Remix site's Ready-to-wear ("Save outfit"). Each one can be
+    switched on or off in the PERSO tab (applies from the next scene). Your disc is never changed.
+  - customboards: 128 x 64 PNG boards (the site's board editor "Export PNG"; optional text chunks cb2name,
+    cb2style = Free Style / All-Around / Alpine, cb2type = Type-1..3), memory cards written by the site (.srm, .mcd)
+    or raw 16 KB saves. Pick one in the PERSO tab: the game sees it as the memory card's "Original" board. In game:
+    OPTIONS > BOARD EDIT, then the editor's Load tool. Your memory card file is not changed.
 
 KEYS
   Keyboard: arrows, X = cross, C = circle, S = square, D = triangle, Enter = START, Backspace = SELECT,

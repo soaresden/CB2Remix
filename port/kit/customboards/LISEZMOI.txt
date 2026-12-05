@@ -1,0 +1,13 @@
+PLANCHES PERSO
+Mets ici des planches : image PNG 128 x 64 (« Exporter PNG » de l'éditeur de planches du site ; haut = dessus,
+bas = dessous ; morceaux de texte facultatifs cb2name, cb2style = Free Style / All-Around / Alpine, cb2type =
+Type-1..3), ou une carte mémoire écrite par le site (.srm, .mcd), ou une sauvegarde brute de 16 Ko.
+Choisis-en une dans l'onglet PERSO du menu (F1) : le jeu la voit comme la planche « Original » de la carte mémoire.
+Dans le jeu : OPTIONS > BOARD EDIT, puis l'outil Load de l'éditeur. Ton fichier de carte mémoire n'est pas modifié.
+
+CUSTOM BOARDS
+Put boards here: a 128 x 64 PNG (the site's board editor "Export PNG"; top half = top, bottom half = underside;
+optional text chunks cb2name, cb2style = Free Style / All-Around / Alpine, cb2type = Type-1..3), or a memory card
+written by the site (.srm, .mcd), or a raw 16 KB save. Pick one in the PERSO tab of the menu (F1): the game sees it as
+the memory card's "Original" board. In game: OPTIONS > BOARD EDIT, then the editor's Load tool. Your memory card file
+is not changed.

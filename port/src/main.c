@@ -56,6 +56,9 @@
  *   --record F-G:dossier[:LxH]  enregistre les images F à G : video.rgb (rgb24, 60 i/s, toile 1920 x 1080 par défaut,
  *                        4:3 au milieu ou 16:9 plein cadre selon la scène, images interpolées avec --interp) + audio.wav
  *                        (mixage final) + info.txt ; montage : tools/promo.py (record.c)
+ *   --perso dossier      tenues et planches perso de dossier/customcostumes et dossier/customboards (en fenêtre : ceux
+ *                        d'à côté de l'exe ; en test, seulement avec cette option) ; --perso-dump F : secteurs servis
+ *                        à la place de ceux du disque, et carte vue par le jeu (F.mcd), pour les comparer au site (custom.c)
  */
 #include <setjmp.h>
 #include "psx.h"
@@ -65,6 +68,7 @@
 #include "apercu.h"
 #include "record.h"
 #include "vitesse.h"
+#include "custom.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -581,7 +585,8 @@ static void draw_menu(HDC dc, int cw, int ch) {
     MenuLine L[16]; int n = menu_lines(L);
     int fh = lh * 3 / 5;                                /* police du pied */
     /* onglet AFFICHAGE : aperçu « sans / avec » de la ligne choisie (apercu.c), dans la place laissée à droite des lignes */
-    int vx = px + pw - lh, apercu = menu_tab == 6, ax0 = 0, ax1 = 0;
+    int perso = menu_tab == menu_tab_perso();      /* onglet PERSO : aperçu de la planche ou de la tenue (custom.c) */
+    int vx = px + pw - lh, apercu = menu_tab == 6 || perso, ax0 = 0, ax1 = 0;
     if (apercu) {
         int maxw = 0; for (int i = 0; i < n; i++) { int w = txt_w(dc, L[i].label) + txt_w(dc, L[i].value); if (w > maxw) maxw = w; }
         int colw = pw - 2 * lh - maxw - lh; if (colw > pw / 2) colw = pw / 2;
@@ -600,12 +605,14 @@ static void draw_menu(HDC dc, int cw, int ch) {
         SetTextColor(dc, on ? RGB(90, 230, 120) : !strcmp(L[i].value, "OFF") ? RGB(240, 90, 80) : RGB(240, 200, 40));
         txt(dc, vx - txt_w(dc, L[i].value), y, L[i].value);
     }
-    if (apercu) {
+    if (apercu && perso) custom_dessine(dc, ax0, ytop, ax1, ybas, menu_cursor);
+    else if (apercu) {
         apercu_maj(menu_cursor, want_wide(), race_now());
         apercu_dessine(dc, ax0, ytop, ax1, py + ph - lh / 3 - fh * 2 - fh / 2 - lh / 2 - (menu_auto_status[0] ? fh * 2 : 0), font_txt, font_small, cfg.smooth);   /* au-dessus de la ligne de la qualité automatique */
     }
     SelectObject(dc, font_small); SetTextColor(dc, RGB(130, 140, 170));
     const char *h1 = menu_tab < 6 ? "Effet à la scène suivante (16:9 et chocs : tout de suite). Sauvé avec la carte mémoire."
+                   : perso ? "Tenues : effet à la scène suivante. Planche : carte vue par le jeu (le fichier .mcd n'est pas modifié)."
                    : menu_tab == 8 ? "F5 (R3 + LB) : sauvegarde rapide    Maj+F5, F9 (R3 + RB) : la recharger    (carte mémoire non comprise)"
                                   : "F2 (stick droit) : graphismes d'origine / nouveaux    Alt+Entrée, F11 : plein écran    Tab : accéléré";
     const char *h2 = "Haut/Bas : choisir    Gauche/Droite, Entrée (A) : changer    Q/E (LB/RB) : onglet    Échap, F1 (L3+R3) : fermer";
@@ -864,6 +871,7 @@ static void wl_open(const char *dir, const char *disc) {
             "sous-pixel %d, perspective %d, format %d, plein écran %d, neige %d, éclairage %d\n", __DATE__, __TIME__, ts, (unsigned)si.dwNumberOfProcessors,
             disc, cfg.res + 1, cfg.interp, cfg.subpix, cfg.persp, cfg.aspect, cfg.fullscreen, cfg.snow, cfg.light);
     fprintf(wlog, "format du disque : %s\n", cd_disc_kind());
+    custom_journal(wlog);                              /* tenues et planches perso : fichiers lus, erreurs */
     if (cd_disc_info()[0]) fprintf(wlog, "attention : %s%s\n", cd_disc_info(), cd_music_ready() ? " ; musiques de l'autre version jouées"
                                    : " ; pour avoir de la musique, mettre l'autre version du jeu (.chd ou .bin/.cue) à côté (onglet SON)");
     fflush(wlog);
@@ -992,7 +1000,7 @@ typedef struct { int from, to; u16 b; } Press;
 typedef struct { int frame; char path[260]; } Shot;
 
 /* options du mode test (--headless) */
-static const char *hashf, *wav, *music_cli; static int headless = -1, ibench, toc, vbench;
+static const char *hashf, *wav, *music_cli, *perso_dir, *perso_dump; static int headless = -1, ibench, toc, vbench;
 static struct { int f, t; double a; char path[260]; } ishots[256]; static int nishots;   /* test : --ishot F:alpha:img.png, --tshot F:retard:img.png */
 static Press press[256]; static int npress, hz_from, hz_to = -1; static u32 hz_seed = 1; static Shot shots[256]; static int nshots; static Shot d2f[64]; static int nd2;
 static int mk_f[16], mk_t[16], mk_c[16], nmk;           /* test : --menu-key F:onglet:ligne (comme Entrée dans le menu) */
@@ -1097,6 +1105,8 @@ int main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--toc")) toc = 1;
         else if (!strcmp(argv[i], "--wav") && i + 1 < argc) wav = argv[++i];
         else if (!strcmp(argv[i], "--card") && i + 1 < argc) cardf = argv[++i];
+        else if (!strcmp(argv[i], "--perso") && i + 1 < argc) perso_dir = argv[++i];
+        else if (!strcmp(argv[i], "--perso-dump") && i + 1 < argc) perso_dump = argv[++i];
         else if (!strcmp(argv[i], "--musiques-de") && i + 1 < argc) music_cli = argv[++i];
         else if (!strcmp(argv[i], "--menu-shot") && i + 2 < argc) { mtab = atoi(argv[++i]); mshot = argv[++i]; }
 #ifdef _WIN32
@@ -1252,6 +1262,8 @@ int main(int argc, char **argv) {
     if (music_cli) { snprintf(cfg_music_path, sizeof cfg_music_path, "%s", music_cli); cfg.music = 1; }   /* musiques de l'autre version */
     if (cfg.music && !version_music_apply()) fprintf(stderr, "musiques : autre version introuvable (%s)\n", cfg_music_path[0] ? cfg_music_path : "pas de chemin");
     regions_apply();                                  /* écran titre, panneaux, musique de chargement de l'autre version */
+    custom_init(perso_dir ? perso_dir : headless < 0 ? dir : 0);   /* tenues et planches perso (custom.c) */
+    if (perso_dump && !custom_dump(perso_dump)) fprintf(stderr, "--perso-dump %s : écriture impossible\n", perso_dump);
     if (scale_opt) cfg.res = (scale_opt < 1 ? 1 : scale_opt > 4 ? 4 : scale_opt) - 1;
     else if (headless >= 0) cfg.res = 0;
     gpu_set_scale(cfg.res + 1);

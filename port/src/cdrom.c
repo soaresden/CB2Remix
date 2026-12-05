@@ -659,6 +659,7 @@ static void read_next(void) {
     u8 raw[2352];
     cd_read_raw(read_lba, raw);
     { void regions_sector(u32, u8 *); regions_sector(read_lba, raw); }   /* contenus de l'autre version (regions.c) */
+    { void custom_sector(u32, u8 *); custom_sector(read_lba, raw); }     /* tenues perso (custom.c) */
     read_lba++;
     int is_xa = (raw[15] == 2) && (raw[18] & 0x04);
     if (is_xa && (mode & 0x40)) {
