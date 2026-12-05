@@ -1,4 +1,6 @@
-// Disc access for CHD (v5, CD codecs cdlz/cdzl + uncompressed/self hunks) and BIN images.
+// Disc access for CHD (v5, CD codecs cdlz/cdzl/cdfl + uncompressed/self hunks), BIN (MODE2/2352: a single .bin, or the
+// "(Track 01).bin" of a BIN/CUE with one file per track: the data track is what the patch changes) and ISO images
+// (2048 bytes per sector: raw sectors rebuilt, same rules as tools/cb2disc.py ISO; no music, no XA sound).
 // Disc.open(read, size, name) -> disc with .sector(lba) -> Promise<Uint8Array(2352)>, .readFile(path), .files
 (function (root) {
   const isNode = typeof module !== 'undefined';
@@ -131,11 +133,38 @@
     static async open(read, size) { const b = new BIN(); b.read = read; b.size = size; return b; }
     async sector(lba) { return this.read(lba * SEC, (lba + 1) * SEC); }
   }
+  // .iso: 2048 bytes of user data per sector; sector() rebuilds sync, header and the subheader of a PS1 disc from the
+  // file system (smap, made by open after the walk: K_* kinds, same rules as cb2disc.py ISO and port/src/cdrom.c);
+  // EDC/ECC left at 0 (EDCECC.fix computes them)
+  const K_NONE = 0, K_DATA = 1, K_EOF = 2, K_VD = 3, K_F2 = 4, K_STR = 5, K_STRL = 6;
+  class ISO {
+    static async open(read, size) { const b = new ISO(); b.read = read; b.size = size; b.n = Math.floor(size / 2048); b.smap = null; return b; }
+    async user(lba) { return lba < this.n ? this.read(lba * 2048, (lba + 1) * 2048) : new Uint8Array(2048); }
+    async sector(lba) {
+      const d = await this.user(lba), k = this.smap && lba < this.smap.length ? this.smap[lba] : K_NONE, s = new Uint8Array(SEC), a = lba + 150;
+      const bcd = (x) => ((x / 10) | 0) * 16 + (x % 10);
+      s.set(SYNC, 0); s[12] = bcd((a / 4500) | 0); s[13] = bcd(((a / 75) | 0) % 60); s[14] = bcd(a % 75); s[15] = 2;
+      let sh = [0, 0, 0, 0];
+      if (k === K_DATA) sh = [0, 0, 0x08, 0]; else if (k === K_EOF) sh = [0, 0, 0x89, 0]; else if (k === K_VD) sh = [0, 0, 0x09, 0]; else if (k === K_F2) sh = [0, 0, 0x20, 0];
+      else if (k === K_STR || k === K_STRL) {
+        const eof = k === K_STRL ? 0x80 : 0;
+        if (d[0] === 0x60 && d[1] === 1 && d[2] === 1 && d[3] === 0x80) sh = [1, 1, 0x48 | eof, 0];
+        else if (!d.some((x) => x)) sh = [1, 0, 0, 0];
+        else sh = [1, 1, 0x64 | eof, 1];
+      }
+      s.set(sh, 16); s.set(sh, 20); s.set(d, 24);
+      return s;
+    }
+  }
   async function open(read, size, name) {
-    const head = await read(0, 8);
-    const d = String.fromCharCode(...head) === 'MComprHD' ? await CHD.open(read, size) : await BIN.open(read, size);
-    d.kind = d instanceof CHD ? 'chd' : 'bin';
-    d.user = async (lba) => (await d.sector(lba)).subarray(24, 24 + 2048);
+    const head = await read(0, 16);
+    const isSync = SYNC.every((x, i) => head[i] === x);
+    let iso = false;
+    if (!isSync && size % 2048 === 0 && size >= 17 * 2048) iso = String.fromCharCode(...(await read(16 * 2048 + 1, 16 * 2048 + 6))) === 'CD001';
+    const d = String.fromCharCode(...head.subarray(0, 8)) === 'MComprHD' ? await CHD.open(read, size) : iso ? await ISO.open(read, size) : await BIN.open(read, size);
+    d.kind = d instanceof CHD ? 'chd' : d instanceof ISO ? 'iso' : 'bin';
+    d.user = d.kind === 'iso' ? (lba) => d.read(lba * 2048, (lba + 1) * 2048).then((u) => (u.length === 2048 ? u : new Uint8Array(2048)))
+      : async (lba) => (await d.sector(lba)).subarray(24, 24 + 2048);
     // ISO9660
     const pvd = await d.user(16);
     if (String.fromCharCode(...pvd.subarray(1, 6)) !== 'CD001') throw new Error("pas d'ISO9660 sur ce disque");
@@ -150,13 +179,24 @@
           let nm = String.fromCharCode(...s.subarray(i + 33, i + 33 + nl));
           if (nl === 1 && (s[i + 33] === 0 || s[i + 33] === 1)) { i += L; continue; }
           nm = nm.split(';')[0]; const p = path + '/' + nm;
-          d.files[p] = { lba: elba, size: esz, rec: { lba: lba + k, off: i } };
+          d.files[p] = { lba: elba, size: esz, rec: { lba: lba + k, off: i }, dir: !!(fl & 2) };
           if (fl & 2) await walk(elba, esz, p);
           i += L;
         }
       }
     }
     await walk(le(pvd, 156 + 2) >>> 0, le(pvd, 156 + 10) >>> 0, '');
+    if (d.kind === 'iso') { // kind of each sector (subheaders), from the file system
+      const n = d.n, m = new Uint8Array(n);
+      const mark = (lba, cnt, k) => { for (let i = 0; i < cnt; i++) if (lba + i < n) m[lba + i] = i === cnt - 1 ? (k === K_STR ? K_STRL : k === K_DATA ? K_EOF : k) : k; };
+      mark(0, 12, K_DATA); m[11] = K_DATA; mark(12, 4, K_F2);
+      for (let l = 16; l < 48; l++) { const u = await d.user(l); if (u[0] === 255) { mark(l, 1, K_EOF); break; } mark(l, 1, K_VD); }
+      const pn = Math.ceil((le(pvd, 132) >>> 0) / 2048), beu = (o) => ((pvd[o] << 24) | (pvd[o + 1] << 16) | (pvd[o + 2] << 8) | pvd[o + 3]) >>> 0;
+      for (const a of [le(pvd, 140) >>> 0, le(pvd, 144) >>> 0, beu(148), beu(152)]) if (a) mark(a, pn, K_DATA);
+      mark(le(pvd, 156 + 2) >>> 0, Math.ceil((le(pvd, 156 + 10) >>> 0) / 2048), K_DATA);
+      for (const [p, e] of Object.entries(d.files)) mark(e.lba, Math.max(1, Math.ceil(e.size / 2048)), !e.dir && /\.(STR|XA)$/i.test(p) ? K_STR : K_DATA);
+      d.smap = m;
+    }
     d.readFile = async (p) => {
       const f = d.files[p]; if (!f) throw new Error('fichier absent du disque : ' + p);
       const out = new Uint8Array(Math.ceil(f.size / 2048) * 2048);
@@ -171,7 +211,9 @@
       const named = Object.entries(d.files).filter(([p]) => /^\/CDDA\/.+\.DA$/i.test(p)).map(([p, e]) => ({ name: p.split('/').pop().replace(/\.DA$/i, ''), lba: e.lba, len: Math.round(e.size / 2048) }));
       const nameOf = (lba) => { const m = named.find((x) => Math.abs(x.lba - lba) <= 225); return m ? m.name : null; };
       if (d.kind === 'chd' && d.tracks.length) return d.tracks.filter((t) => t.type === 'AUDIO').map((t) => ({ n: t.n, name: nameOf(t.lba), frames: t.len, chd: t.chd, lba: t.lba }));
-      return named.sort((a, b) => a.lba - b.lba).map((x, i) => ({ n: i + 2, name: x.name, frames: x.len, lba: x.lba }));
+      if (d.kind === 'iso') return [];                                 // an .iso has no audio track
+      return named.sort((a, b) => a.lba - b.lba).map((x, i) => ({ n: i + 2, name: x.name, frames: x.len, lba: x.lba }))
+        .filter((x) => (x.lba + x.frames) * SEC <= d.size);              // "(Track 01).bin" alone: no audio track
     };
     // ---- soundtrack of another disc (Cool Boarders 2 USA): this disc's data track (with `mods`, e.g. the Remix) +
     // every audio track of `us`, copied as stored; /CDDA/BGMx.DA point at the tracks given by mapping (BGMA = 2).
@@ -703,6 +745,12 @@
         if (m instanceof Uint8Array) s.set(m, 24); else { s.set(m.sub, 16); s.set(m.data, 24); }
         if (s[0] !== 0 || s[1] !== 255) s.set(SYNC, 0);
         EDCECC.fix(s); return s; };
+      if (d.kind === 'iso') { // user data only (no subheader, no EDC/ECC in an .iso)
+        const parts = []; let cur = 0;
+        for (const l of lbas) { if (l * 2048 > cur) parts.push({ a: cur, b: l * 2048 }); const m = mods[l]; parts.push((m instanceof Uint8Array ? m : m.data).slice()); cur = (l + 1) * 2048; }
+        parts.push({ a: cur, b: d.size });
+        return { parts, size: d.size };
+      }
       if (d.kind === 'bin') {
         const parts = []; let cur = 0;
         for (const l of lbas) { if (l * SEC > cur) parts.push({ a: cur, b: l * SEC }); parts.push(patchSec(await d.sector(l), l)); cur = (l + 1) * SEC; }

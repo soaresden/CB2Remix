@@ -4,7 +4,7 @@
 
 🇬🇧 **English:** a browser tool for **Cool Boarders 2** (PS1, PAL SCES-00992) in three parts: **Patches** installs the Remix hack on your original game, **Ready-to-wear** repaints the riders' outfits with a live 3D preview (in race and in the game menu), and **Workshop** designs your own snowboard and writes it to your memory card. FR / EN switch at the top. No game files are included: everything is read from your own `.chd` / `.bin`, in your browser.
 
-🇫🇷 **Français :** outil web en trois parties, à partir de **ton propre** `.chd` ou `.bin` (rien n'est envoyé nulle part, aucun fichier du jeu n'est hébergé ici) :
+🇫🇷 **Français :** outil web en trois parties, à partir de **ton propre** `.chd`, `.bin` ou `.iso` (rien n'est envoyé nulle part, aucun fichier du jeu n'est hébergé ici) :
 
 | | |
 |---|---|
@@ -15,7 +15,9 @@
 
 ## 1. Patchs (Remix v26, à la carte)
 
-Ouvre le jeu **d'origine** (PAL SCES-00992, `.chd` ou `.bin`), coche les mods que tu veux, puis **Construire et télécharger**.
+Ouvre le jeu **d'origine** (PAL SCES-00992, `.chd`, `.bin` ou `.iso` ; BIN/CUE à plusieurs fichiers : le « (Track 01).bin »,
+le nouveau fichier remplace celui-là et le `.cue` reste le même), coche les mods que tu veux, puis **Construire et
+télécharger**. Un `.iso` donne un `.iso` : sans musique (pas de pistes audio) ni son dans les films.
 
 - **Interrupteurs** : 17 mods indépendants (tout débloqué, planches SPECIAL partout, Hard + Mirror, Boss/Gray/Snowman en championnat, tenues cachées de Cindy et Irin, stats MAX, figures en l'air, chocs en Boarder Cross, Big Air Master, progression dans le jeu, qualifications au choix, Jicchi/Nick/Kelly jouables (récompense des 100 %), vue arrière avec Rond, annonces de déblocage au retour de course, notes du half-pipe en direct, classement, radar et boost (R2, à la SSX) du Boarder Cross, écran REMIX dans le jeu (sous OPTIONS) où chaque mod se règle, en trois onglets), avec un aperçu.
 - **Préréglages** : *Remix complet*, *100 % à gagner* (toutes les améliorations, mais riders cachés, pistes, planches, Mirror et Hard se gagnent comme dans le jeu d'origine), *Aucun mod*.
@@ -67,7 +69,8 @@ de la sauvegarde change). Pour **convertir** une planche, ouvre le jeu de l'autr
 Les musiques sont les pistes audio du disque (`/CDDA/BGM*.DA`). L'onglet les lit sur ton CHD, les joue dans la page et les
 convertit en MP3 (128 à 320 kb/s, avec titre et numéro de piste) ou en WAV sans perte, une par une ou toutes dans un zip.
 L'encodeur MP3 ([lamejs](https://github.com/zhuker/lamejs), LGPL) est chargé depuis jsDelivr la première fois. Avec une image
-`.bin` seule, les pistes ne sont trouvées que si le fichier contient tout le disque.
+`.bin` seule, les pistes ne sont trouvées que si le fichier contient tout le disque (pas avec un « (Track 01).bin » ni un
+`.iso`).
 
 ## 5. Progression (100 %)
 
