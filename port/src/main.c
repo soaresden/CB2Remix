@@ -1057,6 +1057,7 @@ int main(int argc, char **argv) {
     if (headless < 0) settings_load(dir);
     if (music_cli) { snprintf(cfg_music_path, sizeof cfg_music_path, "%s", music_cli); cfg.music = 1; }   /* musiques de l'autre version */
     if (cfg.music && !version_music_apply()) fprintf(stderr, "musiques : autre version introuvable (%s)\n", cfg_music_path[0] ? cfg_music_path : "pas de chemin");
+    regions_apply();                                  /* écran titre, panneaux, musique de chargement de l'autre version */
     if (scale_opt) cfg.res = (scale_opt < 1 ? 1 : scale_opt > 4 ? 4 : scale_opt) - 1;
     else if (headless >= 0) cfg.res = 0;
     gpu_set_scale(cfg.res + 1);

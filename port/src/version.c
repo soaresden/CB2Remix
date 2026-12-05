@@ -104,10 +104,10 @@ static int search_dir(const char *dir) {
 }
 #endif
 
-/* cherche et ouvre l'autre disque si besoin (chemin donné, sinon dossiers du disque et de l'exe), puis applique
- * cfg.music ; 1 si les musiques de l'autre version jouent */
-int version_music_apply(void) {
-    if (cfg.music && !music_ok() && (cb2_version == CB2_EUROPE || cb2_version == CB2_USA)) {
+/* cherche et ouvre l'autre disque s'il ne l'est pas (chemin donné, sinon dossiers du disque et de l'exe) ; sert
+ * aussi à regions.c ; renvoie sa version, -1 s'il est introuvable */
+int version_other_open(void) {
+    if (!music_ok() && (cb2_version == CB2_EUROPE || cb2_version == CB2_USA)) {
         if (!try_music(cfg_music_path)) {
 #ifdef _WIN32
             char d[700]; snprintf(d, sizeof d, "%s", disc_path);
@@ -117,6 +117,11 @@ int version_music_apply(void) {
 #endif
         }
     }
+    return music_ok() ? music_disc_ver : -1;
+}
+/* applique cfg.music ; 1 si les musiques de l'autre version jouent */
+int version_music_apply(void) {
+    if (cfg.music) version_other_open();
     int on = cfg.music && music_ok();
     cd_music_enable(on);
     return on;
