@@ -95,6 +95,15 @@ static unsigned short row_at(const Hd2dRecette *r, int y, int F) {
 
 static unsigned short **imgs; static int *img_f;
 
+int hd2d_partiels(const int **out) {
+    static int *part, npart = -1;
+    if (npart < 0) {
+        npart = 0; part = malloc(sizeof(int) * (hd2d_nrecettes + 1));
+        if (part) for (int i = 0; i < hd2d_nrecettes; i++) { const Hd2dRecette *r = &hd2d_recettes[i]; if (r->ew != r->w || r->eh != r->h || r->ox || r->oy) part[npart++] = i; }
+    }
+    *out = part; return part ? npart : 0;
+}
+
 int hd2d_find(unsigned sum, int w, int h) {
     for (int i = 0; i < hd2d_nrecettes; i++) if (hd2d_recettes[i].sum == sum && hd2d_recettes[i].w == w && hd2d_recettes[i].h == h) return i;
     return -1;
